@@ -2,83 +2,209 @@
 
 Last reconciled: December 27, 2026
 
-## Authority and scope
+## Scope
 
-This is the sole active development backlog. It contains only current and future actionable work, unresolved blockers, pending native acceptance, and deferred features awaiting explicit approval. Completed work, resolved test failures, and historical checkpoints live in Git history and `docs/KIMNG_ARCHITECTURE.md`.
+This document contains actionable current and future work. Completed
+assignments and historical investigations belong in Git history.
 
-The complete local working tree is authoritative. Preserve source identity and filesystem attributes, mandatory Review Changes, exact approved outputs, collision protection, approved preservation disclosures, cancellation, and create-only publication safety.
+The complete local working tree is authoritative. Backlog inclusion alone
+does not authorize implementation, commits or pushes.
 
-Native acceptance is performed in the designated local KDE Plasma 6 and Dolphin environment. Backlog inclusion does not authorize implementation, commits, or pushes.
+## 1. Camera and preservation qualification
 
----
+- **DJI GPS Remove (C07/C09)**: Blocked by ExifTool MakerNotes offset
+  warnings. Enable only after safe removal preserves MPF alignment and
+  container validity.
+- **DJI GPS Reduce**: Complete interactive Dolphin acceptance if it has
+  not already been recorded.
+- **C07**: Qualify representative DJI Osmo Action 6 D-Log M footage,
+  10-bit color handling and remaining proprietary telemetry.
+- **C08**: Qualify Samsung signed Content Credentials policy and exact
+  GPS rational representation preservation.
+- **C09**: Qualify remaining Rotate, Flip, Flop, custom-angle Rotate and
+  Crop cases for dependent-thumbnail MPF containers.
+- **PRES02**: Complete demonstrated gaps in preservation classification,
+  warning binding and completion reporting for compatible workflows.
+- **PRES03**: Qualify safe partial-preservation alternatives for
+  specialized camera and geometry representations.
+- **VIDEO-PRESERVATION**: Qualify remaining HDR mastering metadata and
+  container-specific chroma-location behavior using representative media.
 
-## 1. Open blockers and pending native acceptance
+## 2. Execution and acceptance
 
-### Camera compatibility and GPS privacy
+- **Contact Sheet**: Confirm the optimized annotated tile path in native
+  Dolphin use. Functional acceptance was reported. Record the reduced
+  subprocess count if quantitative confirmation is still needed.
+- **Performance**: Investigate new measured cross-stage redundancies only.
+  Preserve necessary source and output verification.
+- **PY-BATCH-01**: Expand concurrency only for independently safe
+  representations with measured benefit.
+- **KDE-001**: Investigate large-selection invocation latency if it
+  remains reproducible.
 
-- **DJI GPS Remove (C07/C09)**: **Blocked.** Fails closed on ExifTool MakerNotes offset warnings during `-GPS:all=` writes. Do not enable until metadata-only removal preserves MPF alignment and container validity without weakening verification.
-- **DJI GPS Reduce native confirmation (C07/C09)**: Automated qualification passes against genuine camera fixtures (`XMP-drone-dji` precise coordinates removed, telemetry and MPF intact, originals untouched). Interactive Dolphin confirmation remains pending.
-- **C07 remaining DJI Osmo Action 6 qualification**: Representative D-Log M footage, 10-bit color handling, and broader proprietary telemetry preservation.
-- **C08 remaining Samsung descriptive SEF qualification**: Explicit signed Content Credentials policy qualification and exact GPS rational representation preservation.
-- **C09 remaining dependent-thumbnail MPF qualification**: Rotate, Flip, Flop, custom-angle Rotate, and Crop preservation on qualified dependent-thumbnail containers.
+## 3. Shared architecture and infrastructure
 
-### CLI tracing native qualification (CLI-01)
+### REVIEW-01 / ARCH-08: Shared review lifecycle
+- Consolidate compatible destination controls, replanning and review wiring.
+- Share warning grouping, incremental eligibility counts and navigation.
+- Preserve specialized previews, validation and exact approved publication.
 
-- **Instrumentation status**: All 7 workflow entry points (`kim_convert.py`, `kim_compress.py`, `kim_resize.py`, `kim_composition.py`, `kim_date_dialog.py`, `kim_location_dialog.py`, and `kim_video_dialog.py` for Video Contact Sheet) are wired with `execution_trace_origin()` and `install_gui_trace(...)`. Tracing schema 2 adds phase attribution (including `phase_scope` for Video Contact Sheet/Frames), caller attribution (skipping `kim_video_process`), direct-launch `/proc/self/stat` startup timing, concurrency-aware wall vs cumulative time, dialog lifetime vs idle/actionable waiting, and `>= 4` repeated subprocess bottleneck reporting.
-- **Pending native re-check**: Re-run a 4-image Contact Sheet trace in Dolphin to confirm the `render_image_tile` consolidation reduces `magick` calls from `10` to `6`, and verify updated `report.txt` output across workflows. Do not optimize Convert, Compression, Resize, Dates/GPS, or Video Contact Sheet speculatively without new evidence.
+### PLAN-01 / ARCH-07 / ARCH-05D: Planning contracts
+- Clarify existing plan, entry, identity and validation contracts.
+- Add precise types where useful without changing runtime behavior.
+- Remove GUI dependencies from foundational helpers where justified.
 
-### Derivative preservation and video (PRES01–03 / VIDEO-PRESERVATION)
+### ACTION-01: Action definitions
+- Reduce demonstrated duplication between CLI and desktop action definitions.
+- Start with Convert/Compress.
+- Preserve desktop IDs, ordering, icons, translations and dispatch arguments.
 
-- **PRES02**: Complete remaining compatible preservation classification, warning binding, and completion reporting where gaps are demonstrated (including Creation workflows).
-- **PRES03**: Qualify remaining safe partial-preservation alternatives for specialized camera and geometry representations without rebuilding accepted paths.
-- **VIDEO-PRESERVATION**: Representative DJI D-Log M footage, broader static/dynamic HDR mastering metadata qualification, and container-specific chroma-location differences.
+### ARCH-05A / ARCH-09: Configuration ownership
+- Separate configuration policy and persistence from Settings presentation.
+- Preserve defaults, validation, locking, atomic writes, unknown keys,
+  environment overrides, backup/restore and concurrent-change detection.
 
----
+### ARCH-05B: Metadata presentation
+- Consolidate compatible Browser and Editor inspection workers, tag models,
+  filtering, caches and detail presentation.
+- Preserve duplicate tags, provenance, language alternatives, sidecars
+  and pending Editor drafts.
 
-## 2. Architecture, performance, and UI follow-ups
+### ARCH-05C / ARCH-12: Icon and Recipe boundary
+- Remove Icon's dependency on Recipe-specific image helpers.
+- Reuse foundational image inspection and identity services.
+- Keep operation-specific eligibility separate.
 
-- **Icon/Recipe dependency boundary (ARCH-05C / ARCH-12)**: `src/bin/kim_icon_core.py` still imports `kim_recipe_image`. Remove the remaining foundational dependency without duplicating inspection logic.
-- **Foundational planning boundaries (ARCH-07 / ARCH-05D)**: Continue separating remaining identity, path, destination, and validation helpers from GUI modules only where demonstrated benefits justify changes.
-- **Transform dialog layout polish**: Visual grouping of the 8 action buttons inside `TransformBatchDialog` remains awkward. Current layout and menu entries are preserved until separately scheduled.
-- **PY-BATCH-01**: Investigate concurrency expansion for specialized image representations only where measured benefit and independent safety are established.
-- **PY-OBS-01 / PY-CACHE-01 / PY-WORKER-01**: Target only newly measured cross-stage observation or worker redundancies.
-- **PY-SORT-01**: Natural filename sorting where missing.
-- **KDE-001**: Large-selection Dolphin invocation latency profiling.
+### ARCH-10 / PY-VIDEO-01: Startup diagnostics
+- Consolidate compatible startup checks, translation initialization and
+  parented error reporting.
+- Keep ordinary Dolphin startup lightweight.
 
----
+### ARCH-13: Directory aliases
+- Resolve demonstrated logical-directory presentation inconsistencies.
+- Preserve physical collision checks and reviewed directory bindings.
 
-## 3. Unresolved test harness failures
+### Module boundaries
+- Split oversized modules along established responsibilities where this
+  reduces coupling.
+- Remove superseded implementations. Avoid arbitrary file-size targets.
 
-Keep these separate from production changes unless a genuine production defect is proven. Do not weaken safety assertions or bypass mandatory review.
+### Performance and execution candidates
+- PY-OBS-01: Reuse compatible identity-bound source observations.
+- PY-CACHE-01: Reuse qualified geometry and preview observations.
+- PY-WORKER-01: Consolidate compatible bounded worker scheduling.
+- PY-CAP-01 / PY-CAP-02: Consolidate remaining ImageMagick and FFmpeg
+  capability discovery consumers.
+- CREATE-06 / GUI01: Address demonstrated large-inventory responsiveness
+  and incremental presentation gaps.
+- PY-SORT-01: Resolve demonstrated natural-sort inconsistencies.
 
-- `tests/test_gif_metadata_native.py`: Both `GIFDispatcherTests` time out after 10s (adding `use_headless_image_reviews()` alone did not resolve it; identify the blocking modal dialog in `stripmeta`).
-- `tests/test_datesync.py`: 11 dispatcher timeouts under offscreen execution (missing headless Qt driver for `PhotoDateDialog`).
-- `tests/test_rename.py`: 60 dispatcher timeouts under offscreen execution (missing headless Qt driver for `kim_rename.py`), plus 8 top-level `def test_*(self)` functions outside `RenameTests` that error under `pytest` collection.
-- `tests/test_transform.py`: 5 top-level `def test_*(self)` functions outside `TransformTests` that error under `pytest` collection (they pass under `unittest`).
-- `tests/test_inplace_authorization.py`: 5 historical assertions (render-count expectations and failed-publication assertion).
-- Recipe/logo subprocess accounting and SVG rendering baseline failures remain tracked for isolated investigation.
+Use existing execution tracing. Preserve required verification.
 
----
+## 4. UI and accessibility
 
-## 4. Approved future functionality
+- Transform dialog: Improve visual grouping of the eight action buttons.
+- Shared review: Consistent status, warning grouping, destination controls,
+  keyboard navigation and responsive geometry.
+- Set Dates and Video Contact Sheet: Resolve remaining confirmed
+  inconsistencies with shared destination and review behavior.
+- Accessibility: Qualify accessible names, focus order, scaling,
+  keyboard-only operation and screen-reader descriptions.
+- Geographic publishing: Complete outstanding cross-publication visual
+  qualification where applicable.
+- Persist benign geometry and preferences. Reset destructive choices.
 
-- **CONVERT-ENCODERS**: Additional qualified encoder controls and output capabilities where installed backends support them.
-- **CONVERT-XCF**: Full GIMP XCF input support.
-- **F05**: Apple Live Photo processing.
-- **F08**: Image Journey Map remaining geographic presentation and publishing qualification.
-- **F09**: Metadata Profiles, Audit and Delivery Compliance — exact source-targeted assignments (e.g., `IFD0:Artist`), expanded qualified field coverage beyond the current six descriptive batch fields, and profile import/export.
+## 5. Future functionality
 
----
+### CONVERT-ENCODERS
+- Qualify TIFF JPEG compression and additional raster representations.
+- Investigate higher-depth AVIF transparency, independent HEIC alpha and
+  profiled grayscale where supported.
+- Qualify animation interoperability and remaining JPEG XL layouts.
+- Qualify Radiance HDR output, DDS and remaining PAM capabilities where
+  supported by existing backends.
+- Preserve precision, transparency, color interpretation and lossless guarantees.
 
-## 5. Deferred features (require explicit approval)
+### F05: Apple Live Photos
+- Build on existing protected still/movie resource recognition.
+- Validate associations and resource identity.
+- Review complete resource groups and exact destinations together.
+- Qualify supported paired operations and coordinated publication.
+- Reject ambiguous or incomplete associations.
 
-| ID | Description | Status |
-| :--- | :--- | :--- |
-| CREATE-RAW | Qualified RAW image development in Creation | Deferred — requires explicit approval |
-| CREATE-GALLERY-DOWNLOAD | Optional downloadable originals in HTML Gallery | Deferred — requires explicit approval |
-| CREATE-03E | Extreme-scale PDF optimization | Deferred — lowest priority; requires explicit approval |
-| F01 | Advanced metadata container qualification | Deferred — requires explicit approval |
-| F02 | Extended batch metadata qualification | Deferred — requires explicit approval |
-| F03 | RAW and XMP sidecar writing | Deferred — requires explicit approval |
-| F04 | Safe overwrite originals | Deferred — requires explicit approval |
-| CLI-07 | Operation explanation command (`explain`) | Deliberately removed; `kim_all --help` is authoritative |
+### F08: Image Journey Map
+- Apply system-preferred measurement units consistently to published statistics.
+- Address demonstrated static HTML inventory and publication-size issues.
+- Complete outstanding cross-publication visual acceptance.
+- Preserve geographic privacy disclosures and offline basemap limitations.
+
+### F09: Metadata Profiles and Delivery Compliance
+- Extend qualified exact-source assignments beyond implemented targets.
+- Qualify additional field types, language alternatives and explicit
+  creation consent.
+- Reuse existing profile import/export and Editor planning.
+- Preserve pending drafts, combined review and transactional publication.
+
+### F14: Image Privacy Inspection
+- Build on existing read-only privacy inspection.
+- Qualify remaining sensitive metadata and auxiliary-content detection.
+
+## 6. Deferred features
+
+| ID | Description |
+| --- | --- |
+| CREATE-RAW | Qualified RAW development in Creation |
+| CREATE-GALLERY-DOWNLOAD | Optional downloadable originals in HTML Gallery |
+| CREATE-03E | Extreme-scale PDF optimization |
+| F01 | Advanced metadata container qualification |
+| F02 | Extended batch metadata qualification |
+| F03 | RAW and XMP sidecar writing |
+| F04 | Safe overwrite originals |
+
+Deferred items require explicit approval before implementation.
+
+## 7. Localization
+
+### L10N-01: Translation coverage
+- Audit Python, Bash, desktop menus, dialogs, warnings and CLI help.
+- Extend existing gettext infrastructure and translation templates.
+- Support plural forms, context and translator comments.
+- Keep machine-readable identifiers and structured output stable.
+
+### L10N-02: Initial language catalogs
+- Spanish
+- French
+- German
+- Brazilian Portuguese
+- Simplified Chinese
+- Japanese
+- Italian
+- Korean
+
+Track untranslated entries and linguistic review separately.
+
+### L10N-03: Locale-aware presentation
+- Localize human-facing dates, times, numbers, plurals and units.
+- Preserve unambiguous storage and interchange formats.
+- Accommodate longer translated labels.
+
+### L10N-04: Translation delivery
+- Support catalog extraction, merging and compilation.
+- Integrate installation and removal of compiled catalogs.
+- Preserve gettext overrides and English fallback.
+- Document translation contributions.
+
+### L10N-05: Documentation and RTL
+- Translate the offline User Guide and public documentation incrementally.
+- Qualify Arabic and other right-to-left layouts.
+- Preserve readable mixed-direction filenames and paths.
+
+## 8. Shared implementation requirements
+
+- Reuse protected inspections and identity-bound observations.
+- Reuse scheduling, cancellation, preview and publication services.
+- Preserve operation-specific policy.
+- Avoid duplicate metadata readers, map engines and configuration systems.
+- Support 10,000 or more items where operation constraints permit.
+- Prefer bounded memory and incremental presentation.
+- Report production code growth and removed duplication.

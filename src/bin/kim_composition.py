@@ -461,6 +461,16 @@ def publish_composition_directory(plan, output):
         os.close(pfd)
 
 
+def _plan_preservation_warnings(plan):
+    """Return deduplicated reviewed preservation warnings from plan sources."""
+    return list(dict.fromkeys(
+        str(item)
+        for entry in plan["sources"]
+        for item in (entry.get("warnings") or ())
+        if str(item).strip()
+    ))
+
+
 def execute_composition(
     plan, renderer, *,
     cancelled=lambda: False,
@@ -469,7 +479,7 @@ def execute_composition(
     """Render and verify privately, then publish the reviewed output once."""
     target = Path(plan["target"])
     published = False
-    warnings = []
+    warnings = _plan_preservation_warnings(plan)
 
     with inspection_context(
         cancelled=cancelled,
@@ -717,6 +727,7 @@ def run_composition_job(
         }
 
         try:
+            preservation_warnings = _plan_preservation_warnings(plan)
             warnings = execute_composition(
                 plan, render,
                 cancelled=cancelled,
@@ -728,12 +739,21 @@ def run_composition_job(
             if warnings:
                 result["warning"] = "\n".join(warnings)
 
+            from kim_review_classification import classify_preservation
+
+            result["preservation_class"] = classify_preservation(
+                blocked=False, warnings=preservation_warnings
+            )
+
         except ProcessCancelled as exc:
             result["cancelled"] = True
             result["error"] = str(exc)
 
         except Exception as exc:
             result["error"] = str(exc)
+            from kim_review_classification import BLOCKED
+
+            result["preservation_class"] = BLOCKED
 
         return result
 

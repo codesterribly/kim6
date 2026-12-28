@@ -663,8 +663,17 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
 
     if inspect_preservation:
         from kim_jpeg_gainmap import (
+            EXIF,
             GainMapError,
+            MPF,
+            dependent_thumbnail_resize_exif,
+            digest as gainmap_digest,
+            header as gainmap_header,
+            inspect_dependent_thumbnail_mpf,
+            locate as gainmap_locate,
+            payload as gainmap_payload,
             plan as plan_gainmap,
+            scan as gainmap_scan,
         )
         from kim_samsung_sef import inspect_descriptive_sef_candidate
 
@@ -679,12 +688,77 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
             if descriptive_sef is not None:
                 pres = None
             else:
-                pres = plan_gainmap(
-                    source, composed,
-                    reported_auxiliary=False,
-                    allow_primary_reencode=True,
-                    data=data,
-                )
+                dependent_obs = None
+                if data is not None:
+                    _, dep_segments = gainmap_scan(data)
+                    if gainmap_locate(data, dep_segments, 0xe2, MPF) is not None:
+                        try:
+                            dependent_obs = inspect_dependent_thumbnail_mpf(data)
+                        except GainMapError:
+                            dependent_obs = None
+                if dependent_obs is not None:
+                    qualified_ops = (
+                        "rotate_90", "rotate_270", "rotate_180",
+                        "flip_h", "flip_v", "transpose", "transverse",
+                    )
+                    if canonical not in qualified_ops or composed not in qualified_ops:
+                        raise GainMapError(
+                            "Qualified dependent-thumbnail MPF transforms support D4 rotations, flips, transpose, and transverse only."
+                        )
+                    if exif_orient != 1:
+                        raise GainMapError(
+                            "Dependent-thumbnail MPF transforms require normal EXIF orientation."
+                        )
+                    swaps_dep = composed in SWAPS_DIMENSIONS
+                    target_primary_dims = (
+                        (dependent_obs["primary_dimensions"][1], dependent_obs["primary_dimensions"][0])
+                        if swaps_dep
+                        else dependent_obs["primary_dimensions"]
+                    )
+                    exif_seg = gainmap_locate(data, dep_segments, 0xe1, EXIF, True)
+                    dependent_thumbnail_resize_exif(
+                        gainmap_payload(data, exif_seg),
+                        dependent_obs["primary_dimensions"],
+                        target_primary_dims,
+                    )
+                    sec_hdr = gainmap_header(dependent_obs["secondary"])
+                    if sec_hdr is None:
+                        raise GainMapError("Cannot determine dependent-thumbnail JPEG MCU alignment.")
+                    pri_ok, pri_detail = is_perfect_mcu_alignment(
+                        composed, header.width, header.height, header.mcu_width, header.mcu_height
+                    )
+                    if not pri_ok:
+                        raise GainMapError("Primary JPEG cannot be transformed losslessly: " + pri_detail)
+                    sec_ok, sec_detail = is_perfect_mcu_alignment(
+                        composed, sec_hdr.width, sec_hdr.height, sec_hdr.mcu_width, sec_hdr.mcu_height
+                    )
+                    if not sec_ok:
+                        raise GainMapError("Dependent thumbnail cannot be transformed losslessly: " + sec_detail)
+                    target_secondary_dims = (
+                        [sec_hdr.height, sec_hdr.width]
+                        if swaps_dep
+                        else [sec_hdr.width, sec_hdr.height]
+                    )
+                    pres = {
+                        "container_type": "dependent_thumbnail_mpf",
+                        "camera": dependent_obs["camera"],
+                        "operation": composed,
+                        "primary_method": "lossless",
+                        "gain_method": None,
+                        "source_sha256": gainmap_digest(data),
+                        "base_dimensions": [target_primary_dims[0], target_primary_dims[1]],
+                        "secondary_dimensions": target_secondary_dims,
+                        "disclosures": (
+                            "Original camera metadata, MPF offsets, and transformed dependent preview will be preserved losslessly.",
+                        ),
+                    }
+                else:
+                    pres = plan_gainmap(
+                        source, composed,
+                        reported_auxiliary=False,
+                        allow_primary_reencode=True,
+                        data=data,
+                    )
         except (GainMapError, ValueError) as exc:
             reason = str(exc)
             return LosslessPlan(
@@ -1359,6 +1433,61 @@ def _execute_custom_descriptive_sef(
     checkpoint()
 
 
+def _execute_dependent_thumbnail_mpf_transform(
+    source_str: str,
+    destination: Path,
+    preservation: dict,
+) -> None:
+    """Losslessly transform a qualified GoPro/DJI dependent-thumbnail MPF JPEG."""
+    from kim_jpeg_gainmap import (
+        GainMapError,
+        digest as gainmap_digest,
+        inspect_dependent_thumbnail_mpf,
+        protected_read,
+        rebuild_dependent_thumbnail_mpf,
+        strip_generated_dependent_jfif,
+        transform_jpeg,
+    )
+
+    operation = preservation.get("operation")
+    if operation not in (
+        "rotate_90", "rotate_270", "rotate_180",
+        "flip_h", "flip_v", "transpose", "transverse",
+    ):
+        raise GainMapError("Unsupported dependent-thumbnail MPF transform operation.")
+
+    data = protected_read(source_str)
+    if gainmap_digest(data) != preservation["source_sha256"]:
+        raise GainMapError("Dependent-thumbnail MPF source changed since review.")
+
+    observed = inspect_dependent_thumbnail_mpf(data)
+    if observed["camera"] != preservation.get("camera"):
+        raise GainMapError("Dependent-thumbnail MPF camera layout changed since review.")
+
+    with tempfile.TemporaryDirectory(
+        prefix=".kimng-mpf.", dir=destination.parent
+    ) as workspace:
+        transformed_primary = transform_jpeg(
+            data[:observed["primary_end"]], operation, workspace, copy="none"
+        )
+        transformed_secondary = transform_jpeg(
+            observed["secondary"], operation, workspace, copy="all"
+        )
+
+    transformed_secondary = strip_generated_dependent_jfif(
+        observed["secondary"], transformed_secondary
+    )
+
+    reconstructed = rebuild_dependent_thumbnail_mpf(
+        data,
+        transformed_primary,
+        observed=observed,
+        rotated_secondary=transformed_secondary,
+        swap_dimensions=(operation in SWAPS_DIMENSIONS),
+    )
+    destination.write_bytes(reconstructed)
+
+
 def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
                                 preservation: dict, exif_orientation: int = 1, *,
                                 expected_identity: tuple | None = None) -> tuple[int, int]:
@@ -1387,6 +1516,12 @@ def execute_preserved_transform(source: str | Path, tmp_output: str | Path,
                 tmp_path,
                 preservation,
                 exif_orientation,
+            )
+        elif preservation.get("container_type") == "dependent_thumbnail_mpf":
+            _execute_dependent_thumbnail_mpf_transform(
+                source_str,
+                tmp_path,
+                preservation,
             )
         else:
             execute_gainmap(

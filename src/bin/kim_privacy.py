@@ -263,7 +263,7 @@ def inspect_privacy(raw_path: str | Path) -> dict:
         fmt_name = parts[0].upper()
         width, height, frames = int(parts[1]), int(parts[2]), int(parts[3])
         orientation = parts[4]
-        # Match displayed geometry produced by -auto-orient during redaction.
+        # Report dimensions in display orientation.
         if orientation in ("LeftTop", "RightTop", "RightBottom", "LeftBottom"):
             width, height = height, width
         report.update({

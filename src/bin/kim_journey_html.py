@@ -36,6 +36,7 @@ class JourneyPresentation:
     # Private approval state. Never serialized into public HTML.
     source_observations: tuple = ()
     track_source: tuple | None = None
+    units: str | None = None
 
     @cached_property
     def thumbnails_by_image(self):
@@ -126,6 +127,41 @@ def subset_presentation(presentation, identifiers):
             if element_id in identifiers
         ),
     )
+
+
+def _preferred_units(presentation=None):
+    if presentation is not None and presentation.units in ("imperial", "metric"):
+        return presentation.units
+
+    from kim_settings_file import (
+        config_path,
+        load_settings,
+        system_location_units,
+    )
+
+    try:
+        value = load_settings(config_path()).get("KIM_LOCATION_UNITS", "system")
+    except (OSError, ValueError, KeyError):
+        value = "system"
+
+    return value if value in ("imperial", "metric") else system_location_units()
+
+
+def _format_distance(metres, units, *, compact=False):
+    value = float(metres)
+    if units == "imperial":
+        feet = value / 0.3048
+        if abs(feet) >= 5280:
+            unit = "mi" if compact else "miles"
+            return f"{feet / 5280:,.2f} {unit}"
+        return f"{feet:,.0f} ft"
+    return f"{value / 1000:,.2f} km" if abs(value) >= 1000 else f"{value:,.0f} m"
+
+
+def _format_elevation(metres, units, *, decimals=1):
+    value = float(metres) / 0.3048 if units == "imperial" else float(metres)
+    suffix = "ft" if units == "imperial" else "m"
+    return f"{value:,.{decimals}f} {suffix}"
 
 
 def _longitude(longitude, west):
@@ -276,10 +312,10 @@ def render_location_marker(
 
             geometry.append(
                 f'<rect class="journey-thumbnail-frame" '
-                f'x="{left-2:.2f}" y="{top-2:.2f}" '
+                f'x="{left-2:.1f}" y="{top-2:.1f}" '
                 'width="48" height="36" rx="3"/>'
                 f'<image href="{asset}" '
-                f'x="{left:.2f}" y="{top:.2f}" '
+                f'x="{left:.1f}" y="{top:.1f}" '
                 'width="44" height="32" '
                 'preserveAspectRatio="xMidYMid slice"/>'
             )
@@ -291,11 +327,11 @@ def render_location_marker(
 
             geometry.append(
                 f'<rect class="journey-marker" '
-                f'x="{x+18-width/2:.2f}" '
-                f'y="{y+10:.2f}" '
+                f'x="{x+18-width/2:.1f}" '
+                f'y="{y+10:.1f}" '
                 f'width="{width}" height="18" rx="9"/>'
                 f'<text class="journey-marker-number" '
-                f'x="{x+18:.2f}" y="{y+22:.2f}">'
+                f'x="{x+18:.1f}" y="{y+22:.1f}">'
                 f'{label}</text>'
             )
     else:
@@ -303,24 +339,23 @@ def render_location_marker(
 
         geometry.append(
             f'<circle class="journey-marker" '
-            f'cx="{x:.2f}" cy="{y:.2f}" '
+            f'cx="{x:.1f}" cy="{y:.1f}" '
             f'r="{radius}"/>'
         )
 
         if style != "simple":
             geometry.append(
                 f'<text class="journey-marker-number" '
-                f'x="{x:.2f}" y="{y+3.5:.2f}">'
+                f'x="{x:.1f}" y="{y+3.5:.1f}">'
                 f'{index}</text>'
             )
 
     return (
         f'<a href="#{escape(target, quote=True)}" '
         'class="journey-map-location" '
-        f'data-x="{x:.2f}" data-y="{y:.2f}" '
+        f'data-x="{x:.1f}" data-y="{y:.1f}" '
         f'data-count="{len(images)}" '
         f'aria-label="{escape(title, quote=True)}">'
-        f'<title>{escape(title)}</title>'
         + "".join(geometry)
         + '</a>'
     )
@@ -348,7 +383,7 @@ def render_location_gallery(presentation, images, links, pages):
         )
 
         entries.append(
-            '<li class="journey-gallery-item">'
+            '<li>'
             f'<a href="{target}">{thumbnail}'
             f'<span>{name}</span></a></li>'
         )
@@ -505,7 +540,7 @@ JOURNEY_MAP_SCRIPT = """<script>
 
         const images = details
             ? Array.from(
-                details.querySelectorAll(".journey-gallery-item img")
+                details.querySelectorAll(".journey-location-gallery img")
               ).map(image => image.getAttribute("src"))
             : [];
 
@@ -1035,7 +1070,7 @@ JOURNEY_MAP_SCRIPT = """<script>
 </script>"""
 
 
-def render_journey_map(presentation):
+def render_journey_map(presentation, groups=None):
     dataset = presentation.dataset
     project = _map_geometry(dataset)
 
@@ -1044,7 +1079,14 @@ def render_journey_map(presentation):
 
     links = dict(presentation.image_links)
     pages = dict(presentation.image_pages)
-    groups = _location_groups(dataset)
+    if groups is None:
+        groups = _location_groups(dataset)
+
+    coord_decimals = (
+        dataset.privacy.precision
+        if dataset.privacy.coordinates == "reduced"
+        else 8
+    )
 
     geometry = [render_offline_basemap(project)]
 
@@ -1152,7 +1194,7 @@ def render_journey_map(presentation):
             + f'<details id="{target}" class="journey-location">'
             f'<summary>{index}. {escape(heading)} '
             f'({len(images):,})</summary>'
-            f'<p>{latitude:.8f}, {longitude:.8f}</p>'
+            f'<p>{latitude:.{coord_decimals}f}, {longitude:.{coord_decimals}f}</p>'
             f'{description}{entries}</details>'
         )
 
@@ -1308,12 +1350,18 @@ def render_journey_sections(presentation):
         f'<span><strong>{len(dataset.images):,}</strong> Images</span>',
     ]
 
+    groups = (
+        _location_groups(dataset)
+        if dataset.privacy.coordinates != "omit"
+        else ()
+    )
+
     if dataset.privacy.coordinates != "omit":
         components.extend([
             f'<span><strong>{dataset.mapped:,}</strong> Geotagged</span>',
             (
                 '<span><strong>'
-                f'{len(_location_groups(dataset)):,}'
+                f'{len(groups):,}'
                 '</strong> Locations</span>'
             ),
         ])
@@ -1327,7 +1375,7 @@ def render_journey_sections(presentation):
     components.append('</div></section>')
 
     if presentation.show_map:
-        components.append(render_journey_map(presentation))
+        components.append(render_journey_map(presentation, groups=groups))
 
     if presentation.show_statistics:
         components.append(
@@ -1432,24 +1480,24 @@ JOURNEY_CSS = """
     padding:0;
     list-style:none;
 }
-.journey-gallery-item a {
+.journey-location-gallery > li a {
     display:flex;
     flex-direction:column;
     gap:4px;
     color:inherit;
     text-decoration:none;
 }
-.journey-gallery-item a:hover span {
+.journey-location-gallery > li a:hover span {
     text-decoration:underline;
 }
-.journey-gallery-item img {
+.journey-location-gallery > li img {
     display:block;
     width:100%;
     aspect-ratio:4/3;
     object-fit:cover;
     border-radius:5px;
 }
-.journey-gallery-item span {
+.journey-location-gallery > li span {
     overflow-wrap:anywhere;
     font-size:.85em;
 }
@@ -1791,6 +1839,7 @@ def render_journey_statistics(presentation):
     from kim_statistics import distance_metres
 
     dataset = presentation.dataset
+    units = _preferred_units(presentation)
     items = []
 
     if dataset.privacy.capture_dates and dataset.days:
@@ -1824,7 +1873,7 @@ def render_journey_statistics(presentation):
         items.extend([
             ("Track segments", f"{len(dataset.track.segments):,}"),
             ("Track points", f"{count:,}"),
-            ("Track distance", f"{distance / 1000:,.2f} km"),
+            ("Track distance", _format_distance(distance, units)),
         ])
 
     if dataset.privacy.altitude:
@@ -1844,8 +1893,8 @@ def render_journey_statistics(presentation):
 
         if elevations:
             items.extend([
-                ("Lowest elevation", f"{min(elevations):,.1f} m"),
-                ("Highest elevation", f"{max(elevations):,.1f} m"),
+                ("Lowest elevation", _format_elevation(min(elevations), units, decimals=1)),
+                ("Highest elevation", _format_elevation(max(elevations), units, decimals=1)),
             ])
 
     if not items:
@@ -1869,6 +1918,7 @@ def render_journey_elevation(presentation):
     from kim_journey import elevation_display_bins
 
     dataset = presentation.dataset
+    units = _preferred_units(presentation)
 
     if not dataset.privacy.altitude or not dataset.track:
         return ""
@@ -1945,6 +1995,12 @@ def render_journey_elevation(presentation):
 
         previous = (x, y(last))
 
+    zero_unit = (
+        ("mi" if cumulative / 0.3048 >= 5280 else "ft")
+        if units == "imperial"
+        else ("km" if cumulative >= 1000 else "m")
+    )
+
     return (
         '<section class="journey-section">'
         '<h2>Elevation profile</h2>'
@@ -1955,11 +2011,11 @@ def render_journey_elevation(presentation):
         f'height="{height}" rx="12"/>'
         f'<g class="journey-grid"><path d="M{left} {top}'
         f'V{top + plot_height}H{left + plot_width}"/></g>'
-        f'<text x="8" y="{top + 10}">{high:,.0f} m</text>'
-        f'<text x="8" y="{top + plot_height}">{low:,.0f} m</text>'
-        f'<text x="{left}" y="232">0 km</text>'
+        f'<text x="8" y="{top + 10}">{_format_elevation(high, units, decimals=0)}</text>'
+        f'<text x="8" y="{top + plot_height}">{_format_elevation(low, units, decimals=0)}</text>'
+        f'<text x="{left}" y="232">0 {zero_unit}</text>'
         f'<text x="{left + plot_width}" y="232" '
-        f'text-anchor="end">{cumulative / 1000:,.2f} km</text>'
+        f'text-anchor="end">{_format_distance(cumulative, units, compact=True)}</text>'
         '<g class="journey-track">'
         + "".join(geometry)
         + '</g></svg></section>'

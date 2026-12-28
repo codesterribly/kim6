@@ -367,6 +367,87 @@ def primary_core(data, info, editable):
     return b''.join(pieces)
 
 
+def _exif_gps_rationals(data, info):
+    """Return exact raw GPS IFD RATIONAL/SRATIONAL entries from APP1 Exif.
+
+    Fails closed on ambiguous Exif segments, malformed TIFF/IFD structures,
+    or out-of-bounds rational offsets.
+    """
+    exif_segments = [
+        jpeg.payload(data, seg)
+        for seg in info.segments
+        if seg.marker == 0xe1 and jpeg.payload(data, seg).startswith(b"Exif\x00\x00")
+    ]
+    if not exif_segments:
+        return None
+    if len(exif_segments) != 1:
+        raise ValueError("Multiple APP1 Exif segments prevent GPS rational verification.")
+
+    tiff = exif_segments[0][6:]
+    if len(tiff) < 8:
+        raise ValueError("Truncated APP1 Exif TIFF header.")
+
+    order = tiff[:2]
+    if order == b"II":
+        endian = "<"
+    elif order == b"MM":
+        endian = ">"
+    else:
+        raise ValueError("Invalid APP1 Exif TIFF byte order.")
+
+    magic, ifd0_offset = struct.unpack_from(endian + "HI", tiff, 2)
+    if magic != 42:
+        raise ValueError("Invalid APP1 Exif TIFF magic number.")
+
+    def _read_ifd(offset):
+        if offset < 8 or offset + 2 > len(tiff):
+            raise ValueError("APP1 Exif IFD offset out of bounds.")
+        (entry_count,) = struct.unpack_from(endian + "H", tiff, offset)
+        table_end = offset + 2 + entry_count * 12
+        if table_end > len(tiff):
+            raise ValueError("Truncated APP1 Exif IFD directory.")
+        entries = []
+        for index in range(entry_count):
+            pos = offset + 2 + index * 12
+            tag, field_type, count, raw_val = struct.unpack_from(
+                endian + "HHI4s", tiff, pos
+            )
+            entries.append((tag, field_type, count, raw_val))
+        return entries
+
+    gps_pointers = [
+        (field_type, count, raw_val)
+        for tag, field_type, count, raw_val in _read_ifd(ifd0_offset)
+        if tag == 0x8825
+    ]
+    if not gps_pointers:
+        return (order, ())
+    if len(gps_pointers) != 1:
+        raise ValueError("Multiple GPS IFD pointers prevent rational verification.")
+
+    field_type, count, raw_val = gps_pointers[0]
+    if field_type not in (4, 13) or count != 1:
+        raise ValueError("Invalid GPS IFD pointer representation.")
+
+    (gps_offset,) = struct.unpack(endian + "I", raw_val)
+    rationals = []
+    for tag, rtype, rcount, rraw in _read_ifd(gps_offset):
+        if rtype not in (5, 10):
+            continue
+        size = rcount * 8
+        if rcount == 0:
+            payload = b""
+        else:
+            (data_offset,) = struct.unpack(endian + "I", rraw)
+            if data_offset < 8 or data_offset + size > len(tiff):
+                raise ValueError("GPS rational data offset out of bounds.")
+            payload = tiff[data_offset:data_offset + size]
+        rationals.append((tag, rtype, rcount, payload))
+
+    rationals.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    return (order, tuple(rationals))
+
+
 def verify(before, after, edits):
     editable = []
     if any(key.startswith("XMP-") for key in edits):
@@ -375,7 +456,7 @@ def verify(before, after, edits):
         editable.append((0xed, b"Photoshop 3.0\0"))
     # Semantic scope verification independently checks every EXIF
     # observation, including untargeted fields and binary MakerNotes.
-    if "IFD0:Artist" in edits:
+    if any(tag in edits for tag in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription")):
         editable.append((0xe1, b"Exif\x00\x00"))
     original, updated = inspect(before), inspect(after)
     if original.kind != updated.kind or before[original.end:] != after[updated.end:]:
@@ -384,6 +465,11 @@ def verify(before, after, edits):
         raise ValueError('JPEG auxiliary component boundaries changed.')
     if primary_core(before, original, editable) != primary_core(after, updated, editable):
         raise ValueError('JPEG encoded image or protected metadata changed.')
+    if original.kind == 'sef' and (0xe1, b"Exif\x00\x00") in editable:
+        if _exif_gps_rationals(before, original) != _exif_gps_rationals(after, updated):
+            raise ValueError(
+                'Samsung descriptive SEF GPS rational representation changed.'
+            )
     if original.kind == 'gopro':
         jpeg.inspect_gopro_thumbnail_mpf(after, require_exact_primary=True)
     relocations = {}

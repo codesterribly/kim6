@@ -272,8 +272,8 @@ def main():
     runtime = Path(args.runtime)
     output = Path(args.output)
 
-    if len(args.names) != 12:
-        parser.error("Expected twelve static menus")
+    if len(args.names) != 13:
+        parser.error("Expected thirteen static menus")
 
     if args.names != sorted(set(args.names)):
         parser.error(

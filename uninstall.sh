@@ -503,6 +503,41 @@ if [ "$runtime_owned" = true ]; then
 
   rmdir -- "$cache" 2>/dev/null || true
 
+  # Remove only KIMng-owned compiled gettext catalogs recorded in the manifest.
+  if [ -f "$RUNTIME/.kimng-manifest" ]; then
+    while IFS= read -r locale_rel; do
+      [ -n "$locale_rel" ] || continue
+      locale_path="$RUNTIME/$locale_rel"
+      check_file "$locale_path"
+      if [ -f "$locale_path" ]; then
+        rm -- "$locale_path"
+        removed_files=$((removed_files + 1))
+        if [ "$verbose" = true ] && [ "$quiet" = false ]; then
+          printf '  Removed locale: %s\n' "$locale_rel"
+        fi
+        rmdir -- \
+          "$(dirname "$locale_path")" \
+          "$(dirname "$(dirname "$locale_path")")" 2>/dev/null || true
+      fi
+    done < <(python3 -B - "$RUNTIME/.kimng-manifest" <<'KIMNG_OWNED_LOCALES'
+import json
+import re
+import sys
+
+pattern = re.compile(r"^locale/[A-Za-z0-9_@.-]+/LC_MESSAGES/kimng\.mo$")
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as stream:
+        data = json.load(stream)
+except (OSError, ValueError):
+    raise SystemExit(0)
+for name in sorted(data.get("files", ())):
+    if pattern.fullmatch(name):
+        print(name)
+KIMNG_OWNED_LOCALES
+)
+    rmdir -- "$RUNTIME/locale" 2>/dev/null || true
+  fi
+
   # Only remove directories that are actually empty.
 
   rmdir -- \

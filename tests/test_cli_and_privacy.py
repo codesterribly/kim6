@@ -272,7 +272,7 @@ class CliContractTests(unittest.TestCase):
 
 
 class PrivacyF14RegressionTests(unittest.TestCase):
-    def test_phase_a_and_phase_b_redaction_orientation_and_preservation(self):
+    def test_readonly_privacy_inspection_and_unavailable_recipe_redaction(self):
         with tempfile.TemporaryDirectory(prefix="kimng-f14-reg-") as tmp:
             root = Path(tmp)
             out_dir = root / "out"
@@ -324,6 +324,8 @@ class PrivacyF14RegressionTests(unittest.TestCase):
     def test_standalone_privacy_route_removed(self):
         menu = (REPO_ROOT / 'src' / 'kim_metadataorganize.desktop.in').read_text()
         self.assertNotIn('045RedactPrivacy', menu)
+        self.assertNotIn('045RedactImage', menu)
+        self.assertNotIn('kim_privacy_dialog.py', menu)
         self.assertNotIn('redact)', DISPATCHER.read_text())
         self.assertFalse((BIN_DIR / 'kim_privacy_dialog.py').exists())
         self.assertNotIn('kim_privacy_dialog.py', (REPO_ROOT / 'tools' / 'install_inventory.sh').read_text())

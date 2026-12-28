@@ -197,25 +197,30 @@ def run_compression_review(
         from kim_trace_qt import install_gui_trace
         install_gui_trace(_app, _kimng_gui_trace_started)
 
+    from kim_translation import tr, trn
+
     dialog = CompressionReview()
-    dialog.setWindowTitle(review_title("Compress"))
+    dialog.setWindowTitle(review_title(tr("Compress")))
     layout = QVBoxLayout(dialog)
 
     eligible_count = sum(record[2] != "Excluded" for record in records)
     excluded_count = sum(record[2] == "Excluded" for record in records)
-    noun = "image" if eligible_count == 1 else "images"
-    heading_text = f"{eligible_count} eligible {noun}"
+    heading_text = trn(
+        "{count} eligible image",
+        "{count} eligible images",
+        eligible_count,
+    ).format(count=eligible_count)
     if excluded_count:
-        heading_text += f" ({excluded_count} excluded)"
+        heading_text += " " + tr("({count} excluded)").format(count=excluded_count)
     heading_label = QLabel(heading_text)
     heading_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     layout.addWidget(heading_label)
 
     create = QRadioButton(
-        "Create new files (originals untouched)"
+        tr("Create new files (originals untouched)")
     )
     overwrite = QRadioButton(
-        "Overwrite originals (confirmation required)"
+        tr("Overwrite originals (confirmation required)")
     )
     overwrite.setEnabled(False)
     overwrite.setToolTip(

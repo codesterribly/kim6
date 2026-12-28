@@ -10,7 +10,12 @@ from kim_destination import (
     PostPublicationDurabilityError, publish_reviewed_derivative, verify_entry,
 )
 from kim_preview import verify_plan
-from kim_process import ProcessCancelled, inspection_context, private_stage_workspace, run_process, source_token, stage
+from kim_process import (
+    ProcessCancelled, inspection_context, private_stage_workspace,
+    run_process, source_token, stage,
+    trace_clock, trace_count, trace_interval,
+)
+from kim_trace import phase_scope
 
 _IMAGE_RECORD = r"%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n"
 _PROFILE_VALUE = re.compile(r"base64:[A-Za-z0-9+/=]+|-")
@@ -46,16 +51,26 @@ def _native_pixel_fingerprint(path):
     # These coders have qualified header inventories. Use them only to
     # select the raw exporter. Its full decode must reproduce every record.
     if path.suffix.lower() in {".jpg", ".jpeg", ".jpe", ".png", ".tif", ".tiff", ".webp"}:
-        header = inspect_image_source(path, expected, fields=fields, timeout=180)
+        header_started = trace_clock()
+        try:
+            header = inspect_image_source(path, expected, fields=fields, timeout=180)
+        finally:
+            trace_interval("fingerprint.native.header", header_started, detail=False)
         if (not header.returncode and not header.stderr.strip()
                 and header.stdout.partition(b"|")[0] in {b"JPEG", b"PNG", b"TIFF", b"WEBP"}):
+            trace_count("fingerprint.native.header_fast_path")
             result = _export_fingerprint(path, expected, header.stdout, fields)
             if result is not None:
                 return result
 
-    observation = inspect_image_source(
-        path, expected, fields=fields, full_decode=True, timeout=180,
-    )
+    trace_count("fingerprint.native.header_fallback")
+    fallback_started = trace_clock()
+    try:
+        observation = inspect_image_source(
+            path, expected, fields=fields, full_decode=True, timeout=180,
+        )
+    finally:
+        trace_interval("fingerprint.native.fallback_decode", fallback_started, detail=False)
     if observation.returncode or observation.stderr.strip():
         raise ValueError(
             observation.stderr.decode(errors="replace")[:1000]
@@ -146,6 +161,7 @@ def _export_fingerprint(path, expected, inventory, confirm_fields=None):
 
     thread = Thread(target=consume)
     thread.start()
+    export_started = trace_clock()
 
     try:
         checkpoint()
@@ -177,6 +193,7 @@ def _export_fingerprint(path, expected, inventory, confirm_fields=None):
     finally:
         os.close(writer)
         thread.join()
+        trace_interval("fingerprint.native.export", export_started, detail=False)
 
     if observed["error"]:
         raise observed["error"]
@@ -1149,7 +1166,7 @@ def verify_metadata_scope(
                 continue
 
             if group == 'EXIF' and not removal:
-                ifd = 'IFD0' if tag in ('Artist', 'Copyright', 'ModifyDate') else 'ExifIFD'
+                ifd = 'IFD0' if tag in ('Artist', 'Copyright', 'ImageDescription', 'ModifyDate') else 'ExifIFD'
                 if ifd not in groups:
                     continue
             if tag == 'all' or fnmatchcase(name, tag):
@@ -1186,7 +1203,7 @@ def verify_metadata_scope(
         not removal
         and encoded_format == 'JPEG'
         and any(
-            (assignment.startswith('EXIF:') or assignment == 'IFD0:Artist') and value
+            (assignment.startswith('EXIF:') or assignment in ('IFD0:Artist', 'IFD0:Copyright', 'IFD0:ImageDescription')) and value
             for assignment, value in edits.items()
         )
         and not any(
@@ -1583,7 +1600,7 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
     # descriptive tag. Verification still checks every untargeted field.
     tool_options = (
         ["-api", "NoMandatory=1"]
-        if edits.get("IFD0:Artist") == "" else []
+        if any(edits.get(tag) == "" for tag in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription")) else []
     )
     checked_metadata_tool(
         ["exiftool", "-overwrite_original_in_place", "-P",
@@ -1596,15 +1613,30 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
 
 def verify_preservation(
     snapshot, output, pixels, profiles, *,
-    encoded_format=None, opaque_gopro=False,
+    encoded_format=None, opaque_gopro=False, opaque_dji=False,
 ):
     stage("Verifying image and color preservation")
     if opaque_gopro:
         if (qualify_gopro_source(snapshot) is None
                 or qualify_gopro_source(output) is None):
             raise ValueError("GoPro structure could not be verified.")
-    if (image_fingerprint(output) != pixels
-            or color_profiles(output, opaque_gopro=opaque_gopro) != profiles):
+    if opaque_dji:
+        from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
+        try:
+            snap_obs = inspect_dependent_thumbnail_mpf(jpeg_preservation_data(snapshot))
+            out_obs = inspect_dependent_thumbnail_mpf(jpeg_preservation_data(output))
+        except (GainMapError, OSError, ValueError) as exc:
+            raise ValueError("DJI structure could not be verified.") from exc
+        if snap_obs.get("camera") != "dji" or out_obs.get("camera") != "dji":
+            raise ValueError("DJI structure could not be verified.")
+    verify_started = trace_clock()
+    try:
+        with phase_scope("verification"):
+            verified_pixels = image_fingerprint(output)
+    finally:
+        trace_interval("output.verification.fingerprint", verify_started, detail=False)
+    if (verified_pixels != pixels
+            or color_profiles(output, opaque_gopro=opaque_gopro, opaque_dji=opaque_dji) != profiles):
         raise ValueError("The metadata edit changed decoded pixels or color information.")
     if encoded_format:
         verify_encoded_data(snapshot, output, encoded_format)
@@ -1645,7 +1677,12 @@ def verify_metadata_edit(
 
     stage("Verifying decoded image content")
 
-    decoded = image_fingerprint(output)
+    verify_started = trace_clock()
+    try:
+        with phase_scope("verification"):
+            decoded = image_fingerprint(output)
+    finally:
+        trace_interval("output.verification.fingerprint", verify_started, detail=False)
     if decoded != pixels:
         raise ValueError(
             "The metadata edit changed decoded image content."

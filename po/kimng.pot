@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-09 18:38+0000\n"
+"POT-Creation-Date: 2026-12-28 03:03+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16,8 +16,38 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/bin/kim_compress_core.py:797
+#: src/bin/kim_extensions_dialog.py:1698
+msgid " failed"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5213
+msgid " options"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1700
+msgid " warning"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3339
+#, python-brace-format
+msgid " · {seconds:.1f} s · {rate:.1f} files/s"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1000
 msgid "(adjusted)"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:417
+msgid "(varies)"
+msgstr ""
+
+#: src/bin/kim_compress_review.py:214
+#, python-brace-format
+msgid "({count} excluded)"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3728
+msgid "1 inspected image"
 msgstr ""
 
 #: src/kim_video_av1.desktop.in:18 src/kim_video_h264.desktop.in:18
@@ -35,6 +65,10 @@ msgstr ""
 msgid "1080p • Smallest file • MP4"
 msgstr ""
 
+#: src/bin/kim_action_dialog.py:3238
+msgid "180°"
+msgstr ""
+
 #: src/kim_video_av1.desktop.in:33 src/kim_video_h264.desktop.in:33
 #: src/kim_video_h265.desktop.in:33
 msgid "720p • Balanced • MP4"
@@ -50,7 +84,31 @@ msgstr ""
 msgid "720p • Smallest file • MP4"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:818
+#: src/bin/kim_action_dialog.py:3236
+msgid "90° CCW"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3237
+msgid "90° CW"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5010
+msgid "A partial report may remain."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4917
+msgid "A report already exists at this location. Choose a different filename to keep the existing report."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:357
+msgid "A required EXIF component-layout declaration is missing. The independent raster decoding result establishes whether the available decoder could read the image."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:20
+msgid "A single image geometry could not be established."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1021
 msgid "AVIF lossy quality:"
 msgstr ""
 
@@ -66,7 +124,7 @@ msgstr ""
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:77
+#: src/bin/kim_all:86
 msgid "About KIMng"
 msgstr ""
 
@@ -74,12 +132,66 @@ msgstr ""
 msgid "Above image"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:53
+#: src/bin/kim_extensions_dialog.py:695
+msgid "Action"
+msgstr ""
+
+#: src/bin/kim_location_dialog.py:707
+msgid "Add GPS location"
+msgstr ""
+
+#: src/kim_metadataorganize.desktop.in:66
 msgid "Add watermark…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:630
-msgid "All statuses"
+#: src/bin/kim_extensions_dialog.py:1561 src/bin/kim_extensions_dialog.py:1932
+#: src/bin/kim_extensions_dialog.py:3270 src/bin/kim_extensions_dialog.py:4038
+msgid "Advisories"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1068
+msgid "Advisory"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4136
+msgid "Affected images: {count:,}"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3252
+msgid "All results"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3351
+msgid "All selected checks passed"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4035
+msgid "All severities"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:450
+#, python-brace-format
+msgid "All {count} GIF frames decoded. Complete timing declarations could not be qualified."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1039
+msgid "Animation"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:371
+msgid "Animation detected"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:321
+msgid "Animation detected. Timing declarations could not be qualified."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2528
+msgid "Animation inspection"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:456
+msgid "Animation validation is not qualified for this representation."
 msgstr ""
 
 #: src/bin/kim_contactsheet_dialog.py:73
@@ -90,11 +202,23 @@ msgstr ""
 msgid "Auto-rotate using EXIF"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:803
+#: src/bin/kim_action_dialog.py:3305
+msgid "Auto-rotate using EXIF orientation"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1006
 msgid "Automatic"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:804
+#: src/bin/kim_extensions_dialog.py:90
+msgid "Auxiliary representation could not be qualified."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:139
+msgid "Available EXIF orientation checked. Format-specific dimension comparison is not qualified."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1007
 msgid "Baseline"
 msgstr ""
 
@@ -102,11 +226,15 @@ msgstr ""
 msgid "Below image"
 msgstr ""
 
-#: src/bin/kim_job.py:1140
-msgid "Bytes saved:"
+#: src/bin/kim_dates_unified.py:1596
+msgid "Blocked images and reasons"
 msgstr ""
 
-#: src/bin/kim_ui.py:34
+#: src/bin/kim_extensions_dialog.py:4863
+msgid "CSV report (*.csv);;JSON report (*.json);;HTML report (*.html)"
+msgstr ""
+
+#: src/bin/kim_ui.py:26
 msgid "Camera Timezone"
 msgstr ""
 
@@ -114,15 +242,23 @@ msgstr ""
 msgid "Camera and lens"
 msgstr ""
 
-#: src/bin/kim_compress.py:246
+#: src/bin/kim_extensions_dialog.py:3581
+msgid "Camera manufacturer"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3582
+msgid "Camera model"
+msgstr ""
+
+#: src/bin/kim_compress.py:293
 msgid "Cancel"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:121
+#: src/bin/kim_compress_core.py:122
 msgid "Cancelled files:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1219
+#: src/bin/kim_extensions_dialog.py:3360 src/bin/kim_extensions_dialog.py:4794
 msgid "Cancelling inspection…"
 msgstr ""
 
@@ -142,123 +278,300 @@ msgstr ""
 msgid "Captions beneath each image"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:344
+#: src/bin/kim_extensions_dialog.py:3866
+msgid "Change"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:726
 msgid "Change destination"
 msgstr ""
 
-#: src/bin/kim_ui.py:23
+#: src/bin/kim_extensions_dialog.py:968
+msgid "Check HDR content"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:972
+msgid "Check Motion Photos"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2637
+msgid "Check against a metadata profile"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:987
+msgid "Check animation"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:954
+msgid "Check color profiles"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:964
+msgid "Check embedded previews"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:934
+msgid "Check everything"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:939 src/bin/kim_ui.py:15
 msgid "Check extensions"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:48
-msgid "Check extensions…"
+#: src/bin/kim_extensions_dialog.py:935
+msgid "Check extensions, container structures, decoding, color profiles, metadata, image properties, XMP sidecars and supported auxiliary content."
 msgstr ""
 
-#: src/bin/kim_ui.py:35
+#: src/bin/kim_extensions_dialog.py:1065 src/bin/kim_extensions_dialog.py:1080
+msgid "Check failed"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:949
+msgid "Check image decoding"
+msgstr ""
+
+#: src/kim_metadataorganize.desktop.in:46
+msgid "Check image health…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:944
+msgid "Check image integrity"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:982
+msgid "Check image properties"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:959
+msgid "Check metadata"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:977
+msgid "Check sidecars"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1082
+msgid "Check warning"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2695
+msgid "Check:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3362
+msgid "Checking image health…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4908
+msgid "Choose CSV, JSON or HTML."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:994
+msgid "Choose a combination of image health checks."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1861
+msgid "Choose checks…"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3256
+msgid "Choose transformation destination"
+msgstr ""
+
+#: src/bin/kim_ui.py:27
 msgid "Choose which dates inside the image to update. This doesn't change the file's modification date unless you also select that operation."
 msgstr ""
 
-#: src/bin/kim_ui.py:37
+#: src/bin/kim_extensions_dialog.py:2459
+msgid "Clear selection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2027
+msgid "Collection analysis"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2023
+msgid "Collection summary and report comparison"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3929
+msgid "Collection summary…"
+msgstr ""
+
+#: src/bin/kim_ui.py:29
 msgid "Color Profile / sRGB"
 msgstr ""
 
-#: src/bin/kim_ui.py:37
+#: src/bin/kim_extensions_dialog.py:1034
+msgid "Color profile"
+msgstr ""
+
+#: src/bin/kim_ui.py:29
 msgid "Color profiles tell applications how colors should appear. sRGB is a good choice for web sharing and general compatibility. KIMng converts colors using the original profile when available."
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:18
+#: src/bin/kim_extensions_dialog.py:940
+msgid "Compare filename extensions with detected image formats. Incorrect extensions can be corrected by creating copies."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:983
+msgid "Compare image geometry with primary EXIF dimension and orientation declarations."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5192 src/bin/kim_extensions_dialog.py:5432
 msgid "Compare metadata"
 msgstr ""
 
-#: src/bin/kim_compress.py:256
+#: src/bin/kim_extensions_dialog.py:3933
+msgid "Compare previous report…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3821
+msgid "Compare reports"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3851
+msgid "Comparison uses recorded inspection observations. An image absent from the current selection is not necessarily missing from disk. Unreported findings do not establish successful repair."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1663
+msgid "Complete"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:548
+msgid "Complete APNG frame decoding is not qualified."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:554
+msgid "Complete animated WebP decoding is not qualified."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:336
+msgid "Complete animation decoding remains unqualified."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:345
+msgid "Complete animation timing inventory is unavailable."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:542
+msgid "Complete decoding is not qualified for this format."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:663
+#, python-brace-format
+msgid "Complete decoding passed for {count} image frame(s)."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2535
+msgid "Complete inspection"
+msgstr ""
+
+#: src/bin/kim_health_formats.py:125
+msgid "Complete structural inspection is not qualified."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:950
+msgid "Completely decode supported JPEG, PNG, WebP, GIF and TIFF image data. This check may take longer."
+msgstr ""
+
+#: src/bin/kim_compress_review.py:203
+msgid "Compress"
+msgstr ""
+
+#: src/bin/kim_compress.py:303
 msgid "Compress Images"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:98
+#: src/kim_convertcompress.desktop.in:93
 msgid "Compress custom…"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:93
+#: src/kim_convertcompress.desktop.in:88
 msgid "Compress maximum"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:88
+#: src/kim_convertcompress.desktop.in:83
 msgid "Compress recommended"
 msgstr ""
 
-#: src/bin/kim_compress.py:245
+#: src/bin/kim_compress.py:292
 msgid "Compressing selected images…"
 msgstr ""
 
-#: src/bin/kim_ui.py:38
+#: src/bin/kim_ui.py:30
 msgid "Compression Quality"
 msgstr ""
 
-#: src/bin/kim_job.py:1119
-msgid "Compression cancelled. Successfully saved results were kept"
-msgstr ""
-
-#: src/bin/kim_job.py:1125
-msgid "Compression completed"
-msgstr ""
-
-#: src/bin/kim_job.py:1121
-msgid "Compression failed"
-msgstr ""
-
-#: src/bin/kim_compress_core.py:814
+#: src/bin/kim_compress_core.py:1017
 msgid "Compression level:"
 msgstr ""
 
-#: src/bin/kim_job.py:1123
-msgid "Compression partially completed"
-msgstr ""
-
-#: src/bin/kim_compress_core.py:228 src/bin/kim_compress_core.py:231
+#: src/bin/kim_compress_core.py:229 src/bin/kim_compress_core.py:232
 msgid "Compression quality must be 1-100."
 msgstr ""
 
-#: src/bin/kim_job.py:1147
-msgid "Compression settings:"
+#: src/bin/kim_extensions_dialog.py:2007
+msgid "Configure columns"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:78
-msgid "Convert PDF pages to images…"
+#: src/bin/kim_extensions_dialog.py:2009
+msgid "Configure inventory columns"
+msgstr ""
+
+#: src/bin/kim_health_properties.py:72
+msgid "Conflicting primary EXIF orientation values."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:375
+msgid "Conflicting thumbnail orientation declarations."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:140
+msgid "Container representation not fully qualified: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1032
+msgid "Container structure"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:298
+msgid "Content format could not be qualified"
 msgstr ""
 
 #: src/kim_convertcompress.desktop.in:73
-msgid "Convert custom…"
-msgstr ""
-
-#: src/kim_convertcompress.desktop.in:28
-msgid "Convert to AVIF"
+msgid "Convert PDF pages to images…"
 msgstr ""
 
 #: src/kim_convertcompress.desktop.in:68
-msgid "Convert to BMP"
-msgstr ""
-
-#: src/kim_convertcompress.desktop.in:38
-msgid "Convert to GIF"
-msgstr ""
-
-#: src/kim_convertcompress.desktop.in:43
-msgid "Convert to HEIC/HEIF"
+msgid "Convert custom…"
 msgstr ""
 
 #: src/kim_convertcompress.desktop.in:13
+msgid "Convert to AVIF"
+msgstr ""
+
+#: src/kim_convertcompress.desktop.in:18
+msgid "Convert to BMP"
+msgstr ""
+
+#: src/kim_convertcompress.desktop.in:23
+msgid "Convert to GIF"
+msgstr ""
+
+#: src/kim_convertcompress.desktop.in:28
+msgid "Convert to HEIC/HEIF"
+msgstr ""
+
+#: src/kim_convertcompress.desktop.in:33
 msgid "Convert to JPEG"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:58
-msgid "Convert to JPEG 2000 (lossless)"
+#: src/kim_convertcompress.desktop.in:38
+msgid "Convert to JPEG 2000"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:63
-msgid "Convert to JPEG 2000 (lossy)"
-msgstr ""
-
-#: src/kim_convertcompress.desktop.in:53
+#: src/kim_convertcompress.desktop.in:43
 msgid "Convert to JPEG XL"
 msgstr ""
 
@@ -266,25 +579,72 @@ msgstr ""
 msgid "Convert to PDF"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:18
+#: src/kim_convertcompress.desktop.in:53
 msgid "Convert to PNG"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:33
+#: src/kim_convertcompress.desktop.in:58
 msgid "Convert to TIFF"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:23
+#: src/kim_convertcompress.desktop.in:63
 msgid "Convert to WebP"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:631
-#: src/bin/kim_extensions_dialog.py:878
+#: src/bin/kim_extensions_dialog.py:5193
+msgid "Copy"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4089
+msgid "Copy finding"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5309
+msgid "Copy findings"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5390
+msgid "Copy selected filenames"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5394
+msgid "Copy selected full paths"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:213
 msgid "Correct"
 msgstr ""
 
-#: src/bin/kim_all:87
+#: src/bin/kim_extensions_dialog.py:4648
+msgid "Correction excluded from review."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4656
+msgid "Correction: fix extension. The original will be kept."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5195
+msgid "Corrections"
+msgstr ""
+
+#: src/bin/kim_all:96
 msgid "Could not open the KIMng license."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5153
+msgid "Could not start the metadata application."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3642
+msgid "Counts represent affected images, not individual diagnostics. Categories may overlap. Processing time sums per-image worker times; parallel processing means it may exceed elapsed time."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1562
+msgid "Coverage"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:812
+msgid "Create 1 correctly named image copy."
 msgstr ""
 
 #: src/kim_createpublish.desktop.in:28
@@ -327,56 +687,261 @@ msgstr ""
 msgid "Create animated GIF from video…"
 msgstr ""
 
+#: src/bin/kim_dates_unified.py:1569
+msgid "Create copies: original images will not be modified."
+msgstr ""
+
+#: src/bin/kim_compress_review.py:220
+msgid "Create new files (originals untouched)"
+msgstr ""
+
 #: src/kim_video_utilities.desktop.in:33
 msgid "Create video contact sheet…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:814
+msgid "Create {count:,} correctly named image copies."
 msgstr ""
 
 #: src/kim_cropresizerotateflipflop.desktop.in:33
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:311
+#: src/bin/kim_extensions_dialog.py:692
 msgid "Current"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:650
+#: src/bin/kim_extensions_dialog.py:1557
 msgid "Current suffix"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:223 src/bin/kim_compress_core.py:796
+#: src/bin/kim_action_dialog.py:3239 src/bin/kim_compress_core.py:224
+#: src/bin/kim_compress_core.py:999
 msgid "Custom"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:993
+msgid "Custom checks…"
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:80
 msgid "Custom per-image captions"
 msgstr ""
 
-#: src/bin/kim_ui.py:35
+#: src/bin/kim_action_dialog.py:3239
+msgid "Custom rotation"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2833
+msgid "Custom selection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:272 src/bin/kim_extensions_dialog.py:1077
+msgid "Damaged"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1934 src/bin/kim_extensions_dialog.py:3272
+msgid "Damaged or empty"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5366
+msgid "Damaged or empty images"
+msgstr ""
+
+#: src/bin/kim_ui.py:27
 msgid "Date Fields / All Dates"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:649
-msgid "Detected format"
+#: src/bin/kim_health_properties.py:256
+msgid "Date consistency: "
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:790 src/bin/kim_extensions_dialog.py:1087
-msgid "Discovering selected files…"
+#: src/bin/kim_health_inspection.py:355
+#, python-brace-format
+msgid "Declared play count: {count}."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:424
+#, python-brace-format
+msgid "Declared repetitions: {count}."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1081
+msgid "Decode failed"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:644
+msgid "Decoded frame count differs from the preliminary frame inventory."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:636
+msgid "Decoder format differs from the detected format."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:591
+msgid "Decoder returned an unsuccessful result."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1563
+msgid "Decoding"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:673
+msgid "Decoding exceeded the inspection time limit."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:500
+msgid "Decoding not attempted because preliminary inspection did not qualify the source."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2577
+msgid "Delete"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2929
+msgid "Delete inspection profile"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2930
+#, python-brace-format
+msgid "Delete the saved profile named {name}?"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3867
+msgid "Details"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:945
+msgid "Detect empty files and inspect image headers and supported JPEG, PNG and WebP container structures."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1555
+msgid "Dimensions"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3579
+msgid "Directory"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3324
+msgid "Discovering selected images…"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3240
+msgid "EXIF"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3240
+msgid "EXIF auto-rotation"
+msgstr ""
+
+#: src/bin/kim_health_properties.py:90
+msgid "EXIF height differs from primary JPEG height."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:257
+msgid "EXIF thumbnail could not be qualified: "
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:249
+msgid "EXIF thumbnail reference and JPEG boundaries passed."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:61
+msgid "EXIF version compatibility"
+msgstr ""
+
+#: src/bin/kim_health_properties.py:85
+msgid "EXIF width differs from primary JPEG width."
+msgstr ""
+
+#: src/bin/kim_location_dialog.py:707
+msgid "Edit GPS location"
 msgstr ""
 
 #: src/kim_locationgps.desktop.in:18
 msgid "Edit GPS metadata…"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:23
+#: src/kim_metadataorganize.desktop.in:18
 msgid "Edit metadata…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2685
+msgid "Edit profile…"
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:292
+#, python-brace-format
+msgid "Embedded XMP and sidecar differ for {tag}: {sidecar}. Neither representation was modified."
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:78 src/bin/kim_contactsheet_dialog.py:70
 msgid "Embedded caption"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:62 src/bin/kim_extensions_dialog.py:632
-#: src/bin/kim_extensions_dialog.py:878
+#: src/bin/kim_extensions_dialog.py:1035
+msgid "Embedded metadata"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:955
+msgid "Embedded property declarations could not be inspected."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:273 src/bin/kim_extensions_dialog.py:1078
+msgid "Empty file"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4036
+msgid "Errors"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:725
+msgid "Exact ICC extraction could not be established. The profile may be malformed or unsupported."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5354
+msgid "Exclude selected corrections"
+msgstr ""
+
+#: src/bin/kim_dates_unified.py:1612
+#, python-brace-format
+msgid "Exclude {count} blocked image from this operation"
+msgid_plural "Exclude {count} blocked images from this operation"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_health_inspection.py:1018
+msgid "ExifTool reported no metadata validation issues."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:400
+msgid "Existing LibRaw backend decoded the image raster. Complete proprietary RAW structure validation is not provided."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1067
+msgid "Expected suffix: ."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4879
+msgid "Export image health report"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1996
+msgid "Export inspection report"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1994
+msgid "Export inspection report…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4872 src/bin/kim_extensions_dialog.py:4907
+#: src/bin/kim_extensions_dialog.py:4916 src/bin/kim_extensions_dialog.py:4927
+#: src/bin/kim_extensions_dialog.py:5014 src/bin/kim_extensions_dialog.py:5020
+msgid "Export report"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:213
 msgid "Extension mismatch"
 msgstr ""
 
@@ -388,7 +953,7 @@ msgstr ""
 msgid "Extract automatic thumbnail"
 msgstr ""
 
-#: src/kim_convertcompress.desktop.in:83
+#: src/kim_convertcompress.desktop.in:78
 msgid "Extract embedded images from PDF…"
 msgstr ""
 
@@ -396,48 +961,218 @@ msgstr ""
 msgid "Extract frame at timestamp…"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:118
+#: src/bin/kim_extensions_dialog.py:1064
+msgid "Failed"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1083
+msgid "Failed check"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1935 src/bin/kim_extensions_dialog.py:3273
+msgid "Failed checks"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:119
 msgid "Failed files (first 10):"
 msgstr ""
 
-#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:648
+#: src/bin/kim_extensions_dialog.py:2591
+msgid "File and image"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:290
+msgid "File contains no data"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1556 src/bin/kim_extensions_dialog.py:3614
+msgid "File size"
+msgstr ""
+
+#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:1552
 msgid "Filename"
 msgstr ""
 
-#: src/bin/kim_job.py:1129
-msgid "Files cancelled:"
+#: src/bin/kim_extensions_dialog.py:1031
+msgid "Filename extension"
 msgstr ""
 
-#: src/bin/kim_job.py:1127
-msgid "Files failed:"
+#: src/bin/kim_health_inspection.py:1069
+msgid "Filename extension matches detected format."
 msgstr ""
 
-#: src/bin/kim_job.py:1129
-msgid "Files skipped:"
+#: src/bin/kim_dates_unified.py:1580
+msgid "Filenames and destinations come from the current KIMng preview plan, including collision handling."
 msgstr ""
 
-#: src/bin/kim_job.py:1126
-msgid "Files successfully processed:"
+#: src/bin/kim_extensions_dialog.py:4056
+msgid "Finding"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:819
-msgid "Filter inspection status"
+#: src/bin/kim_extensions_dialog.py:2200 src/bin/kim_extensions_dialog.py:4376
+#: src/bin/kim_extensions_dialog.py:4383 src/bin/kim_extensions_dialog.py:4394
+msgid "Findings"
 msgstr ""
 
-#: src/kim_cropresizerotateflipflop.desktop.in:68
+#: src/bin/kim_extensions_dialog.py:785 src/bin/kim_extensions_dialog.py:793
+msgid "Fix extension"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3241
+msgid "Flip Vertically"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3307
 msgid "Flip vertically"
 msgstr ""
 
-#: src/kim_cropresizerotateflipflop.desktop.in:63
+#: src/bin/kim_action_dialog.py:3242
+msgid "Flop Horizontally"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3309
 msgid "Flop horizontally"
 msgstr ""
 
-#: src/bin/kim_ui.py:38
+#: src/bin/kim_extensions_dialog.py:1553
+msgid "Format"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3709
+msgid "Format and structure"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1559
+msgid "Frames"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4676
+msgid "Frames observed: "
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:409
+msgid "GIF timing inventory differs from decoded frame count."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:187
+msgid "GPS consistency: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3608
+msgid "Group"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3576
+msgid "Group by:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2247
+msgid "Group recurring diagnostics across inspected images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2239
+msgid "Grouped findings…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:401
+#, python-brace-format
+msgid "Header inspection incomplete: {reason}"
+msgstr ""
+
+#: src/bin/kim_ui.py:30
 msgid "Higher quality generally preserves more detail but creates larger files. Lower quality generally makes smaller files but may lose detail. Results vary by image and format."
 msgstr ""
 
-#: src/bin/kim_contactsheet_dialog.py:68 src/bin/kim_ui.py:33
+#: src/bin/kim_health_inspection.py:786
+msgid "ICC boundaries passed, but the profile is not supported by Qt color management."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:814
+msgid "ICC extraction is not qualified for this JPEG XL representation."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:792
+msgid "ICC header, tag boundaries and color-space interpretation passed. {size:,} bytes; {space}."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:748
+msgid "ICC tag directory exceeds profile boundaries."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:774
+msgid "ICC tag payload exceeds valid profile boundaries."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3865
+msgid "Image"
+msgstr ""
+
+#: src/bin/kim_contactsheet_dialog.py:68 src/bin/kim_ui.py:25
 msgid "Image Capture Date"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4743
+msgid "Image changed since inspection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:682
+msgid "Image content will remain unchanged. Original files will be kept."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1033
+msgid "Image decoding"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2514
+msgid "Image delivery"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2117
+msgid "Image details"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:367
+msgid "Image dimensions are declared in a metadata directory where the JPEG specification does not expect them. Compare the independent image properties result."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3580
+msgid "Image format"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1071
+msgid "Image format could not be established."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:429
+msgid "Image headers checked; complete structural validation was not established."
+msgstr ""
+
+#: src/kim_locationgps.desktop.in:33
+msgid "Image journey map…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1040
+msgid "Image properties"
+msgstr ""
+
+#: src/kim_metadataorganize.desktop.in:51
+msgid "Image statistics…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3609 src/bin/kim_extensions_dialog.py:4057
+msgid "Images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5365
+msgid "Images with failed checks"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5368
+msgid "Images with limited coverage"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5364
+msgid "Images with warnings"
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:90
@@ -448,40 +1183,176 @@ msgstr ""
 msgid "Include image capture date"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1114
-msgid "Inspecting: "
+#: src/bin/kim_extensions_dialog.py:4007
+msgid "Include limited diagnostic coverage"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1089 src/bin/kim_extensions_dialog.py:1165
-msgid "Inspection could not be completed."
+#: src/bin/kim_extensions_dialog.py:5350
+msgid "Include selected corrections"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:73 src/bin/kim_extensions_dialog.py:634
-#: src/bin/kim_extensions_dialog.py:642
+#: src/bin/kim_extensions_dialog.py:1075
+msgid "Incorrect extension"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:309
+#, python-brace-format
+msgid "Incorrect extension; suggested suffix: .{suffix}"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:353 src/bin/kim_health_inspection.py:422
+msgid "Infinite looping."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:978
+msgid "Inspect adjacent XMP files and identify ambiguous image associations."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:955
+msgid "Inspect embedded ICC profile headers, tag boundaries and supported color-space interpretation."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:969
+msgid "Inspect qualified JPEG gain maps and auxiliary references."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:973
+msgid "Inspect qualified embedded Motion Photo video and component boundaries."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:988
+msgid "Inspect supported animation markers and frame observations."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:965
+msgid "Inspect supported embedded EXIF JPEG thumbnail references."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1883
+msgid "Inspect the selected images again using fresh observations."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2173 src/bin/kim_extensions_dialog.py:4055
+msgid "Inspection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3511
+msgid "Inspection cancelled. Completed results are retained. Corrections are unavailable."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3355
+msgid "Inspection complete"
+msgstr ""
+
+#: src/bin/kim_dates_unified.py:1603
+msgid "Inspection failed"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:275 src/bin/kim_health_inspection.py:226
 msgid "Inspection failure"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:621
-msgid "Inspection interrupted."
+#: src/bin/kim_extensions_dialog.py:3367
+msgid "Inspection incomplete"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:798
+#: src/bin/kim_extensions_dialog.py:2897
+msgid "Inspection profile"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1919
 msgid "Inspection progress"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:950
-msgid "Inspection uses file content. Unknown formats are not necessarily corrupt."
+#: src/bin/kim_extensions_dialog.py:1840
+msgid "Inspection:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:811
+#: src/bin/kim_health_properties.py:68
+msgid "Invalid EXIF orientation."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:740
+msgid "Invalid ICC header or profile size."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:365
+msgid "Invalid embedded thumbnail orientation declaration."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:28
+msgid "Invalid image dimensions."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:59
+msgid "Invalid primary EXIF property: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1037
+msgid "JPEG HDR content"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1014
 msgid "JPEG Huffman optimization:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:810
+#: src/bin/kim_extensions_dialog.py:1038
+msgid "JPEG Motion Photo"
+msgstr ""
+
+#: src/bin/kim_health_formats.py:205
+msgid "JPEG XL decoded geometry differs from its header."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:233
+msgid "JPEG XL decoder detected truncated image data. "
+msgstr ""
+
+#: src/bin/kim_health_formats.py:239
+msgid "JPEG XL decoding could not be qualified: "
+msgstr ""
+
+#: src/bin/kim_health_formats.py:222
+msgid "JPEG XL decoding exceeded its inspection time limit."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:190
+msgid "JPEG XL image exceeds the pixel inspection limit."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:212
+msgid "JPEG XL reference decoding and decoded raster verification passed."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:168
+msgid "JPEG XL source exceeds the decoding inspection limit."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:175
+msgid "JPEG and supported auxiliary-container checks passed: "
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:393
+msgid "JPEG animation is not applicable; Motion Photo content is checked separately."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:328
+msgid "JPEG application segments can contain vendor-specific information. The metadata validator does not recognize this segment. Its presence alone does not establish damage."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1036
+msgid "JPEG embedded previews"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1013
 msgid "JPEG encoding mode:"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:809
+#: src/bin/kim_extensions_dialog.py:193
+msgid "JPEG marker and scan boundaries checked."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1012
 msgid "JPEG quality:"
 msgstr ""
 
@@ -497,20 +1368,24 @@ msgstr ""
 msgid "JPEG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_all:48
+#: src/bin/kim_extensions_dialog.py:3792
+msgid "JSON report (*.json)"
+msgstr ""
+
+#: src/bin/kim_all:52
 msgid "KIMng"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:784 src/bin/kim_extensions_dialog.py:1277
-msgid "KIMng - Check extensions"
+#: src/bin/kim_extensions_dialog.py:1802
+msgid "KIMng - Check image health"
 msgstr ""
 
-#: src/bin/kim_compress.py:347
+#: src/bin/kim_extensions_dialog.py:2439
+msgid "KIMng - Choose image health checks"
+msgstr ""
+
+#: src/bin/kim_compress.py:525
 msgid "KIMng - Compress"
-msgstr ""
-
-#: src/bin/kim_job.py:1157
-msgid "KIMng - Compression results"
 msgstr ""
 
 #: src/kim_video_av1.desktop.in:7
@@ -537,6 +1412,18 @@ msgstr ""
 msgid "KIMng - Crop/Resize/Rotate"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:3570
+msgid "KIMng - Image Health - Collection summary"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3828
+msgid "KIMng - Image Health - Report comparison"
+msgstr ""
+
+#: src/bin/kim_location_dialog.py:2863
+msgid "KIMng - Location results"
+msgstr ""
+
 #: src/kim_locationgps.desktop.in:7
 msgid "KIMng - Location/GPS"
 msgstr ""
@@ -547,6 +1434,10 @@ msgstr ""
 
 #: src/kim_recipes.desktop.in:7
 msgid "KIMng - Recipes"
+msgstr ""
+
+#: src/bin/kim_location_dialog.py:502
+msgid "KIMng - Reduce GPS accuracy"
 msgstr ""
 
 #: src/kim_settingsabout.desktop.in:7
@@ -561,35 +1452,64 @@ msgstr ""
 msgid "KIMng - Web Export"
 msgstr ""
 
-#: src/bin/kim_ui.py:25
+#: src/bin/kim_ui.py:17
 msgid "KIMng identifies formats from file content, not filename extensions. Search or filter the results to find specific images. Review Changes includes every extension mismatch, regardless of the current filter. Corrected copies keep the original image content. Original files are not overwritten. Unknown formats are not necessarily corrupt."
 msgstr ""
 
-#: src/bin/kim_ui.py:43
+#: src/bin/kim_ui.py:35
 msgid "KIMng saves new files without replacing existing ones. If a filename is taken, it adds a number. The final name is checked again when saving."
 msgstr ""
 
-#: src/bin/kim_ui.py:44
+#: src/bin/kim_ui.py:36
 msgid "KIMng uses Photoshop's saved composite when available, or ImageMagick's best-effort reconstruction. Complex layers and effects may look different. Your original PSD is never modified."
 msgstr ""
 
-#: src/bin/kim_compress.py:251 src/bin/kim_compress.py:295
-#: src/bin/kim_compress.py:300 src/bin/kim_compress.py:324
-#: src/bin/kim_compress.py:334 src/bin/kim_compress.py:392
-#: src/bin/kim_compress.py:433 src/bin/kim_compress.py:531
-#: src/bin/kim_compress.py:540 src/bin/kim_compress.py:560
+#: src/bin/kim_compress.py:298 src/bin/kim_compress.py:471
+#: src/bin/kim_compress.py:476 src/bin/kim_compress.py:501
+#: src/bin/kim_compress.py:512 src/bin/kim_compress.py:572
+#: src/bin/kim_compress.py:618 src/bin/kim_compress.py:720
+#: src/bin/kim_compress.py:729 src/bin/kim_compress.py:749
 msgid "KIMng – Compress"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3997
+msgid "KIMng – Image Health – Grouped findings"
 msgstr ""
 
 #: src/bin/kim_contactsheet_dialog.py:74
 msgid "Large"
 msgstr ""
 
+#: src/bin/kim_health_findings.py:198
+msgid "Large metadata arrays not inspected"
+msgstr ""
+
 #: src/kim_settingsabout.desktop.in:23
 msgid "License"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:218
+#: src/bin/kim_extensions_dialog.py:1661
+msgid "Limited"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:271 src/bin/kim_extensions_dialog.py:1066
+#: src/bin/kim_extensions_dialog.py:1076
+msgid "Limited checks"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3613 src/bin/kim_extensions_dialog.py:4039
+msgid "Limited coverage"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3275
+msgid "Limited diagnostic coverage"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4733 src/bin/kim_extensions_dialog.py:4784
+msgid "Loading preview…"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:219
 msgid "Maximum"
 msgstr ""
 
@@ -597,40 +1517,223 @@ msgstr ""
 msgid "Medium"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:807
+#: src/bin/kim_extensions_dialog.py:5152
+msgid "Metadata"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1084
+msgid "Metadata advisory"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:25 src/bin/kim_health_findings.py:185
+msgid "Metadata alignment"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2596
+msgid "Metadata and embedded content"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:187
+msgid "Metadata fields use odd byte offsets. This is an alignment conformance issue."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1045
+msgid "Metadata profile"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2507
+msgid "Metadata quality"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:46
+msgid "Metadata tag ordering"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1037
+msgid "Metadata validation exceeded its time limit."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1008
+msgid "Metadata validator returned an unsuccessful result."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1023
+msgid "Metadata was inspected, but complete validation was not established."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:158
+msgid "Missing XMP packet wrapper"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:89
+msgid "Missing metadata declarations"
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:255
+msgid "Multiple same-stem XMP sidecars found."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:406
+#, python-brace-format
+msgid "Native HEIF/AVIF raster decoding passed for {count} image record(s)."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:319
+msgid "Native decoder rejected the image."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:363
+msgid "Native image decoding passed."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:365
+msgid "Native image headers read successfully."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:375
+msgid "Native inspection exceeded its time limit."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1010
 msgid "No"
 msgstr ""
 
-#: src/bin/kim_job.py:1146
-msgid "No outputs were successfully published; size savings are not applicable."
+#: src/bin/kim_health_inspection.py:242
+msgid "No EXIF JPEG thumbnail."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:78
+msgid "No HDR auxiliary representation detected."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:65
+msgid "No HDR gain map in the qualified container."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:83
+msgid "No Motion Photo representation detected."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:72
+msgid "No Motion Photo video in the qualified container."
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:183
+msgid "No RDF metadata container found."
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:247
+msgid "No adjacent same-stem XMP sidecar found."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:387
+msgid "No animation markers in the qualified container."
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3303
+msgid "No change (0°)"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:732
+msgid "No embedded ICC profile reported by the qualified extractor."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:420
+msgid "No explicit repeat declaration."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2787
+msgid "No metadata profiles available."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2149 src/bin/kim_extensions_dialog.py:3390
+#: src/bin/kim_extensions_dialog.py:4452
+msgid "No preview"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1074 src/bin/kim_extensions_dialog.py:1085
+#: src/bin/kim_extensions_dialog.py:1931 src/bin/kim_extensions_dialog.py:3269
+msgid "No problems detected"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:351
+msgid "No repeat declaration."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3752
+msgid "No saved inspection results reused."
 msgstr ""
 
 #: src/bin/kim_album_dialog.py:77
 msgid "None"
 msgstr ""
 
-#: src/bin/kim_job.py:1141
-msgid "Not applicable (zero original size)"
+#: src/bin/kim_health_findings.py:119
+msgid "Nonstandard image dimension declarations"
 msgstr ""
 
-#: src/bin/kim_ui.py:40
+#: src/bin/kim_health_findings.py:68
+msgid "Nonstandard metadata field types"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:172
+msgid "Nonstandard metadata tags"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:284
+msgid "Not a regular file"
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:99
+msgid "Not a regular sidecar file: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1062 src/bin/kim_extensions_dialog.py:1073
+msgid "Not applicable"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1067
+msgid "Not checked"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1936 src/bin/kim_extensions_dialog.py:3274
+msgid "Not fully checked"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5367
+msgid "Not fully checked images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1061
+msgid "Not present"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:399
+msgid "One GIF frame observed."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:91
+msgid "One or more metadata fields required by the format specification were not found. See the technical diagnostics for the specific declarations."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:70
+msgid "One or more metadata fields use a data type different from the specification. Their interpretation may vary between applications."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5189 src/bin/kim_extensions_dialog.py:5416
+msgid "Open image"
+msgstr ""
+
+#: src/bin/kim_ui.py:32
 msgid "Optimize JPEG Huffman Coding"
 msgstr ""
 
-#: src/bin/kim_job.py:1138
-msgid "Original total size:"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:301
-msgid "Originals will be kept."
-msgstr ""
-
-#: src/bin/kim_ui.py:43
+#: src/bin/kim_ui.py:35
 msgid "Output Filename / Location"
 msgstr ""
 
-#: src/bin/kim_job.py:1139
-msgid "Output total size:"
+#: src/bin/kim_compress_review.py:223
+msgid "Overwrite originals (confirmation required)"
 msgstr ""
 
 #: src/kim_webexport.desktop.in:28
@@ -645,39 +1748,145 @@ msgstr ""
 msgid "PNG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_ui.py:44
+#: src/bin/kim_ui.py:36
 msgid "PSD Compatibility"
 msgstr ""
 
-#: src/bin/kim_job.py:1142
-msgid "Percentage increased:"
+#: src/bin/kim_extensions_dialog.py:2713
+msgid "Partially checked items are required preliminary checks. Click one to include it as an independent inspection result."
 msgstr ""
 
-#: src/bin/kim_job.py:1142
-msgid "Percentage saved:"
+#: src/bin/kim_extensions_dialog.py:270 src/bin/kim_extensions_dialog.py:1060
+#: src/bin/kim_extensions_dialog.py:1072
+msgid "Passed"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:805
+#: src/bin/kim_extensions_dialog.py:1895
+msgid "Passed means the selected qualified checks passed. Unsupported representations remain limited. Auxiliary validation covers qualified JPEG representations. Other formats and unsupported checks remain limited."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3744
+msgid "Persistent cache disabled."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2521
+msgid "Photographic RAW inspection"
+msgstr ""
+
+#: src/bin/kim_health_properties.py:133
+msgid "Positive image geometry established. No primary EXIF property declarations returned."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:144
+msgid "Possible camera metadata offset problems"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4701 src/bin/kim_extensions_dialog.py:4774
+#: src/bin/kim_extensions_dialog.py:4785
+msgid "Preview unavailable"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3835
+msgid "Previous: {previous:,} images · Current: {current:,} images · In both: {common:,} images · Changes: {changes:,}"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:167
+msgid "Primary JPEG boundaries checked. Auxiliary representation not fully qualified: "
+msgstr ""
+
+#: src/bin/kim_health_properties.py:126
+msgid "Primary JPEG dimensions and available EXIF property declarations are consistent."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:657
+msgid "Primary JPEG raster decoded successfully. Auxiliary content is reported separately."
+msgstr ""
+
+#: src/bin/kim_health_properties.py:387
+msgid "Primary image and embedded thumbnail have different orientation declarations. The thumbnail may have been independently rotated."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3258
+msgid "Problems and warnings"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3615
+msgid "Processing time (s)"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3705
+msgid "Processing time by inspection:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1214
+msgid "Profile inspection unavailable."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2886
+msgid "Profile name:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2692
+msgid "Profile:"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1008
 msgid "Progressive"
 msgstr ""
 
-#: src/bin/kim_ui.py:39
+#: src/bin/kim_ui.py:31
 msgid "Progressive JPEG"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:312
+#: src/bin/kim_extensions_dialog.py:693
 msgid "Proposed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:403 src/bin/kim_extensions_dialog.py:410
+#: src/bin/kim_health_formats.py:106
+msgid "Qualified GIF blocks, extensions and trailer boundaries passed."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:119
+msgid "Qualified ISO-BMFF container and image payload references passed."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:179
+msgid "Qualified JPEG XL geometry is unavailable."
+msgstr ""
+
+#: src/bin/kim_health_formats.py:82
+msgid "Qualified TIFF directories and image payload references passed."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2499
+msgid "Quick integrity check"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2503
+msgid "Raster integrity"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:786 src/bin/kim_extensions_dialog.py:794
 msgid "Ready"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1875 src/bin/kim_extensions_dialog.py:5194
+msgid "Recheck"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5358
+msgid "Recheck by result"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5346
+msgid "Recheck selected images"
 msgstr ""
 
 #: src/kim_recipes.desktop.in:18
 msgid "Recipe editor…"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:221
+#: src/bin/kim_compress_core.py:222
 msgid "Recommended"
 msgstr ""
 
@@ -685,7 +1894,7 @@ msgstr ""
 msgid "Reduce exact GPS location…"
 msgstr ""
 
-#: src/bin/kim_ui.py:42
+#: src/bin/kim_ui.py:34
 msgid "Remove All Metadata"
 msgstr ""
 
@@ -701,15 +1910,40 @@ msgstr ""
 msgid "Remove metadata…"
 msgstr ""
 
-#: src/bin/kim_ui.py:42
+#: src/bin/kim_ui.py:34
 msgid "Removes embedded information such as camera details, dates, GPS, copyright and color profiles. Use the more specific removal options if you want to keep other information."
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:38
+#: src/kim_metadataorganize.desktop.in:56
 msgid "Rename images…"
 msgstr ""
 
-#: src/bin/kim_ui.py:36
+#: src/bin/kim_extensions_dialog.py:2905
+msgid "Replace saved checks"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2906
+#, python-brace-format
+msgid "Replace the saved profile named {name}?"
+msgstr ""
+
+#: src/bin/kim_dates_unified.py:1572
+msgid "Replacement mode: review every Replace action above."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5021
+msgid "Report saved to:"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2613 src/bin/kim_extensions_dialog.py:2615
+msgid "Required"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:1047
+msgid "Required metadata observations are unavailable."
+msgstr ""
+
+#: src/bin/kim_ui.py:28
 msgid "Reset from Settings"
 msgstr ""
 
@@ -717,11 +1951,11 @@ msgstr ""
 msgid "Resize custom…"
 msgstr ""
 
-#: src/bin/kim_ui.py:41
+#: src/bin/kim_ui.py:33
 msgid "Resize to Fit / Exact Dimensions"
 msgstr ""
 
-#: src/bin/kim_ui.py:41
+#: src/bin/kim_ui.py:33
 msgid "Resize to Fit keeps the original proportions within your chosen dimensions. Exact Dimensions forces the specified width and height, which can stretch the image."
 msgstr ""
 
@@ -737,23 +1971,43 @@ msgstr ""
 msgid "Resize to fit 1600 × 1600"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:372 src/bin/kim_extensions_dialog.py:1195
+#: src/bin/kim_extensions_dialog.py:2173
+msgid "Result"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3952
+msgid "Reuse qualified structural and decoding results during subsequent inspections. Metadata and sidecars are always checked separately."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3939
+msgid "Reuse saved inspection results"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:754
 msgid "Review Changes"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:970
-msgid "Review Changes…"
+#: src/bin/kim_extensions_dialog.py:5559
+msgid "Review corrections"
 msgstr ""
 
-#: src/kim_cropresizerotateflipflop.desktop.in:53
+#: src/bin/kim_extensions_dialog.py:3198
+msgid "Review corrections ({count:,})…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2296
+msgid "Review corrections…"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3238 src/bin/kim_action_dialog.py:3316
 msgid "Rotate 180°"
 msgstr ""
 
-#: src/kim_cropresizerotateflipflop.desktop.in:43
+#: src/bin/kim_action_dialog.py:3237 src/bin/kim_action_dialog.py:3312
 msgid "Rotate 90° clockwise"
 msgstr ""
 
-#: src/kim_cropresizerotateflipflop.desktop.in:48
+#: src/bin/kim_action_dialog.py:3236 src/bin/kim_action_dialog.py:3314
 msgid "Rotate 90° counterclockwise"
 msgstr ""
 
@@ -761,35 +2015,98 @@ msgstr ""
 msgid "Rotate custom…"
 msgstr ""
 
+#: src/bin/kim_action_dialog.py:3321
+#, python-brace-format
+msgid "Rotate {deg}° clockwise"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3320
+#, python-brace-format
+msgid "Rotate {deg}° counterclockwise"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3323
+#, python-brace-format
+msgid "Rotate {val}°"
+msgstr ""
+
 #: src/kim_recipes.desktop.in:13
 msgid "Run a recipe…"
 msgstr ""
 
-#: src/bin/kim_ui.py:39
+#: src/bin/kim_extensions_dialog.py:2576
+msgid "Save as…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2885
+msgid "Save custom checks"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2569
+msgid "Saved checks:"
+msgstr ""
+
+#: src/bin/kim_ui.py:31
 msgid "Saves JPEG images in multiple passes, so a partially downloaded image can appear before the full file arrives. It does not change image dimensions or the selected quality. File size may change slightly."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:806
+#: src/bin/kim_extensions_dialog.py:1978
 msgid "Search filenames or paths…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:810
-msgid "Search images"
+#: src/bin/kim_extensions_dialog.py:4026
+msgid "Search findings or affected images…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:42
+#: src/bin/kim_health_inspection.py:173
 msgid "Select a regular file without a symlink"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:33
+#: src/bin/kim_extensions_dialog.py:4084
+msgid "Select affected images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2458
+msgid "Select all"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:46
 msgid "Select an ordinary file with no symlinks or hardlink aliases"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:33
+#: src/bin/kim_extensions_dialog.py:5444
+msgid "Select exactly two images to compare metadata."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:930
+msgid "Select images or a folder in Dolphin."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3790
+msgid "Select previous image health report"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2448
+msgid "Select the inspections you want to perform. Required checks are included automatically."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3060
+msgid "Selected checks: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2222
+msgid "Selected inspection findings"
+msgstr ""
+
+#: src/kim_metadataorganize.desktop.in:38
 msgid "Set creator/copyright/usage…"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:43
+#: src/bin/kim_dates_unified.py:1424
+msgid "Set dates"
+msgstr ""
+
+#: src/kim_metadataorganize.desktop.in:61
 msgid "Set dates…"
 msgstr ""
 
@@ -797,19 +2114,39 @@ msgstr ""
 msgid "Settings…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:814
+#: src/bin/kim_extensions_dialog.py:4054
+msgid "Severity"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:5190 src/bin/kim_extensions_dialog.py:5421
+msgid "Show in Dolphin"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1959
+msgid "Show matching inspection results"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2209 src/bin/kim_extensions_dialog.py:4012
+msgid "Show technical diagnostics"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1983
 msgid "Show:"
 msgstr ""
 
-#: src/bin/kim_job.py:1140
-msgid "Size increase:"
+#: src/bin/kim_health_sidecars.py:105
+msgid "Sidecar exceeds the 8 MiB inspection limit: "
 msgstr ""
 
-#: src/bin/kim_job.py:1144
-msgid "Size statistics unavailable: a published output size could not be read."
+#: src/bin/kim_action_dialog.py:3243
+msgid "Skip"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:124
+#: src/bin/kim_action_dialog.py:3303
+msgid "Skipped"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:125
 msgid "Skipped files:"
 msgstr ""
 
@@ -817,48 +2154,214 @@ msgstr ""
 msgid "Small"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:45
+#: src/bin/kim_health_findings.py:48
+msgid "Some metadata directory entries are stored outside their expected sequence. The issue concerns metadata conformance and may affect compatibility with stricter readers."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:27
+msgid "Some metadata fields are stored at odd byte offsets. Stricter metadata readers may object to this representation. This does not by itself establish damaged image data."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:337
+msgid "Source changed before inspection"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:304 src/bin/kim_extensions_dialog.py:364
+#: src/bin/kim_health_inspection.py:188
 msgid "Source changed during inspection"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:313
+#: src/bin/kim_extensions_dialog.py:1204
+msgid "Source changed during profile inspection."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:710 src/bin/kim_health_inspection.py:850
+msgid "Source changed since inspection."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:515 src/bin/kim_health_inspection.py:559
+msgid "Source changed since preliminary inspection."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:845
+msgid "Source did not qualify for metadata validation."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:705
+msgid "Source did not qualify for profile inspection."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:694
 msgid "Source directory"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:798
+#: src/bin/kim_health_formats.py:274
+msgid "Source exceeds the 256 MiB native inspection limit."
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1001
 msgid "Starting preset:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:314 src/bin/kim_extensions_dialog.py:652
+#: src/bin/kim_extensions_dialog.py:696 src/bin/kim_extensions_dialog.py:1554
 msgid "Status"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:651
+#: src/bin/kim_extensions_dialog.py:4637
+msgid "Suggested filename: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1558
 msgid "Suggested suffix"
 msgstr ""
 
-#: src/bin/kim_ui.py:33
+#: src/bin/kim_extensions_dialog.py:70
+msgid "Supported Motion Photo video and component references passed."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:424
+msgid "Supported structural and header checks passed."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4163
+msgid "Technical diagnostics"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:348
+msgid "The GPS metadata does not declare its specification version. Coordinates may still be readable."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:160
+msgid "The XMP representation lacks its customary packet wrapper. Compatibility with some metadata applications may differ."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:338
+msgid "The altitude reference uses a field type different from the EXIF specification. The warning concerns metadata representation, not image decoding."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:132
+msgid "The available metadata reader does not recognize some manufacturer-specific data. This does not establish damaged image data."
+msgstr ""
+
+#: src/bin/kim_ui.py:25
 msgid "The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date."
 msgstr ""
 
-#: src/bin/kim_all:83
+#: src/bin/kim_health_findings.py:318
+msgid "The file contains a metadata field introduced in a newer EXIF specification than the version it declares. This does not by itself indicate damaged image pixels."
+msgstr ""
+
+#: src/bin/kim_all:92
 msgid "The installed license or xdg-open is unavailable."
 msgstr ""
 
-#: src/bin/kim_ui.py:34
+#: src/bin/kim_health_findings.py:174
+msgid "The metadata contains tag declarations outside the expected specification."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:823
+msgid "The metadata extractor does not recognize this DDS representation."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:200
+msgid "The metadata reader skipped some large arrays. Complete validation of those arrays has not been established."
+msgstr ""
+
+#: src/bin/kim_health_findings.py:106
+msgid "The metadata validator does not recognize one or more field values. Their intended meaning cannot be established from this diagnostic alone."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:949
+msgid "The metadata validator does not recognize this DDS representation."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3805
+msgid "The report exceeds the 64 MiB import limit."
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:261
+msgid "The sidecar stem matches multiple image files."
+msgstr ""
+
+#: src/bin/kim_ui.py:26
 msgid "The timezone where the image was taken. If you don't know it, choose Unknown. KIMng won't guess based on your computer's timezone."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:68 src/bin/kim_extensions_dialog.py:71
-#: src/bin/kim_extensions_dialog.py:633
+#: src/bin/kim_health_findings.py:146
+msgid "The validator reports potentially incorrect references within manufacturer-specific metadata. Automatic repair is not supported."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:275
+msgid "This auxiliary check is not qualified for the source representation."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:265
+msgid "This inspection covers primary JPEG containers."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:302 src/bin/kim_health_inspection.py:309
+msgid "This representation is not treated as animation."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:369
+msgid "Timing declarations inspected; complete animation frame decoding remains unqualified."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1705 src/bin/kim_health_findings.py:695
+#: src/bin/kim_health_findings.py:704 src/bin/kim_health_findings.py:710
+msgid "Unknown"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4469
+msgid "Unknown format"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:274 src/bin/kim_health_inspection.py:219
+#: src/bin/kim_health_inspection.py:222
 msgid "Unknown or unsupported format"
 msgstr ""
 
-#: src/bin/kim_ui.py:53
+#: src/bin/kim_health_findings.py:82
+msgid "Unrecognized JPEG application segments"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:130
+msgid "Unrecognized camera-specific metadata"
+msgstr ""
+
+#: src/bin/kim_health_findings.py:104
+msgid "Unrecognized metadata values"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1079
+msgid "Unsupported"
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:146
+msgid "Unsupported XML declarations: "
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:162
+msgid "Unsupported declared encoding: "
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:136
+msgid "Unsupported sidecar encoding: "
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2898
+msgid "Use a name of at most 100 characters."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2730
+msgid "Use selected checks"
+msgstr ""
+
+#: src/bin/kim_ui.py:197
 msgid "Use the current value from KIMng Settings for this batch instead of your custom value. The preview shows the value that will be applied."
 msgstr ""
 
-#: src/bin/kim_ui.py:36
+#: src/bin/kim_ui.py:28
 msgid "Use the value from KIMng Settings instead of a custom recipe value. Future changes in Settings will automatically apply to this recipe."
 msgstr ""
 
@@ -866,24 +2369,33 @@ msgstr ""
 msgid "User Guide"
 msgstr ""
 
-#: src/bin/kim_ui.py:40
+#: src/bin/kim_ui.py:32
 msgid "Uses more efficient lossless coding of the JPEG's compressed data. It can reduce file size without changing the decoded image pixels or selected JPEG quality. It may take slightly longer to encode."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:960
+msgid "Validate supported embedded metadata structures and report ExifTool warnings and errors."
 msgstr ""
 
 #: src/kim_locationgps.desktop.in:13
 msgid "View GPS metadata"
 msgstr ""
 
-#: src/kim_metadataorganize.desktop.in:13
+#: src/bin/kim_extensions_dialog.py:5191 src/bin/kim_extensions_dialog.py:5428
 msgid "View metadata"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:127
-msgid "Warnings:"
+#: src/bin/kim_extensions_dialog.py:1063
+msgid "Warning"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:816
-msgid "WebP lossy quality:"
+#: src/bin/kim_extensions_dialog.py:1560 src/bin/kim_extensions_dialog.py:1933
+#: src/bin/kim_extensions_dialog.py:3271 src/bin/kim_extensions_dialog.py:4037
+msgid "Warnings"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:128
+msgid "Warnings:"
 msgstr ""
 
 #: src/kim_webexport.desktop.in:43
@@ -898,22 +2410,81 @@ msgstr ""
 msgid "WebP · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:807
+#: src/bin/kim_extensions_dialog.py:3611
+msgid "With advisories"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3612
+msgid "With errors"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3610
+msgid "With warnings"
+msgstr ""
+
+#: src/bin/kim_health_sidecars.py:226
+msgid "XMP XML structure passed."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1041
+msgid "XMP sidecars"
+msgstr ""
+
+#: src/bin/kim_compress_core.py:1010
 msgid "Yes"
 msgstr ""
 
-#: src/bin/kim_job.py:1136
-msgid "bytes"
+#: src/bin/kim_health_inspection.py:377 src/bin/kim_health_inspection.py:441
+msgid "Zero-delay frames may play differently in different viewers."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1110
-msgid "{count:,} excluded"
+#: src/bin/kim_extensions_dialog.py:3736
+msgid "in 1 group."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:427
-msgid "{count:,} extension corrections ready"
+#: src/bin/kim_extensions_dialog.py:3738
+msgid "in {count:,} groups."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1098
-msgid "{inspected:,} of {total:,} files inspected; {mismatches:,} extension mismatches"
+#: src/bin/kim_extensions_dialog.py:3730
+msgid "{count:,} inspected images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3749
+msgid "{count:,} reused saved inspection results."
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:430
+#, python-brace-format
+msgid "{count} GIF frames decoded. Declared frame delays total {seconds:.2f} seconds."
+msgstr ""
+
+#: src/bin/kim_compress_review.py:209
+#, python-brace-format
+msgid "{count} eligible image"
+msgid_plural "{count} eligible images"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_extensions_dialog.py:4169
+#, python-brace-format
+msgid "{count} image(s): {message}"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4437
+#, python-brace-format
+msgid "{count} technical diagnostics"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3330
+msgid "{done:,} of {total:,} files checked"
+msgstr ""
+
+#: src/bin/kim_health_inspection.py:361
+#, python-brace-format
+msgid "{frames} animation frames observed. Declared frame delays total {seconds:.3f} seconds."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4237
+msgid "{groups:,} distinct findings across {images:,} images."
 msgstr ""

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QToolButton, QWidget,
 )
 
-from kim_metadata_browser import MetadataOverview
+from kim_metadata_inspection_ui import MetadataOverview
 from kim_metadata_editor import ReviewDialog
 from kim_metadata_gps_actions import gps_field, field_actions
 from kim_metadata_reader import MetadataEntry, MetadataRecord

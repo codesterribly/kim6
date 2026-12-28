@@ -1174,6 +1174,30 @@ done
 
 success "${#runtime_files[@]} runtime files ready"
 
+installed_locales=()
+if [ -f "$SOURCE_DIR/po/LINGUAS" ]; then
+  if command -v msgfmt >/dev/null 2>&1; then
+    locale_stage="$(mktemp -d)"
+    while IFS= read -r locale_code || [ -n "$locale_code" ]; do
+      locale_code="${locale_code%%#*}"
+      locale_code="${locale_code//[[:space:]]/}"
+      [ -n "$locale_code" ] || continue
+      po_file="$SOURCE_DIR/po/${locale_code}.po"
+      [ -f "$po_file" ] || continue
+      mo_rel="locale/$locale_code/LC_MESSAGES/kimng.mo"
+      mo_dir="$locale_stage/$locale_code/LC_MESSAGES"
+      mkdir -p "$mo_dir"
+      msgfmt --check --output-file="$mo_dir/kimng.mo" "$po_file"
+      install_file "$mo_dir/kimng.mo" "$RUNTIME/$mo_rel" 0644
+      installed_locales+=("$mo_rel")
+    done < "$SOURCE_DIR/po/LINGUAS"
+    rm -rf -- "$locale_stage"
+    success "${#installed_locales[@]} gettext catalog(s) compiled"
+  else
+    warn 'msgfmt not found; gettext catalogs were not compiled (English fallback active)'
+  fi
+fi
+
 runtime_new="$install_new"
 runtime_changed="$install_changed"
 runtime_unchanged="$install_unchanged"
@@ -1397,12 +1421,43 @@ done
 
 success 'Offline User Guide installed'
 
+# Prune stale KIMng-owned gettext catalogs removed from po/LINGUAS.
+if [ -f "$RUNTIME/.kimng-manifest" ]; then
+  python3 -B - "$RUNTIME" "${installed_locales[@]}" <<'KIMNG_PRUNE_LOCALES'
+import json
+import re
+import sys
+from pathlib import Path
+
+runtime = Path(sys.argv[1])
+current = set(sys.argv[2:])
+pattern = re.compile(r"^locale/[A-Za-z0-9_@.-]+/LC_MESSAGES/kimng\.mo$")
+manifest_path = runtime / ".kimng-manifest"
+try:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+for name in sorted(data.get("files", ())):
+    if not pattern.fullmatch(name) or name in current:
+        continue
+    target = runtime / name
+    if target.is_symlink() or not target.is_file():
+        continue
+    target.unlink(missing_ok=True)
+    for parent in (target.parent, target.parent.parent, runtime / "locale"):
+        try:
+            parent.rmdir()
+        except OSError:
+            pass
+KIMNG_PRUNE_LOCALES
+fi
+
 # Record the actual installed runtime bytes.
 temporary="$(mktemp "$RUNTIME/.kimng-manifest.tmp.XXXXXX")"
 
 python3 -B - \
     "$SOURCE_DIR" "$RUNTIME" "$temporary" \
-    "${runtime_files[@]}" <<'KIMNG_BUILD_MANIFEST'
+    "${runtime_files[@]}" "${installed_locales[@]}" <<'KIMNG_BUILD_MANIFEST'
 import hashlib
 import json
 import os

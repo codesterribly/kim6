@@ -628,7 +628,7 @@ def derivative_worker_budget(
 @contextlib.contextmanager
 def ordered_inspections(
     inspect, inputs, *, workers, settle_started=False,
-    completion_order=False,
+    completion_order=False, span_name=None,
 ):
     """Yield ordered results with bounded admission and owned cancellation.
 
@@ -660,7 +660,10 @@ def ordered_inspections(
             parent_cancelled and parent_cancelled()
         )
 
-    @trace_span("inspection.worker")
+    if span_name is None:
+        span_name = "execution.worker" if settle_started else "inspection.worker"
+
+    @trace_span(span_name)
     def task(item):
         token = _CANCELLED.set(is_cancelled)
         try:

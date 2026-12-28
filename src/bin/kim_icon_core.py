@@ -22,10 +22,12 @@ import zipfile
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
-from kim_image_encoding import FormatRegistry, canonical_file_type, find_srgb_profile, magick_input
+from kim_image_encoding import (
+    FormatRegistry, canonical_file_type, find_srgb_profile,
+    inspect_still_image_header, magick_input,
+)
 import kim_icon_formats as formats
 import kim_svg as svg
-import kim_recipe_image as image
 from kim_process import checkpoint, identity, run_process, stage
 from kim_psd_source import LIMITS, source_session
 from kim_destination import directory_binding, directory_identity
@@ -388,7 +390,7 @@ def _inspect(path, fd, stamp):
     xml_prefix = prefix.removeprefix(b'\xef\xbb\xbf').lstrip()
     if path.suffix.lower() == '.svg' or xml_prefix.startswith(b'<'):
         return _vector_source(path, stamp, fd)
-    info, kind, width, height = image.inspect_open_path(path, fd)
+    info, kind, width, height = inspect_still_image_header(path, fd)
     if info.get('FileType') != 'PSD' and canonical_file_type(info['FileType']).lower() != kind:
         raise ValueError('Image readers disagree on the source format')
     if not (0 < width <= 16384 and 0 < height <= 16384 and width * height <= PIXEL_LIMIT):
@@ -597,10 +599,13 @@ def _magick(args):
 
 
 def _prepare_raster(source, fd, path):
+    from kim_image_encoding import inspect_image_fields
+    from kim_psd_source import prepared_read
+
     profile = find_srgb_profile()
     if profile is None:
         raise ValueError('sRGB ICC profile unavailable')
-    space = image.inspect_image_fields(
+    space = inspect_image_fields(
         source.path,
         fd=fd,
         fields='%[colorspace]',
@@ -608,13 +613,22 @@ def _prepare_raster(source, fd, path):
         limits=LIMITS,
     ).casefold()
     if 'cmyk' in space:
-        icc = image.run(['exiftool', '-s3', '-ICC_Profile:ProfileFileSignature', '-'],
-                        source=source.path, fd=fd)
-        if not icc.strip():
+        with prepared_read(
+            ['exiftool', '-s3', '-ICC_Profile:ProfileFileSignature', '-'],
+            source.path, fd,
+        ) as (resolved, stdin):
+            icc_res = run_process(resolved, stdin=stdin, timeout=120, text=True)
+        if icc_res.returncode or not icc_res.stdout.strip():
             raise ValueError('Unprofiled CMYK source has unknown colors')
-    image.run(['magick', *LIMITS, '-regard-warnings', magick_input(source.kind),
-               '-auto-orient', '-profile', profile, '-colorspace', 'sRGB',
-               '-strip', 'PNG32:' + str(path)], source=source.path, fd=fd)
+    with prepared_read(
+        ['magick', *LIMITS, '-regard-warnings', magick_input(source.kind),
+         '-auto-orient', '-profile', profile, '-colorspace', 'sRGB',
+         '-strip', 'PNG32:' + str(path)],
+        source.path, fd,
+    ) as (resolved, stdin):
+        res = run_process(resolved, stdin=stdin, timeout=120, text=True)
+    if res.returncode or 'Warning:' in (res.stderr or '') or 'Error:' in (res.stderr or ''):
+        raise ValueError('magick: ' + (res.stderr or res.stdout)[-1500:])
 
 
 

@@ -4,6 +4,7 @@ from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
 from kim_dialog_buttons import style_button, style_button_box
+from kim_translation import tr, trn
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sys
@@ -498,7 +499,7 @@ class LocationDialog(QDialog):
             layout_key = 'GPSViewerLayout' if kind == 'report' else 'GPSReductionLayout'
             self.viewer_settings = QSettings('KIMng', layout_key)
             if kind == 'reduce':
-                self.setWindowTitle('KIMng - Reduce GPS accuracy')
+                self.setWindowTitle(tr('KIMng - Reduce GPS accuracy'))
                 self.title_label.setText('Reduce GPS accuracy')
                 self.apply_button.setText('Review changes…')
                 style_button(self.apply_button, 'review', workflow_colors=True)
@@ -703,7 +704,7 @@ class LocationDialog(QDialog):
     def _init_proposal(self, files, initial):
         self.proposal = None; self.gps_snapshot = None; self._proposal_touched = False
         self._proposal_initial = initial
-        self.setWindowTitle('Edit GPS location' if initial else 'Add GPS location')
+        self.setWindowTitle(tr('Edit GPS location') if initial else tr('Add GPS location'))
         self.sidebar.hide(); self.refresh_button.hide()
         self.report_copy.hide(); self.report_map.hide()
         self.selected_image.setText(Path(self.files[0]).name)
@@ -2859,7 +2860,7 @@ def show_location_result(fields, plan):
     message, incomplete = location_result_message(plan, ok, failed, cancelled, skipped,
                                                  interrupted, fields[6:6 + count])
     dialog = QMessageBox()
-    dialog.setWindowTitle('KIMng - Location results'); dialog.setTextFormat(Qt.PlainText)
+    dialog.setWindowTitle(tr('KIMng - Location results')); dialog.setTextFormat(Qt.PlainText)
     dialog.setStandardButtons(QMessageBox.Close); dialog.setDefaultButton(QMessageBox.Close)
     dialog.setText(message)
     dialog.setIcon(QMessageBox.Warning if incomplete else QMessageBox.Information)

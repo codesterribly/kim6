@@ -560,9 +560,14 @@ class GeographicExportDialog(QDialog):
         )
 
     def update_precision_description(self, *_):
-        metres = 111320 * 10 ** (-self.precision.value())
+        from kim_location_ui import distance, preferred_units
 
-        if metres >= 1000:
+        metres = 111320 * 10 ** (-self.precision.value())
+        units = preferred_units()
+
+        if units == "imperial":
+            description = f"About {distance(metres, units)}"
+        elif metres >= 1000:
             description = f"About {metres / 1000:,.1f} km"
         else:
             description = f"About {metres:,.0f} m"

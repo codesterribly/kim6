@@ -17,6 +17,7 @@ from kim_process import (
     inspection_context,
     run_bounded_process,
 )
+from kim_translation import tr, trn
 
 
 CONTACT_DEFAULTS = {
@@ -54,7 +55,7 @@ def validate_contact_settings(config):
     ):
         value = config[key]
         if type(value) is not int or not minimum <= value <= maximum:
-            raise ValueError(f"Invalid contact sheet setting: {key}")
+            raise ValueError(tr("Invalid contact sheet setting: {key}").format(key=key))
 
     for key, choices in (
         ("fit", ("fit", "fill")),
@@ -63,37 +64,37 @@ def validate_contact_settings(config):
         ("format", ("jpg", "png")),
     ):
         if config[key] not in choices:
-            raise ValueError(f"Invalid contact sheet setting: {key}")
+            raise ValueError(tr("Invalid contact sheet setting: {key}").format(key=key))
 
     for key in (
         "timestamps", "header", "technical", "aspect_lock",
     ):
         if type(config[key]) is not bool:
-            raise ValueError(f"Invalid contact sheet setting: {key}")
+            raise ValueError(tr("Invalid contact sheet setting: {key}").format(key=key))
 
     for key in ("background", "foreground"):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", config[key]):
-            raise ValueError(f"Invalid color: {key}")
+            raise ValueError(tr("Invalid color: {key}").format(key=key))
 
     for key in ("start", "end"):
         value = config[key]
         if not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise ValueError("Invalid sampling range")
+            raise ValueError(tr("Invalid sampling range"))
         if not 0 <= value <= 86400:
-            raise ValueError("Sampling range exceeds supported limits")
+            raise ValueError(tr("Sampling range exceeds supported limits"))
 
     if config["range"] == "custom":
         if config["end"] and config["end"] <= config["start"]:
-            raise ValueError("End time must be after start time")
+            raise ValueError(tr("End time must be after start time"))
 
     if config["columns"] * config["rows"] > 64:
-        raise ValueError("A contact sheet supports at most 64 frames")
+        raise ValueError(tr("A contact sheet supports at most 64 frames"))
 
     width, height = contact_dimensions(config)
 
     if max(width, height) > 12000 or width * height > 32000000:
         raise ValueError(
-            "Output exceeds the 32 megapixel or 12,000 pixel limit"
+            tr("Output exceeds the 32 megapixel or 12,000 pixel limit")
         )
 
     return config
@@ -137,8 +138,7 @@ def check_contact_source(config, source):
 
     if expected is None or contact_stamp(source) != expected:
         raise ValueError(
-            "Source changed after contact sheet settings were approved: "
-            + source
+            tr("Source changed after contact sheet settings were approved: {source}").format(source=source)
         )
 
 
@@ -153,7 +153,7 @@ def contact_interval(config, info):
 
     if not 0 <= start < end <= duration + 0.001:
         raise ValueError(
-            "Selected sampling range is outside this video"
+            tr("Selected sampling range is outside this video")
         )
 
     return start, min(end, duration)
@@ -195,7 +195,7 @@ def contact_extract(source, config, info, edge,
         checkpoint()
 
         if frame_cancelled():
-            raise ProcessCancelled("Contact sheet cancelled")
+            raise ProcessCancelled(tr("Contact sheet cancelled"))
 
         # Filter expressions contain numeric settings only.
         # Source filenames are ordinary subprocess arguments.
@@ -238,8 +238,9 @@ def contact_extract(source, config, info, edge,
 
         if image.isNull():
             raise ValueError(
-                "Unable to decode sampled video frame at "
-                + contact_time_label(timestamp)
+                tr("Unable to decode sampled video frame at {time}").format(
+                    time=contact_time_label(timestamp)
+                )
             )
 
         return actual_position, image
@@ -262,7 +263,7 @@ def contact_extract(source, config, info, edge,
             while next_index < len(timestamps) or pending:
                 while next_index < len(timestamps) and len(pending) < workers:
                     if frame_cancelled():
-                        raise ProcessCancelled("Contact sheet cancelled")
+                        raise ProcessCancelled(tr("Contact sheet cancelled"))
 
                     index = next_index
                     next_index += 1
@@ -282,7 +283,7 @@ def contact_extract(source, config, info, edge,
         frames = [extract_frame(timestamp) for timestamp in timestamps]
 
     if contact_stamp(source) != info["identity"]:
-        raise ValueError("Video changed during frame extraction")
+        raise ValueError(tr("Video changed during frame extraction"))
 
     return frames
 
@@ -305,7 +306,7 @@ def contact_compose(config, info, frames, preview=False):
     )
 
     if canvas.isNull():
-        raise MemoryError("Cannot allocate contact sheet canvas")
+        raise MemoryError(tr("Cannot allocate contact sheet canvas"))
 
     background = QColor(config["background"])
     foreground = QColor(config["foreground"])
@@ -360,12 +361,15 @@ def contact_compose(config, info, frames, preview=False):
             y += line
 
         if config["technical"]:
-            details = (
-                f'{info["width"]} × {info["height"]}  |  '
-                f'{contact_time_label(info["duration"])}  |  '
-                f'{info["codec"].upper()}  |  '
-                f'{info["fps"]:.2f} FPS  |  '
-                f'{info["size"] / 1048576:.1f} MiB'
+            details = tr(
+                "{width} × {height}  |  {duration}  |  {codec}  |  {fps:.2f} FPS  |  {size:.1f} MiB"
+            ).format(
+                width=info["width"],
+                height=info["height"],
+                duration=contact_time_label(info["duration"]),
+                codec=info["codec"].upper(),
+                fps=info["fps"],
+                size=info["size"] / 1048576,
             )
             text(QRectF(margin, y, content_width, line), details)
             y += line
@@ -376,7 +380,7 @@ def contact_compose(config, info, frames, preview=False):
         capacity = columns * config["rows"]
 
         if len(frames) != capacity:
-            raise ValueError("Incomplete contact sheet frame inventory")
+            raise ValueError(tr("Incomplete contact sheet frame inventory"))
 
         for index, (timestamp, image) in enumerate(frames):
             row, column = divmod(index, columns)
@@ -489,16 +493,16 @@ def write_contact_image(path, config, image):
     reader = QImageReader(str(path))
 
     if not reader.canRead():
-        raise ValueError("Encoded contact sheet is unreadable")
+        raise ValueError(tr("Encoded contact sheet is unreadable"))
 
     if (
         reader.size().width(),
         reader.size().height(),
     ) != contact_dimensions(config):
-        raise ValueError("Encoded contact sheet dimensions changed")
+        raise ValueError(tr("Encoded contact sheet dimensions changed"))
 
     if reader.read().isNull():
-        raise ValueError("Encoded contact sheet failed decoding")
+        raise ValueError(tr("Encoded contact sheet failed decoding"))
 
 
 _QT_CLASS_NAMES = (
@@ -596,7 +600,7 @@ def _load_qt_classes():
                 QSizePolicy.Ignored, QSizePolicy.Expanding
             )
 
-            self.status = QLabel("Loading video frames…")
+            self.status = QLabel(tr("Loading video frames…"))
             self.status.setWordWrap(True)
             self.status.setTextFormat(Qt.PlainText)
 
@@ -660,7 +664,7 @@ def _load_qt_classes():
 
             self.changed.emit(False)
 
-            self.status.setText("Loading video frames…")
+            self.status.setText(tr("Loading video frames…"))
             self.image.clear()
             self.pixmap = None
 
@@ -759,7 +763,7 @@ def _load_qt_classes():
                 _, info, frames = self.cache
 
                 if contact_stamp(self.source) != info["identity"]:
-                    raise ValueError("Video changed; reload the preview")
+                    raise ValueError(tr("Video changed; reload the preview"))
 
                 image = contact_compose(
                     self.config, info, frames, preview=True
@@ -769,12 +773,18 @@ def _load_qt_classes():
                 self.fit_preview()
 
                 self.status.setText(
-                    f'{len(frames)} sampled frames'
+                    trn(
+                        "{count} sampled frame",
+                        "{count} sampled frames",
+                        len(frames),
+                    ).format(count=len(frames))
                 )
 
                 self.status.setToolTip(
-                    "Reduced-resolution preview. "
-                    "Timestamps indicate requested seek positions."
+                    tr(
+                        "Reduced-resolution preview. "
+                        "Timestamps indicate requested seek positions."
+                    )
                 )
                 self.changed.emit(True)
 
@@ -814,7 +824,7 @@ def _load_qt_classes():
 
             try:
                 if contact_stamp(self.source) != self.cache[1]["identity"]:
-                    raise ValueError("Video changed during preload")
+                    raise ValueError(tr("Video changed during preload"))
             except Exception as exc:
                 self.invalidate(str(exc))
                 return
@@ -872,7 +882,7 @@ def _load_qt_classes():
 
             self.resetting = True
             try:
-                self.preview.invalidate("Preload selection changed")
+                self.preview.invalidate(tr("Preload selection changed"))
             finally:
                 self.resetting = False
 
@@ -997,15 +1007,17 @@ def _load_qt_classes():
             from kim_destination import validate_shared_directory
             from PySide6.QtWidgets import QTabWidget, QFrame, QLineEdit
 
-            self.setWindowTitle("KIMng - Create Video Contact Sheet - Settings")
+            self.setWindowTitle(tr("KIMng - Create Video Contact Sheet - Settings"))
             self.resize(1160, 780)
 
             outer = QVBoxLayout(self)
 
             outer.addWidget(QLabel(
-                f"{len(sources)} selected "
-                f"{'video' if len(sources) == 1 else 'videos'}. "
-                "Original videos are not modified."
+                trn(
+                    "{count} selected video. Original videos are not modified.",
+                    "{count} selected videos. Original videos are not modified.",
+                    len(sources),
+                ).format(count=len(sources))
             ))
 
             splitter = QSplitter(Qt.Horizontal)
@@ -1015,7 +1027,7 @@ def _load_qt_classes():
             self.settings_tabs = QTabWidget()
             self.settings_tabs.setMinimumWidth(390)
             self.settings_tabs.setAccessibleName(
-                "Contact sheet settings"
+                tr("Contact sheet settings")
             )
             splitter.addWidget(self.settings_tabs)
             self.settings_splitter = splitter
@@ -1060,7 +1072,7 @@ def _load_qt_classes():
                 {
                     "source": record["source"],
                     "status": "change" if record.get("info") else "error",
-                    "detail": record.get("error", "Inspected video"),
+                    "detail": record.get("error", tr("Inspected video")),
                 }
                 for record in inspected
             ])
@@ -1121,7 +1133,7 @@ def _load_qt_classes():
                 widget.setSuffix(suffix)
                 widget.setMaximumWidth(150)
                 widget.setAccessibleName(label)
-                form.addRow(label + ":", widget)
+                form.addRow(tr("{label}:").format(label=label), widget)
                 self.controls[key] = widget
                 return widget
 
@@ -1133,7 +1145,7 @@ def _load_qt_classes():
 
                 widget.setCurrentIndex(widget.findData(config[key]))
                 widget.setAccessibleName(label)
-                form.addRow(label + ":", widget)
+                form.addRow(tr("{label}:").format(label=label), widget)
                 self.controls[key] = widget
                 return widget
 
@@ -1148,9 +1160,9 @@ def _load_qt_classes():
                 widget = QDoubleSpinBox()
                 widget.setRange(0, 86400)
                 widget.setDecimals(3)
-                widget.setSuffix(" s")
+                widget.setSuffix(tr(" s"))
                 widget.setValue(config[key])
-                form.addRow(label + ":", widget)
+                form.addRow(tr("{label}:").format(label=label), widget)
                 self.controls[key] = widget
                 return widget
 
@@ -1178,60 +1190,60 @@ def _load_qt_classes():
 
                 button.clicked.connect(choose_color)
                 update()
-                form.addRow(label + ":", button)
+                form.addRow(tr("{label}:").format(label=label), button)
 
-            form = group("Layout")
+            form = group(tr("Layout"))
 
-            spin(form, "columns", "Columns", 1, 10)
-            spin(form, "rows", "Rows", 1, 10)
-            width = spin(form, "width", "Frame width", 120, 1920, " px")
-            height = spin(form, "height", "Frame height", 90, 1920, " px")
-            lock = check(form, "aspect_lock", "Lock frame aspect ratio")
+            spin(form, "columns", tr("Columns"), 1, 10)
+            spin(form, "rows", tr("Rows"), 1, 10)
+            width = spin(form, "width", tr("Frame width"), 120, 1920, tr(" px"))
+            height = spin(form, "height", tr("Frame height"), 90, 1920, tr(" px"))
+            lock = check(form, "aspect_lock", tr("Lock frame aspect ratio"))
 
-            spin(form, "spacing", "Cell spacing", 0, 100, " px")
-            spin(form, "margin", "Outer margin", 0, 200, " px")
+            spin(form, "spacing", tr("Cell spacing"), 0, 100, tr(" px"))
+            spin(form, "margin", tr("Outer margin"), 0, 200, tr(" px"))
 
-            choice(form, "fit", "Placement", [
-                ("Fit without cropping", "fit"),
-                ("Fill with center crop", "fill"),
+            choice(form, "fit", tr("Placement"), [
+                (tr("Fit without cropping"), "fit"),
+                (tr("Fill with center crop"), "fill"),
             ])
 
-            form = group("Sampling")
+            form = group(tr("Sampling"))
 
-            choice(form, "range", "Time range", [
-                ("Entire video", "entire"),
-                ("Selected range", "custom"),
+            choice(form, "range", tr("Time range"), [
+                (tr("Entire video"), "entire"),
+                (tr("Selected range"), "custom"),
             ])
 
-            seconds(form, "start", "Start time")
-            end = seconds(form, "end", "End time")
-            end.setSpecialValueText("End of video")
+            seconds(form, "start", tr("Start time"))
+            end = seconds(form, "end", tr("End time"))
+            end.setSpecialValueText(tr("End of video"))
 
-            form = group("Appearance")
+            form = group(tr("Appearance"))
 
-            color(form, "background", "Background")
-            color(form, "foreground", "Text color")
-            spin(form, "font", "Font size", 10, 64, " px")
+            color(form, "background", tr("Background"))
+            color(form, "foreground", tr("Text color"))
+            spin(form, "font", tr("Font size"), 10, 64, tr(" px"))
 
-            check(form, "timestamps", "Show timestamps")
+            check(form, "timestamps", tr("Show timestamps"))
 
-            choice(form, "position", "Timestamp position", [
-                ("Above frame", "above"),
-                ("Below frame", "below"),
-                ("Overlay at bottom", "overlay"),
+            choice(form, "position", tr("Timestamp position"), [
+                (tr("Above frame"), "above"),
+                (tr("Below frame"), "below"),
+                (tr("Overlay at bottom"), "overlay"),
             ])
 
-            check(form, "header", "Show video filename")
-            check(form, "technical", "Show technical information")
+            check(form, "header", tr("Show video filename"))
+            check(form, "technical", tr("Show technical information"))
 
-            form = group("Output")
+            form = group(tr("Output"))
 
-            choice(form, "format", "Image format", [
+            choice(form, "format", tr("Image format"), [
                 ("JPEG", "jpg"), ("PNG", "png"),
             ])
 
-            spin(form, "quality", "JPEG quality", 1, 100)
-            spin(form, "compression", "PNG compression", 0, 9)
+            spin(form, "quality", tr("JPEG quality"), 1, 100)
+            spin(form, "compression", tr("PNG compression"), 0, 9)
 
             separator = QFrame()
             separator.setFrameShape(QFrame.HLine)
@@ -1240,7 +1252,7 @@ def _load_qt_classes():
             self.destination_controls = DestinationControls(
                 destination,
                 str(Path(sources[0]).parent),
-                "Choose contact sheet destination",
+                tr("Choose contact sheet destination"),
                 parent=self,
                 preserve_alias=True,
             )
@@ -1260,7 +1272,7 @@ def _load_qt_classes():
             if len(self.sources) == 1:
                 self.filename_editor = QLineEdit()
                 self.filename_editor.setAccessibleName(
-                    "Contact sheet output filename"
+                    tr("Contact sheet output filename")
                 )
 
                 if self.filename_custom:
@@ -1273,14 +1285,16 @@ def _load_qt_classes():
                     QFormLayout.AllNonFixedFieldsGrow
                 )
                 filename_form.addRow(
-                    "Filename:", self.filename_editor
+                    tr("Filename:"), self.filename_editor
                 )
                 outer.addLayout(filename_form)
 
             else:
                 filename_notice = QLabel(
-                    "Filenames: Generated individually. "
-                    "Edit filenames in Review Changes."
+                    tr(
+                        "Filenames: Generated individually. "
+                        "Edit filenames in Review Changes."
+                    )
                 )
                 filename_notice.setWordWrap(True)
                 outer.addWidget(filename_notice)
@@ -1434,8 +1448,11 @@ def _load_qt_classes():
                 width, height = contact_dimensions(config)
 
                 self.estimate.setText(
-                    f'{width:,} × {height:,} px | '
-                    f'{width * height / 1000000:.2f} megapixels'
+                    tr("{width:,} × {height:,} px | {megapixels:.2f} megapixels").format(
+                        width=width,
+                        height=height,
+                        megapixels=width * height / 1000000,
+                    )
                 )
 
                 self.update_output_controls()
@@ -1447,7 +1464,7 @@ def _load_qt_classes():
                 if not record or not record.get("info"):
                     self.preview_prefetch.update(None, {})
                     self.preview.invalidate(
-                        "Select an inspected video."
+                        tr("Select an inspected video.")
                     )
                     return
 
@@ -1529,14 +1546,14 @@ def _load_qt_classes():
                 config = validate_contact_settings(self.settings())
 
                 if self.preview.cache is None:
-                    raise ValueError("Contact sheet preview is unavailable")
+                    raise ValueError(tr("Contact sheet preview is unavailable"))
 
                 preview_info = self.preview.cache[1]
 
                 source = self.preview_source
 
                 if contact_stamp(source) != preview_info["identity"]:
-                    raise ValueError("Video changed; refresh the preview")
+                    raise ValueError(tr("Video changed; refresh the preview"))
 
                 from kim_destination import validate_shared_directory
 
@@ -1577,7 +1594,7 @@ def _load_qt_classes():
 
             except Exception as exc:
                 QMessageBox.warning(
-                    self, "Contact sheet settings unavailable", str(exc)
+                    self, tr("Contact sheet settings unavailable"), str(exc)
                 )
                 return
 

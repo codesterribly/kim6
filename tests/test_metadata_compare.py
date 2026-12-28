@@ -194,11 +194,11 @@ class MetadataCompareQtTests(unittest.TestCase):
 
     def test_failed_slot_previews_show_errors_without_repeated_decoding(self):
         from unittest.mock import patch
-        from kim_metadata_browser import read_thumbnail
+        from kim_photo_selection import read_thumbnail
         for path in self.driver.paths[1:]:
             path.write_bytes(b'Owned undecodable image fixture')
         window = self.window
-        with patch('kim_metadata_browser.read_thumbnail', wraps=read_thumbnail) as decode:
+        with patch('kim_metadata_inspection_ui.read_thumbnail', wraps=read_thumbnail) as decode:
             window.tabs.setCurrentIndex(2)
             window.assign_comparison(0, self.paths[1])
             window.assign_comparison(1, self.paths[2])

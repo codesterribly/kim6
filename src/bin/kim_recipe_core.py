@@ -2130,6 +2130,7 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
             workers=workers,
             settle_started=True,
             completion_order=workers > 1,
+            span_name="execution.worker",
         ) as outcomes:
             for index, result in outcomes:
                 indexed_results.append((index, result))

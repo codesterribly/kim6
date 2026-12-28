@@ -464,7 +464,7 @@ def overlay_arguments(source, state, workspace):
             # Assign sRGB only for unprofiled RGB/gray. Reject unknown CMYK via
             # the same source color safety used by the Recipe planner.
             profile_present = run(['exiftool', '-s3', '-ICC_Profile:ProfileDescription', str(snapshot)]).strip()
-            from kim_recipe_image import inspect_image_fields
+            from kim_image_encoding import inspect_image_fields
 
             space = inspect_image_fields(
                 snapshot,

@@ -1,13 +1,40 @@
 """Progressive Editor behavior through native widgets and an external reader."""
 import os
+import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 import test_metadata_browser as browser_tests
+from kim_photo_selection import read_thumbnail
 from kim_metadata_editor import MetadataEditor
 from PySide6.QtWidgets import QDialogButtonBox, QDialog
 from PySide6.QtCore import Qt
+
+
+class MetadataEditorDependencyTests(unittest.TestCase):
+    def test_editor_imports_when_the_browser_is_unavailable(self):
+        from textwrap import dedent
+
+        source = Path(__file__).resolve().parents[1] / "src/bin"
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", dedent("""
+                import importlib.abc
+                import sys
+
+                class BlockBrowser(importlib.abc.MetaPathFinder):
+                    def find_spec(self, fullname, path=None, target=None):
+                        if fullname == "kim_metadata_browser":
+                            raise ModuleNotFoundError(fullname)
+
+                sys.path.insert(0, sys.argv[1])
+                sys.meta_path.insert(0, BlockBrowser())
+                from kim_metadata_editor import MetadataEditor
+            """), str(source)],
+            capture_output=True, text=True, timeout=8,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class MetadataEditorProgressiveTests(unittest.TestCase):
@@ -278,7 +305,7 @@ class MetadataEditorProgressiveTests(unittest.TestCase):
         self.assertFalse(any(call['full'] for call in calls))
         self.assertEqual(1, len({call['inode'] for call in calls}))
         self.assertEqual(heights, [window.file_list.sizeHintForRow(row) for row in range(len(window.paths))])
-        with patch('kim_metadata_browser.read_thumbnail', side_effect=AssertionError('Thumbnail decoded twice')):
+        with patch('kim_metadata_inspection_ui.read_thumbnail', side_effect=AssertionError('Thumbnail decoded twice')):
             window._pump_thumbnails()
             self.driver.app.processEvents()
         self.assertLessEqual(len(window.thumbnails), 128)
@@ -316,9 +343,9 @@ class MetadataEditorProgressiveTests(unittest.TestCase):
             if size == QSize(96, 72):
                 if not release.wait(10):
                     raise RuntimeError('Test did not release thumbnail workers')
-            return browser_tests.read_thumbnail(path, size, auto_orient=auto_orient)
+            return read_thumbnail(path, size, auto_orient=auto_orient)
 
-        with patch('kim_metadata_browser.read_thumbnail', side_effect=delayed_decode):
+        with patch('kim_metadata_inspection_ui.read_thumbnail', side_effect=delayed_decode):
             window = MetadataEditor(list(map(str, paths)))
             self.driver.windows.append(window)
             window.setAttribute(Qt.WA_DeleteOnClose)
@@ -489,7 +516,7 @@ class MetadataEditorProgressiveTests(unittest.TestCase):
         window = self.window
         self.driver.wait_for(lambda: window._record(window.paths[0]) is not None and window.worker is None)
         window.overview_preferences.save([OverviewField('Title', 'Title'), OverviewField('Software', 'Software')])
-        with patch('kim_metadata_browser.read_metadata', side_effect=RuntimeError('fixture extraction unavailable')) as reader:
+        with patch('kim_metadata_inspection_ui.read_metadata', side_effect=RuntimeError('fixture extraction unavailable')) as reader:
             window.tabs.setCurrentIndex(window.OVERVIEW_TAB)
             self.driver.wait_for(lambda: window.overview.overview_retry.isVisible() and window.worker is None)
             self.assertIn('fixture extraction unavailable', window.overview.overview_loading.text())
@@ -524,7 +551,7 @@ class MetadataEditorProgressiveTests(unittest.TestCase):
         self.driver.wait_for(lambda: window._record(second) is not None and window._preview_image(second) is not None)
         self.driver.wait_for(lambda: not window.preview_workers and window.worker is None)
         calls = len(self.driver.calls())
-        with patch('kim_metadata_browser.read_thumbnail', side_effect=AssertionError('Cached preview reread')):
+        with patch('kim_metadata_inspection_ui.read_thumbnail', side_effect=AssertionError('Cached preview reread')):
             window.navigate(-1)
             self.driver.app.processEvents()
         self.assertEqual('Draft retained', title.text())

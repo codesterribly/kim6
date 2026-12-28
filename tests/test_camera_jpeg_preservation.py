@@ -1620,5 +1620,23 @@ class DjiGpsApplyPreservationTests(unittest.TestCase):
                 self.assertTrue(red_plan["entries"][0].get("dji_mpf_reduce"))
 
 
+class DependentThumbnailJfifTests(unittest.TestCase):
+    def test_only_generated_plain_jfif_is_removed(self):
+        jpeg = b"\xff\xd8\xff\xda\x00\x02\x00\xff\xd9"
+        jfif = b"JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+        marker = b"\xff\xe0" + (len(jfif) + 2).to_bytes(2, "big") + jfif
+        transformed = jpeg[:2] + marker + jpeg[2:]
+        self.assertEqual(gainmap.strip_generated_dependent_jfif(jpeg, transformed), jpeg)
+        self.assertEqual(gainmap.strip_generated_dependent_jfif(jpeg, jpeg), jpeg)
+        with self.assertRaises(gainmap.GainMapError):
+            gainmap.strip_generated_dependent_jfif(transformed, transformed)
+        for bad in (jfif[:-1] + b"\x01", b"Exif\0\0", jfif + b"extra"):
+            segment = b"\xff\xe0" + (len(bad) + 2).to_bytes(2, "big") + bad
+            with self.assertRaises(gainmap.GainMapError):
+                gainmap.strip_generated_dependent_jfif(jpeg, jpeg[:2] + segment + jpeg[2:])
+        with self.assertRaises(gainmap.GainMapError):
+            gainmap.strip_generated_dependent_jfif(jpeg, jpeg[:2] + marker + marker + jpeg[2:])
+
+
 if __name__ == "__main__":
     unittest.main()

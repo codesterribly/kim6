@@ -35,6 +35,7 @@ def extract(directory):
     sources = sorted(path.relative_to(ROOT).as_posix()
                      for path in (ROOT / "src/bin").glob("*.py"))
     run("xgettext", *common, "--language=Python", "--keyword=tr",
+        "--keyword=trn:1,2", "--keyword=trc:1c,2", "--keyword=trnc:1c,2,3",
         "--keyword=N_", "--keyword=_", "--keyword=gettext",
         "--keyword=ngettext:1,2", "--output=" + str(python), *sources)
 

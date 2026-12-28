@@ -1,7 +1,7 @@
 # KIMng Dolphin Menu Actions
 
 KIMng integrates image and video operations into KDE Dolphin.
-Its 12 service-menu definitions expose **94 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
+Its 13 service-menu definitions expose **96 executable static actions** across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.
 
 The action inventory below is derived directly from the current `.desktop.in` files in `src/`. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.
 
@@ -59,6 +59,9 @@ increase or decrease depending on the source and selected settings.
 | Create an animated image… | `python3 kim_composition.py animate -- %F` |
 | Create a multi-page TIFF… | `python3 kim_composition.py tiffjoin -- %F` |
 | Create an icon set… | `python3 kim_icon_dialog.py -- %F` |
+| Copy Live Photo pair… | `kim_all live-photo -- %F` |
+
+Select a JPEG or HEIC still and its matching MOV together. The review shows both exact output paths before creating the pair.
 
 ### KIMng - Location/GPS
 
@@ -310,6 +313,12 @@ labels and dispatcher commands.
 | `100RotateCustom` | Rotate custom… | `python3 kim_transform.py rotate --custom -- %F` |
 | `110FlopHorizontal` | Flop horizontally | `python3 kim_transform.py flipflop flop -- %F` |
 | `120FlipVertical` | Flip vertically | `python3 kim_transform.py flipflop flip -- %F` |
+
+### `kim_livephoto.desktop.in`
+
+| Action ID | Label | Exec |
+|---|---|---|
+| `100CopyLivePhotoPair` | Copy Live Photo pair… | `kim_all live-photo -- %F` |
 
 ### `kim_locationgps.desktop.in`
 

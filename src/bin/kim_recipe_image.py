@@ -1188,110 +1188,16 @@ def inspect_image_fields(
     limits=(),
 ):
     """Adapt Recipe source normalization to the shared image decoder."""
-    from pathlib import Path
-    from kim_image_encoding import inspect_image_descriptor
-    from kim_process import source_token, check_source
-
-    path = os.path.abspath(path)
-
-    operand = (
-        magick_input(file_type)
-        if file_type is not None
-        else "-"
+    return encoding.inspect_image_fields(
+        path,
+        fd=fd,
+        fields=fields,
+        file_type=file_type,
+        full_decode=full_decode,
+        limits=limits,
+        timeout=TOOL_TIMEOUT,
+        error_type=RecipeError,
     )
-
-    owned = fd is None
-
-    if owned:
-        fd = open_inspection_fd(path)
-
-    try:
-        before = inspection_identity(os.fstat(fd))
-        expected = source_token(os.fstat(fd))
-
-        check_source(Path(path), expected)
-
-        # The existing adapter normalizes PSD resources only
-        # when necessary, within the existing source session.
-        args = ["magick", "identify", operand]
-
-        with prepared_read(
-            args, path, fd
-        ) as (resolved, stdin):
-
-            if stdin is None:
-                # PSD composite is a private derived resource.
-                composite = resolved[-1]
-                composite_fd = open_inspection_fd(composite)
-
-                try:
-                    result = inspect_image_descriptor(
-                        composite_fd,
-                        fields=fields,
-                        full_decode=full_decode,
-                        limits=limits,
-                        timeout=TOOL_TIMEOUT,
-                        regard_warnings=False,
-                    )
-                finally:
-                    os.close(composite_fd)
-            else:
-                result = inspect_image_descriptor(
-                    stdin,
-                    fields=fields,
-                    full_decode=full_decode,
-                    operand=resolved[-1],
-                    limits=limits,
-                    timeout=TOOL_TIMEOUT,
-                    regard_warnings=False,
-                )
-
-        if (
-            inspection_identity(os.fstat(fd)) != before
-            or inspection_identity(
-                os.stat(path, follow_symlinks=False)
-            ) != before
-        ):
-            raise RecipeError(
-                "Source changed during image inspection"
-            )
-
-        check_source(Path(path), expected)
-
-        diagnostic = result.stderr.decode(
-            "utf-8", errors="replace"
-        )
-
-        diagnostics = metadata_diagnostics(
-            ["magick", "identify"],
-            result.returncode,
-            diagnostic,
-        )
-
-        if (
-            result.returncode
-            or "Warning:" in diagnostics
-            or "Error:" in diagnostics
-        ):
-            raise RecipeError(
-                "identify: " + (
-                    diagnostic
-                    or result.stdout.decode(
-                        "utf-8", errors="replace"
-                    )
-                )[-1500:]
-            )
-
-        return result.stdout.decode("utf-8")
-
-    except (
-        OSError, subprocess.TimeoutExpired, PSDError
-    ) as exc:
-        raise RecipeError(str(exc)) from exc
-
-    finally:
-        if owned:
-            os.close(fd)
 
 
 def observed_image_colorspace(path, info=None, *, fd=None, limits=()):

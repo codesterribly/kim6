@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from kim_ui import information_heading, information_caption
 from kim_settings_file import execution_trace_origin
+from kim_translation import tr, trn, trc
 _kimng_gui_trace_started = execution_trace_origin()
 
 from kim_dialog_buttons import style_button, style_button_box
@@ -12,271 +13,82 @@ import json
 import os
 from collections import OrderedDict
 from collections.abc import MutableMapping
-from datetime import datetime
 from dataclasses import dataclass, is_dataclass
 from collections import Counter
 import time
 from pathlib import Path
-import re
 import signal
 import sys
 
 try:
-    from PySide6.QtCore import QSettings, Qt, QThread, Signal, QAbstractItemModel, QAbstractTableModel, QSize, QRect, QModelIndex, QTimer, QItemSelectionModel, QLocale, QMimeData, QUrl, QEvent, QPersistentModelIndex
-    from PySide6.QtGui import QIcon, QImage, QPalette, QPixmap, QFont, QDrag, QColor, QAction, QPainter, QPen
+    from PySide6.QtCore import QSettings, Qt, QThread, Signal, QAbstractTableModel, QSize, QRect, QModelIndex, QTimer, QItemSelectionModel, QLocale, QMimeData, QUrl, QEvent
+    from PySide6.QtGui import QIcon, QImage, QPalette, QPixmap, QDrag, QColor, QAction, QPainter
     from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
         QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QScrollArea,
         QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTableView, QVBoxLayout,
         QWidget, QHeaderView, QAbstractItemView, QFrame, QGridLayout,
         QTreeView, QProgressBar, QStackedWidget, QComboBox, QToolButton, QStyle,
-        QDialog, QDialogButtonBox, QMessageBox, QSizePolicy, QFormLayout,
+        QDialog, QDialogButtonBox, QMessageBox, QSizePolicy,
         QTableWidget, QTableWidgetItem,
-        QStyledItemDelegate, QStyleOptionViewItem, QToolTip, QMenu)
+        QStyledItemDelegate, QStyleOptionViewItem)
 except ModuleNotFoundError as exc:
     if exc.name and exc.name.startswith("PySide6"):
-        print("KIMng Metadata Browser requires PySide6. Install the KIMng Qt runtime and try again.", file=sys.stderr)
+        print(tr("KIMng Metadata Browser requires PySide6. Install the KIMng Qt runtime and try again."), file=sys.stderr)
         raise SystemExit(2) from exc
     raise
 
-from kim_metadata_reader import MetadataEntry, MetadataRecord, read_metadata, value_text, associated_xmp_sidecars, _source_path, _select_fields
-from kim_metadata_sources import (MetadataSourcePreferences, preferred_entry, source_name,
-    OverviewPreferences, OverviewField, OVERVIEW_DEFAULTS, PINNED_DEFAULTS, OVERVIEW_CATALOG,
-    kimng_simple_field_label, metadata_alternatives, _file_stamp, _record_stamp, _record_bytes,
-    InspectionCache)
+from kim_metadata_reader import MetadataEntry, _source_path
+from kim_metadata_sources import (
+    InspectionCache, MetadataSourcePreferences, OVERVIEW_DEFAULTS, OverviewPreferences,
+    _file_stamp, _record_bytes, _record_stamp, metadata_alternatives,
+)
 from kim_metadata_compare import compare_records, compare_overview_records, _entry_display, is_difference
-from kim_photo_selection import read_thumbnail
-from kim_process import identity, inspection_context
-from kim_metadata_gps_actions import (gps_field, is_gps_entry, entry_key, action_owner,
-    add_field_controls, GPSActionDelegate, GPSField)
+from kim_metadata_inspection_ui import (
+    METADATA_FAMILY_ORDER, ListThumbnails, MetadataDetailsDialog, MetadataWorker,
+    OverviewFieldsDialog, OverviewPresentation, PinDelegate, PreviewLabel, PreviewWorker,
+    TagFilterWorker, TagModel, _family_display_name, _metadata_family, _overview_value,
+    raw_metadata_value,
+)
+from kim_process import inspection_context
+from kim_metadata_gps_actions import gps_field, is_gps_entry, GPSActionDelegate, GPSField
 
 
-DISPLAY_LIMIT = 240
-TAG_FLAGS = Qt.ItemIsEnabled | Qt.ItemIsSelectable
 CURRENT_RECORD = object()
-
-
-def raw_metadata_value(value):
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-
-
-class OverviewSection(QWidget):
-    """A native grid whose columns follow the available width and font size."""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.fields = []
-        self.columns = 0
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 6, 0, 8)
-        self.grid.setHorizontalSpacing(10)
-        self.grid.setVerticalSpacing(10)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-
-    def add_field(self, widget, wide=False):
-        self.fields.append((widget, wide))
-        self.columns = 0
-        self._reflow(self.width())
-
-    def _reflow(self, width):
-        minimum = self.fontMetrics().horizontalAdvance('Camera capture information') + 24
-        columns = max(1, min(3, (width + 18) // (minimum + 18)))
-        if columns == self.columns:
-            return
-        self.columns = columns
-        while self.grid.count():
-            self.grid.takeAt(0)
-        for column in range(3):
-            self.grid.setColumnStretch(column, 1 if column < columns else 0)
-        row = column = 0
-        for widget, wide in self.fields:
-            span = columns if wide else 1
-            if column + span > columns:
-                row += 1
-                column = 0
-            self.grid.addWidget(widget, row, column, 1, span, Qt.AlignTop)
-            column += span
-            if column == columns:
-                row += 1
-                column = 0
-        self.grid.invalidate()
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, width):
-        self._reflow(width)
-        return self.grid.totalHeightForWidth(width)
-
-    def minimumSizeHint(self):
-        return QSize(0, 0)
-
-    def resizeEvent(self, event):
-        self._reflow(event.size().width())
-        self.updateGeometry()
-        super().resizeEvent(event)
-
-
-@dataclass(eq=False)
-class ValueNode:
-    name: str
-    value: object
-    parent: object = None
-    children: object = None
-    iterator: object = None
-
-
-class StructureModel(QAbstractItemModel):
-    """Inspect original typed values, fetching only expanded children."""
-    def __init__(self, value, parent=None):
-        super().__init__(parent)
-        self.root = ValueNode('Value', value, children=[])
-
-    def columnCount(self, parent=QModelIndex()):
-        return 3
-
-    def rowCount(self, parent=QModelIndex()):
-        return len(parent.internalPointer().children) if parent.isValid() and parent.column() == 0 else 0 if parent.isValid() else 1
-
-    def index(self, row, column, parent=QModelIndex()):
-        if not self.hasIndex(row, column, parent):
-            return QModelIndex()
-        node = parent.internalPointer().children[row] if parent.isValid() else self.root
-        return self.createIndex(row, column, node)
-
-    def parent(self, index):
-        if not index.isValid() or index.internalPointer().parent is None:
-            return QModelIndex()
-        parent = index.internalPointer().parent
-        row = parent.parent.children.index(parent) if parent.parent else 0
-        return self.createIndex(row, 0, parent)
-
-    def hasChildren(self, parent=QModelIndex()):
-        if not parent.isValid():
-            return True
-        return parent.column() == 0 and isinstance(parent.internalPointer().value, (dict, list)) and bool(parent.internalPointer().value)
-
-    def canFetchMore(self, parent):
-        return parent.isValid() and parent.column() == 0 and self.hasChildren(parent) and len(parent.internalPointer().children) < len(parent.internalPointer().value)
-
-    def fetchMore(self, parent):
-        if not self.canFetchMore(parent):
-            return
-        from itertools import islice
-        node = parent.internalPointer()
-        if node.iterator is None:
-            node.iterator = iter(node.value.items()) if isinstance(node.value, dict) else enumerate(node.value)
-        children = [ValueNode(str(key), value, node, []) for key, value in islice(node.iterator, 128)]
-        first = len(node.children)
-        self.beginInsertRows(parent, first, first + len(children) - 1)
-        node.children.extend(children)
-        self.endInsertRows()
-
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
-        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return ('Member', 'Value', 'Type')[section]
-
-    def data(self, index, role=Qt.DisplayRole):
-        if index.isValid() and role == Qt.DisplayRole:
-            node = index.internalPointer()
-            value = node.value
-            summary = f'{len(value)} elements' if isinstance(value, (dict, list)) else 'Explicitly empty' if value in ('', None) else _compact(value)
-            return (node.name, summary, type(value).__name__)[index.column()]
-
-
-class MetadataDetailsDialog(QDialog):
-    """Readable provenance and lazy typed inspection shared by metadata views."""
-    def __init__(self, entries, parent=None, field_name=None):
-        super().__init__(parent)
-        self.entries = list(entries) or [None]
-        self.setWindowTitle('Metadata details')
-        self.resize(740, 540)
-        layout = QVBoxLayout(self)
-        self.alternatives = QComboBox()
-        for index, entry in enumerate(self.entries):
-            text = f'{entry.name} · {entry.group} · {Path(entry.source).name}' + (f' · {entry.language}' if entry.language else '') if entry else 'Not present'
-            self.alternatives.addItem(f'{index + 1}: {text}')
-        self.alternatives.setAccessibleName('Available representations')
-        layout.addWidget(QLabel('Available representations'))
-        layout.addWidget(self.alternatives)
-        form = QFormLayout()
-        self.properties = {}
-        for name in ('Name', 'State', 'Metadata family', 'Group', 'Qualified identifier', 'Source', 'Language'):
-            label = QLabel()
-            label.setTextFormat(Qt.PlainText)
-            label.setWordWrap(True)
-            label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-            self.properties[name] = label
-            form.addRow(name, label)
-        layout.addLayout(form)
-        self.scalar = QPlainTextEdit()
-        self.scalar.setReadOnly(True)
-        layout.addWidget(self.scalar, 1)
-        self.structure = QTreeView()
-        self.structure.setUniformRowHeights(True)
-        self.structure.header().setSectionResizeMode(QHeaderView.Stretch)
-        self.expanded_structures = set()
-        self.structure.expanded.connect(lambda index: self.expanded_structures.add(QPersistentModelIndex(index)))
-        self.structure.collapsed.connect(lambda index: self.expanded_structures.discard(QPersistentModelIndex(index)))
-        self.structure_timer = QTimer(self)
-        self.structure_timer.setSingleShot(True)
-        self.structure_timer.timeout.connect(self.fetch_structure_rows)
-        self.structure.verticalScrollBar().valueChanged.connect(lambda value:
-            self.structure_timer.start(0) if value >= self.structure.verticalScrollBar().maximum() > 0 else None)
-        layout.addWidget(self.structure, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        style_button_box(buttons)
-        buttons.rejected.connect(self.reject)
-        self.raw_copy = buttons.addButton('Copy raw value', QDialogButtonBox.ActionRole)
-        self.raw_copy.setIcon(QIcon.fromTheme('edit-copy'))
-        self.raw_copy.clicked.connect(self.copy_raw)
-        layout.addWidget(buttons)
-        self.field_name = field_name
-        self.alternatives.currentIndexChanged.connect(self.show_representation)
-        self.show_representation(0)
-
-    def show_representation(self, index):
-        entry = self.entries[index]
-        values = (entry.name if entry else self.field_name or 'Field',
-                  'Not present' if entry is None else 'Explicitly empty' if entry.value in ('', None, [], {}) else 'Present',
-                  MetadataBrowser._metadata_family(entry) if entry else '', entry.group if entry else '',
-                  entry.qualified_name if entry else '', entry.source if entry else '', entry.language or 'Not specified' if entry else '')
-        for label, value in zip(self.properties.values(), values):
-            label.setText(value)
-        structured = entry is not None and isinstance(entry.value, (dict, list))
-        self.scalar.setVisible(not structured)
-        self.structure.setVisible(structured)
-        self.raw_copy.setEnabled(entry is not None)
-        if structured:
-            self.expanded_structures.clear()
-            old = self.structure.model()
-            self.structure.setModel(StructureModel(entry.value, self.structure))
-            if old:
-                old.deleteLater()
-        else:
-            self.scalar.setPlainText(value_text(entry.value) if entry else 'Not present')
-
-    def fetch_structure_rows(self):
-        scroll = self.structure.verticalScrollBar()
-        if not self.isVisible() or scroll.value() < scroll.maximum():
-            return
-        model = self.structure.model()
-        for parent in tuple(self.expanded_structures):
-            if parent.isValid() and self.structure.isExpanded(parent) and model.canFetchMore(parent):
-                model.fetchMore(parent)
-
-    def copy_raw(self):
-        entry = self.entries[self.alternatives.currentIndex()]
-        if entry is not None:
-            QApplication.clipboard().setText(raw_metadata_value(entry.value))
 
 
 METADATA_STATUS_ROLE = Qt.UserRole + 1
 _INVENTORY_STATUSES = ("Inspecting", "Inspected", "Pending", "Failed")
 
 
+def _inventory_status_label(status):
+    return {
+        "Inspecting": trc("Inventory status", "Inspecting"),
+        "Inspected": trc("Inventory status", "Inspected"),
+        "Pending": trc("Inventory status", "Pending"),
+        "Failed": trc("Inventory status", "Failed"),
+    }.get(status, status)
+
+
+def _camera_field_label(label):
+    return {
+        "Camera": tr("Camera"),
+        "Lens": tr("Lens"),
+        "Capture date": tr("Capture date"),
+        "Image dimensions": tr("Image dimensions"),
+        "ISO": tr("ISO"),
+        "Exposure": tr("Exposure"),
+        "Aperture": tr("Aperture"),
+        "Focal length": tr("Focal length"),
+        "GPS position": tr("GPS position"),
+        "GPS altitude": tr("GPS altitude"),
+        "Location": tr("Location"),
+    }.get(label, label)
+
+
 def _inventory_column_layout(view_width, font_metrics, icon_width=0, left_pad=4, gap=8):
     """Shared column geometry for both the inventory header and item delegate."""
     status_width = max(
-        font_metrics.horizontalAdvance(text) for text in _INVENTORY_STATUSES
+        font_metrics.horizontalAdvance(_inventory_status_label(text)) for text in _INVENTORY_STATUSES
     ) + 12
     status_width = min(status_width, max(0, view_width // 2))
     right_pad = 6
@@ -324,12 +136,12 @@ class _InventoryHeader(QWidget):
         painter.drawText(
             QRect(fn_x, 0, max(0, text_right - fn_x), height),
             Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
-            "Filename",
+            tr("Filename"),
         )
         painter.drawText(
             QRect(st_x, 0, st_w, height),
             Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
-            "Status",
+            tr("Status"),
         )
         painter.end()
 
@@ -394,201 +206,9 @@ class _InventoryStatusDelegate(QStyledItemDelegate):
         painter.drawText(
             status_rect,
             Qt.AlignLeft | Qt.AlignVCenter | Qt.TextSingleLine,
-            status,
+            _inventory_status_label(status),
         )
         painter.restore()
-
-
-class PinDelegate(QStyledItemDelegate):
-    """One delegate per view, with no button widgets allocated for rows."""
-    toggled = Signal(object)
-
-    def __init__(self, view, preferences, destination='overview'):
-        super().__init__(view)
-        self.view, self.preferences, self.destination = view, preferences, destination
-        self.pressed = None
-        view.setItemDelegateForColumn(0, self)
-        view.viewport().installEventFilter(self)
-        view.installEventFilter(self)
-        view.setContextMenuPolicy(Qt.CustomContextMenu)
-        view.customContextMenuRequested.connect(self.context_menu)
-
-    def pin_rect(self, rect):
-        extent = self.view.style().pixelMetric(QStyle.PM_SmallIconSize)
-        return QRect(rect.left() + 4, rect.center().y() - extent // 2, extent, extent)
-
-    def pinned(self, index):
-        entry = index.data(Qt.UserRole)
-        return isinstance(entry, MetadataEntry) and self.preferences.is_pinned(entry, index.model().record)
-
-    def action_text(self, index):
-        return ('Remove from ' if self.pinned(index) else 'Show in ') + self.destination
-
-    def paint(self, painter, option, index):
-        if not isinstance(index.data(Qt.UserRole), MetadataEntry):
-            return super().paint(painter, option, index)
-
-        cell = QStyleOptionViewItem(option)
-        cell.rect.setLeft(
-            self.pin_rect(option.rect).right() + 6
-        )
-
-        super().paint(painter, cell, index)
-
-        rect = self.pin_rect(option.rect)
-
-        if self.pinned(index):
-            icon = QIcon.fromTheme(
-                'pin',
-                self.view.style().standardIcon(
-                    QStyle.SP_DialogApplyButton
-                ),
-            )
-            icon.paint(painter, rect)
-            return
-
-        # A small green plus provides an immediately
-        # recognizable affordance for adding a field.
-        painter.save()
-
-        try:
-            painter.setRenderHint(
-                QPainter.Antialiasing, True
-            )
-
-            pen = QPen(QColor("#32a852"))
-            pen.setWidthF(1.8)
-            pen.setCapStyle(Qt.RoundCap)
-            painter.setPen(pen)
-
-            center = rect.center()
-            half = max(3, min(rect.width(), rect.height()) // 4)
-
-            painter.drawLine(
-                center.x() - half,
-                center.y(),
-                center.x() + half,
-                center.y(),
-            )
-
-            painter.drawLine(
-                center.x(),
-                center.y() - half,
-                center.x(),
-                center.y() + half,
-            )
-        finally:
-            painter.restore()
-
-    def helpEvent(self, event, view, option, index):
-        if isinstance(index.data(Qt.UserRole), MetadataEntry) and self.pin_rect(option.rect).contains(event.pos()):
-            QToolTip.showText(event.globalPos(), self.action_text(index), view)
-            return True
-        return super().helpEvent(event, view, option, index)
-
-    def eventFilter(self, watched, event):
-        if watched is self.view and event.type() == QEvent.KeyPress and event.key() == Qt.Key_Space:
-            index = self.view.currentIndex().siblingAtColumn(0)
-            if isinstance(index.data(Qt.UserRole), MetadataEntry):
-                self.toggled.emit(index)
-                return True
-        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) and watched is self.view.viewport():
-            index = self.view.indexAt(event.position().toPoint())
-            hit = index.column() == 0 and isinstance(index.data(Qt.UserRole), MetadataEntry) and self.pin_rect(self.view.visualRect(index)).contains(event.position().toPoint())
-            if event.button() == Qt.LeftButton and event.type() == QEvent.MouseButtonPress:
-                self.pressed = QPersistentModelIndex(index) if hit else None
-                return bool(hit)
-            if self.pressed is not None:
-                pressed, self.pressed = self.pressed, None
-                if hit and pressed == index:
-                    self.toggled.emit(index)
-                return True
-        return super().eventFilter(watched, event)
-
-    def context_menu(self, point):
-        index = self.view.indexAt(point)
-        if not index.isValid():
-            index = self.view.currentIndex()
-        index = index.siblingAtColumn(0)
-        if not isinstance(index.data(Qt.UserRole), MetadataEntry):
-            return
-        menu = QMenu(self.view)
-        action = menu.addAction(self.action_text(index))
-        target = QPersistentModelIndex(index)
-        action.triggered.connect(lambda: self.toggled.emit(QModelIndex(target)) if target.isValid() else None)
-        menu.exec(self.view.viewport().mapToGlobal(point if point.x() >= 0 else self.view.visualRect(index).center()))
-
-
-class PreviewLabel(QLabel):
-    """Keep the bounded decoded preview crisp and fitted after window resizing."""
-    painted = Signal()
-    def __init__(self, parent=None, *, responsive=False):
-        super().__init__(parent)
-        self.image = QImage()
-        self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(40, 90)
-        self.responsive = responsive
-        self.setMaximumHeight(
-            16777215 if responsive else 200
-        )
-        self.setSizePolicy(
-            QSizePolicy.Ignored,
-            QSizePolicy.Expanding
-            if responsive else QSizePolicy.Preferred,
-        )
-        self.setWordWrap(True)
-
-    def set_image(self, image):
-        if self.image.cacheKey() == image.cacheKey() and not image.isNull():
-            return
-        self.image = image
-        if image.isNull():
-            self.setPixmap(QPixmap())
-        else:
-            self._fit_image()
-
-    def _fit_image(self):
-        if self.image.isNull():
-            return
-
-        available = self.contentsRect().size()
-
-        width = min(
-            available.width(),
-            self.image.width(),
-        )
-
-        height = min(
-            available.height(),
-            self.image.height(),
-        )
-
-        if not self.responsive:
-            height = min(height, 200)
-
-        if width <= 0 or height <= 0:
-            return
-
-        pixmap = QPixmap.fromImage(self.image)
-
-        if pixmap.isNull():
-            return
-
-        self.setPixmap(
-            pixmap.scaled(
-                QSize(width, height),
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation,
-            )
-        )
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._fit_image()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        self.painted.emit()
 
 
 class LoadedImageList(QListWidget):
@@ -611,7 +231,7 @@ class ComparisonPreview(PreviewLabel):
         self.side = side
         self.path = None
         self.setAcceptDrops(True)
-        self.setAccessibleName('Left image' if side == 0 else 'Right image')
+        self.setAccessibleName(tr('Left image') if side == 0 else tr('Right image'))
         self.setMinimumSize(100, 140)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
 
@@ -647,181 +267,6 @@ class ComparisonPreview(PreviewLabel):
             super().mouseMoveEvent(event)
 
 
-class _DraggablePins(QListWidget):
-    reordered = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setDragEnabled(True)
-        self.setAcceptDrops(True)
-        self.setDropIndicatorShown(True)
-        self.setDefaultDropAction(Qt.MoveAction)
-        self.setDragDropMode(QAbstractItemView.InternalMove)
-
-    def dropEvent(self, event):
-        super().dropEvent(event)
-        if event.isAccepted():
-            self.reordered.emit()
-
-
-class OverviewFieldsDialog(QDialog):
-    """Edit the shared, ordered selection without extracting metadata."""
-    def __init__(self, preferences, parent=None):
-        super().__init__(parent)
-        self.preferences = preferences
-        self.fields = list(preferences.fields)
-        self.setWindowTitle('Configure pinned fields')
-        self.resize(680, 540)
-        layout = QVBoxLayout(self)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText('Search fields or enter a technical tag name')
-        layout.addWidget(self.search)
-        explanation = QLabel(
-            "Pin a field to show it in the Browser and Editor. "
-            "Drag to reorder, or use Move up and Move down. "
-            "Pinning does not change image metadata."
-        )
-        explanation.setTextFormat(Qt.PlainText)
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
-        self.catalog = QListWidget()
-        layout.addWidget(self.catalog)
-        add = QPushButton('Add field')
-        add.setIcon(QIcon.fromTheme('list-add'))
-        layout.addWidget(add)
-        self.selected = _DraggablePins()
-        self.selected.reordered.connect(self._sync_drag_order)
-        layout.addWidget(QLabel('Pinned in Browser and Editor, in this order:'))
-        layout.addWidget(self.selected)
-        actions = QHBoxLayout()
-        for text, icon, action in (
-                ('Move up', 'go-up', lambda: self.move(-1)),
-                ('Move down', 'go-down', lambda: self.move(1)),
-                ('Unpin field', 'list-remove', self.remove),
-                ('Restore defaults', 'edit-undo', self.defaults)):
-            button = QPushButton(text)
-            button.setIcon(QIcon.fromTheme(icon))
-            button.clicked.connect(action)
-            actions.addWidget(button)
-        layout.addLayout(actions)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        style_button_box(buttons)
-        buttons.accepted.connect(self.save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.search.textChanged.connect(self.refresh_catalog)
-        add.clicked.connect(self.add)
-        self.catalog.itemDoubleClicked.connect(lambda _item: self.add())
-        self.refresh()
-
-    def refresh_catalog(self):
-        self.catalog.clear()
-        needle = self.search.text().casefold()
-        for field in OVERVIEW_CATALOG:
-            if needle not in ' '.join((field.label, field.selector, *field.aliases)).casefold():
-                continue
-            pinned = any(item.key == field.key for item in self.fields)
-            item = QListWidgetItem(f'{field.label} ({field.selector})' + (' · Already shown' if pinned else ''))
-            item.setData(Qt.UserRole, field)
-            self.catalog.addItem(item)
-
-    def refresh(self):
-        row = self.selected.currentRow()
-        self.selected.clear()
-        for field in self.fields:
-            item = QListWidgetItem("⋮⋮  " + field.label)
-            item.setData(Qt.UserRole, field)
-            item.setToolTip(
-                "Drag to reorder. "
-                + field.selector
-                + (f" · {field.source}" if field.source else "")
-                + (f" · {field.language}" if field.language else "")
-            )
-            self.selected.addItem(item)
-        self.selected.setCurrentRow(min(max(row, 0), len(self.fields) - 1))
-        self.refresh_catalog()
-
-    def _sync_drag_order(self):
-        ordered = [
-            self.selected.item(i).data(Qt.UserRole)
-            for i in range(self.selected.count())
-        ]
-        if len(ordered) == len(self.fields) and {
-                field.key for field in ordered
-        } == {field.key for field in self.fields}:
-            self.fields = ordered
-            self.refresh_catalog()
-
-    def add(self):
-        item = self.catalog.currentItem()
-        text = self.search.text().strip()
-        field = item.data(Qt.UserRole) if item else next((field for field in OVERVIEW_CATALOG
-            if text.casefold() in (field.selector.casefold(), field.label.casefold())), OverviewField(text, text))
-        try:
-            if any(existing.key == field.key for existing in self.fields):
-                return
-            self.preferences.validate([*self.fields, field])
-            self.fields.append(field)
-            self.refresh()
-        except ValueError as exc:
-            QMessageBox.warning(self, 'Cannot add field', str(exc))
-
-    def remove(self):
-        row = self.selected.currentRow()
-        if row >= 0:
-            self.fields.pop(row)
-            self.refresh()
-
-    def move(self, delta):
-        row = self.selected.currentRow()
-        if 0 <= row + delta < len(self.fields):
-            self.fields.insert(row + delta, self.fields.pop(row))
-            self.refresh()
-            self.selected.setCurrentRow(row + delta)
-
-    def defaults(self):
-        self.fields = list(PINNED_DEFAULTS)
-        self.refresh()
-
-    def save(self):
-        try:
-            self._sync_drag_order()
-            self.preferences.save(self.fields)
-            self.accept()
-        except ValueError as exc:
-            QMessageBox.warning(self, 'Cannot save fields', str(exc))
-
-
-def _text(value):
-    return value_text(value)
-
-
-def _compact(value):
-    if isinstance(value, (dict, list)):
-        parts = []
-        remaining = DISPLAY_LIMIT
-        for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(value):
-            parts.append(chunk[:remaining])
-            remaining -= len(chunk)
-            if remaining <= 0:
-                return ''.join(parts)[:DISPLAY_LIMIT - 1] + '…'
-        text = ''.join(parts)
-    else:
-        text = _text(value)[:DISPLAY_LIMIT + 1].replace("\r\n", "\n")
-    text = text.replace("\n", " ↵ ")
-    if len(text) <= DISPLAY_LIMIT:
-        return text
-    return text[:DISPLAY_LIMIT - 1] + "…"
-
-
-def _overview_value(value):
-    if isinstance(value, dict) and "x-default" in value:
-        value = value["x-default"]
-    if isinstance(value, list):
-        return " · ".join(_text(item) for item in value)
-    return _text(value)
-
-
 def _entry_sources(entry, record):
     """Return concise, readable provenance labels for an overview value."""
     source_path = Path(entry.source).resolve(strict=False)
@@ -843,130 +288,6 @@ def _entry_sources(entry, record):
         if label not in labels:
             labels.append(label)
     return labels or ["Metadata"]
-
-
-def _format_camera_value(label, value):
-    """Format common camera values for people while leaving raw tags untouched."""
-    text = _overview_value(value).strip()
-    if label == "Capture date":
-        try:
-            captured = datetime.strptime(text, "%Y:%m:%d %H:%M:%S")
-            return f"{captured.strftime('%b %d, %Y').replace(' 0', ' ')} · {captured.strftime('%H:%M:%S')}"
-        except ValueError:
-            return text
-    if label == "Image dimensions":
-        match = re.fullmatch(r"\s*(\d+)\s*[x×]\s*(\d+)\s*(?:pixels?)?\s*", text, re.I)
-        if match:
-            return f"{match.group(1)} × {match.group(2)} pixels"
-    elif label == "ISO" and not text.casefold().startswith("iso "):
-        return f"ISO {text}"
-    elif label == "Exposure" and not any(text.endswith(unit) for unit in (" s", " sec", " seconds")):
-        return f"{text} s"
-    elif label == "Aperture" and not text.casefold().startswith("f/"):
-        return f"f/{text}"
-    elif label == "Focal length":
-        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:mm)?\s*", text, re.I)
-        if match:
-            number = float(match.group(1))
-            text = str(int(number)) if number.is_integer() else str(number)
-            return f"{text} mm"
-    return text
-
-
-class PreviewWorker(QThread):
-    completed = Signal(object, object, object)
-
-    def __init__(self, path, parent, size=None):
-        super().__init__(parent)
-        self.path = path
-        self.size = size or QSize(1280, 960)
-
-    def run(self):
-        stamp = _file_stamp(self.path)
-        try:
-            with inspection_context(cancelled=self.isInterruptionRequested):
-                image, _identity = read_thumbnail(self.path, self.size)
-            if _file_stamp(self.path) != stamp:
-                raise ValueError('Image changed while decoding its preview.')
-            preview = (image, '')
-        except Exception as exc:
-            preview = (QImage(), str(exc))
-        if not self.isInterruptionRequested():
-            self.completed.emit(self.path, preview, stamp)
-
-
-class MetadataWorker(QThread):
-    completed = Signal(object, object, object)
-
-    def __init__(self, paths, parent=None, fields=None):
-        super().__init__(parent)
-        self.paths = list(paths)
-        self.fields = fields
-        self.stamps = {}
-        self.weights = {}
-        self.derived_fields = None
-        self.derived_records = {}
-        self.derived_weights = {}
-
-    def run(self):
-        for path in self.paths:
-            if self.isInterruptionRequested():
-                break
-            try:
-                identity(path)
-                stamp = _record_stamp(path, associated_xmp_sidecars(path))
-                with inspection_context(cancelled=self.isInterruptionRequested):
-                    records = read_metadata([path], fields=self.fields)
-                record = records[path]
-                if not record.error and _record_stamp(path, record.sidecars) != stamp:
-                    raise ValueError('Source or sidecars changed while reading metadata. Select the image again to retry.')
-            except Exception as exc:
-                record = MetadataRecord(path, error=str(exc))
-                stamp = None
-            if self.isInterruptionRequested():
-                break
-            self.stamps[path] = stamp
-            self.weights[path] = _record_bytes(record)
-            if self.isInterruptionRequested():
-                break
-            if self.fields is None and self.derived_fields is not None and not record.error:
-                selection = _select_fields(self.derived_fields)
-                derived = MetadataRecord(path, [entry for entry in record.entries if selection.includes(entry)],
-                                         record.sidecars, record.error, record.warnings)
-                self.derived_records[path] = derived
-                self.derived_weights[path] = _record_bytes(derived)
-            if not self.isInterruptionRequested():
-                self.completed.emit({path: record}, {}, None)
-
-
-class TagFilterWorker(QThread):
-    completed = Signal(object, object)
-
-    def __init__(self, record, needle, column, descending, parent):
-        super().__init__(parent)
-        self.record = record
-        self.needle = needle.casefold().strip()
-        self.column = column
-        self.descending = descending
-
-    def run(self):
-        matches = []
-        for row, entry in enumerate(self.record.entries):
-            if self.isInterruptionRequested():
-                return
-            if self.needle:
-                text = ' '.join((entry.name, entry.qualified_name, entry.group, entry.source,
-                                 str(entry.tag_id or ''), entry.language or '', _text(entry.value)))
-                if self.needle not in text.casefold():
-                    continue
-            matches.append(row)
-        if self.column is not None:
-            def key(row):
-                entry = self.record.entries[row]
-                return (entry.name, _compact(entry.value), entry.group, str(entry.tag_id or ''))[self.column].casefold()
-            matches.sort(key=key, reverse=self.descending)
-        if not self.isInterruptionRequested():
-            self.completed.emit(self.record, matches)
 
 
 @dataclass
@@ -1030,7 +351,7 @@ class ComparisonModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return ('Field', 'Left image', 'Right image')[section]
+            return (trc('Comparison column', 'Field'), tr('Left image'), tr('Right image'))[section]
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -1040,7 +361,15 @@ class ComparisonModel(QAbstractTableModel):
         if role == Qt.UserRole:
             return row
         if role == Qt.ToolTipRole:
-            return f'{row.section}\n{row.identity}\nState: {row.state}. Open Details for complete values and provenance.'
+            state_label = {
+                'identical': tr('Matching'),
+                'different': tr('Different'),
+                'missing': tr('Missing'),
+                'empty': tr('Empty'),
+            }.get(row.state, row.state)
+            return tr('{section}\n{identity}\nState: {state}. Open Details for complete values and provenance.').format(
+                section=row.section, identity=row.identity, state=state_label
+            )
         if role == Qt.BackgroundRole and index.column() and is_difference(row):
             base = QApplication.palette().color(QPalette.Base)
             rose = QColor.fromHslF(0.96, 0.45, 0.45 if base.lightnessF() > 0.5 else 0.65)
@@ -1048,8 +377,12 @@ class ComparisonModel(QAbstractTableModel):
                                      zip(base.getRgbF()[:3], rose.getRgbF()[:3])))
         if role == Qt.DisplayRole:
             if index.column() == 0:
-                state = 'Matching' if not is_difference(row) else {'different': 'Different', 'missing': 'Missing', 'empty': 'Empty'}.get(row.state, row.state)
-                return f'{row.label} · {state}'
+                state = tr('Matching') if not is_difference(row) else {
+                    'different': tr('Different'),
+                    'missing': tr('Missing'),
+                    'empty': tr('Empty'),
+                }.get(row.state, row.state)
+                return tr('{label} · {state}').format(label=row.label, state=state)
             return _entry_display(row.reference if index.column() == 1 else row.comparison)
         return None
 
@@ -1080,580 +413,6 @@ CAMERA_FIELDS = [
 OVERVIEW_FIELDS = OverviewPreferences.validate(OVERVIEW_DEFAULTS)
 ALWAYS_SHOW = {label for label, _aliases in DESCRIPTION_FIELDS + RIGHTS_FIELDS}
 
-METADATA_FAMILY_ORDER = (
-    "EXIF", "MakerNotes", "IPTC-IIM", "XMP", "File information",
-    "Other", "ExifTool diagnostics",
-)
-
-# ExifTool's group 1 identifies the location or namespace of a tag. These
-# values are manufacturer-specific MakerNotes groups, unlike standard EXIF
-# locations such as IFD0, ExifIFD and GPS.
-MAKERNOTE_GROUPS = {
-    "canon", "canoncustom", "canondr4", "canonraw", "casio", "dji",
-    "fujifilm", "garmin", "gopro", "htc", "infiray", "insta360",
-    "kodak", "leica", "minolta", "nikon", "nikoncapture", "nikoncustom",
-    "nikonscan", "nikonsettings", "olympus", "oneplus", "panasonic",
-    "pentax", "phaseone", "qualcomm", "ricoh", "samsung", "sanyo",
-    "sigma", "sony", "sonyiDC".casefold(), "vivo",
-}
-
-
-class TagModel(QAbstractItemModel):
-    """Reference the complete record; format only cells requested by Qt."""
-    BATCH_SIZE = 256
-
-    def __init__(self, grouped, parent):
-        super().__init__(parent)
-        self.grouped = grouped
-        self.record = None
-        self.rows = []
-        self.families = []
-        self.available = []
-        self.values = OrderedDict()
-        self.pin_preferences = None
-        self.pin_destination = 'overview'
-
-    def set_record(self, record, rows=None):
-        self.beginResetModel()
-        self.record = record
-        self.values.clear()
-        self.rows = list(range(len(record.entries))) if record and rows is None else list(rows or ())
-        self.families = []
-        if self.grouped and record:
-            groups = {}
-            for row in self.rows:
-                groups.setdefault(MetadataBrowser._metadata_family(record.entries[row]), []).append(row)
-            self.families = [(family, groups[family]) for family in METADATA_FAMILY_ORDER if family in groups]
-        lengths = [len(rows) for _family, rows in self.families] if self.grouped else [len(self.rows)]
-        self.available = [min(self.BATCH_SIZE, length) for length in lengths]
-        self.endResetModel()
-
-    def rowCount(self, parent=QModelIndex()):
-        if parent.isValid():
-            if not self.grouped or parent.internalId() or parent.column():
-                return 0
-            return self.available[parent.row()]
-        return len(self.families) if self.grouped else self.available[0] if self.available else 0
-
-    def canFetchMore(self, parent=QModelIndex()):
-        if self.grouped:
-            return (parent.isValid() and not parent.internalId() and parent.column() == 0 and
-                    self.available[parent.row()] < len(self.families[parent.row()][1]))
-        return not parent.isValid() and bool(self.available) and self.available[0] < len(self.rows)
-
-    def fetchMore(self, parent=QModelIndex()):
-        if not self.canFetchMore(parent):
-            return
-        group = parent.row() if self.grouped else 0
-        total = len(self.families[group][1]) if self.grouped else len(self.rows)
-        start = self.available[group]
-        end = min(start + self.BATCH_SIZE, total)
-        self.beginInsertRows(parent, start, end - 1)
-        self.available[group] = end
-        self.endInsertRows()
-
-    def columnCount(self, parent=QModelIndex()):
-        return 2 if self.grouped else 4
-
-    def index(self, row, column, parent=QModelIndex()):
-        if not self.hasIndex(row, column, parent):
-            return QModelIndex()
-        return self.createIndex(row, column, parent.row() + 1 if parent.isValid() else 0)
-
-    def parent(self, index):
-        if self.grouped and index.isValid() and index.internalId():
-            return self.createIndex(index.internalId() - 1, 0, 0)
-        return QModelIndex()
-
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
-        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return ('Field', 'Value')[section] if self.grouped else ('Tag', 'Value', 'Group', 'Identifier')[section]
-        return None
-
-    def flags(self, index):
-        if not index.isValid():
-            return Qt.NoItemFlags
-        return Qt.ItemIsEnabled if self.grouped and not index.internalId() else TAG_FLAGS
-
-    def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid() or self.record is None:
-            return None
-        if self.grouped and not index.internalId():
-            family, rows = self.families[index.row()]
-            if role == Qt.DisplayRole and index.column() == 0:
-                return f'{family} ({len(rows)})'
-            if role == Qt.UserRole + 1:
-                return family
-            if role == Qt.FontRole:
-                font = QFont()
-                font.setBold(True)
-                return font
-            return None
-        row = (self.families[index.internalId() - 1][1][index.row()]
-               if self.grouped else self.rows[index.row()])
-        entry = self.record.entries[row]
-        if role == Qt.UserRole:
-            return entry
-        if role == Qt.AccessibleDescriptionRole and self.pin_preferences is not None:
-            action = 'Remove from ' if self.pin_preferences.is_pinned(entry, self.record) else 'Show in '
-            return action + self.pin_destination + '. Press Space or open the context menu.'
-        if role == Qt.ToolTipRole:
-            return f'{entry.qualified_name}\n{entry.source}\nSelect this tag for its complete value.'
-        if role != Qt.DisplayRole:
-            return None
-        if index.column() == 0:
-            return MetadataBrowser._grouped_field_name(entry)
-        if index.column() == 1:
-            if row not in self.values:
-                self.values[row] = _entry_display(entry) if isinstance(entry.value, (dict, list)) else _compact(entry.value)
-                if len(self.values) > 512:
-                    self.values.popitem(last=False)
-            return self.values[row]
-        if index.column() == 2:
-            return entry.group
-        identifier = f'ID {entry.tag_id}' if entry.tag_id is not None else ''
-        if entry.language:
-            identifier += f'; language {entry.language}'
-        if entry.source != self.record.path:
-            identifier += f'; {Path(entry.source).name}'
-        return identifier.strip('; ')
-
-
-class OverviewPresentation:
-    """Shared read-only field presentation; extraction remains owned by each window."""
-
-    def _entries(self, record, names):
-        if not record:
-            return []
-        wanted = {name.casefold() for name in names}
-        return [entry for entry in record.entries if entry.name.casefold() in wanted]
-
-
-    @staticmethod
-    def _subdued_label(text, parent=None):
-        label = QLabel(text, parent)
-        label.setTextFormat(Qt.PlainText)
-        label.setWordWrap(True)
-        label.setMinimumWidth(0)
-        label.setForegroundRole(QPalette.PlaceholderText)
-        return label
-
-
-    @staticmethod
-    def _content_label(text, parent=None, prominent=False):
-        label = QLabel(text, parent)
-        label.setTextFormat(Qt.PlainText)
-        label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        from kim_ui import information_value
-        information_value(label, increase=3 if prominent else 2)
-        label.setMinimumWidth(0)
-        return label
-
-
-    def _section_heading(self, title, first=False):
-        if not first:
-            self.overview_layout.addSpacing(13)
-            separator = QFrame()
-            separator.setFrameShape(QFrame.HLine)
-            separator.setFrameShadow(QFrame.Plain)
-            separator.setStyleSheet("color: palette(midlight)")
-            self.overview_layout.addWidget(separator)
-            self.overview_layout.addSpacing(10)
-        if title not in self.section_expanded:
-            self.section_expanded[title] = self.settings.value(f'overview/expanded/{title}', True, type=bool)
-        expanded = self.section_expanded[title]
-        heading = QToolButton()
-        heading.setText(title.replace("&", "&&"))
-        heading.setAccessibleName(title)
-        heading.setCheckable(True)
-        heading.setChecked(expanded)
-        heading.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        heading.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-        heading.setAutoRaise(True)
-        font = heading.font()
-        font.setBold(True)
-        font.setPointSize(font.pointSize() + 1)
-        heading.setFont(font)
-        body = OverviewSection()
-        body.setVisible(expanded)
-        heading.toggled.connect(lambda value, name=title, content=body, button=heading:
-                                self._set_section_expanded(name, value, content, button))
-        header_row = QHBoxLayout()
-        header_row.setContentsMargins(0, 0, 0, 0)
-        header_row.setSpacing(6)
-        header_row.addWidget(heading)
-
-        if title == 'Location':
-            open_map = getattr(self, 'view_gps_on_map', None)
-            if open_map is None and self.parent() is not None:
-                open_map = getattr(self.parent(), 'view_gps_on_map', None)
-            if callable(open_map):
-                globe = QToolButton()
-                globe.setObjectName('viewGpsOnMap')
-                globe_image = QPixmap(24, 24)
-                globe_image.fill(Qt.transparent)
-                painter = QPainter(globe_image)
-                painter.setRenderHint(QPainter.Antialiasing)
-                pen = QPen(self.palette().color(QPalette.WindowText))
-                pen.setWidthF(1.6)
-                painter.setPen(pen)
-                painter.drawEllipse(2, 2, 20, 20)
-                painter.drawEllipse(8, 2, 8, 20)
-                painter.drawLine(2, 12, 22, 12)
-                painter.drawLine(4, 7, 20, 7)
-                painter.drawLine(4, 17, 20, 17)
-                painter.end()
-                globe.setIcon(QIcon(globe_image))
-                globe.setIconSize(QSize(24, 24))
-                globe.setMinimumSize(30, 30)
-                globe.setAutoRaise(True)
-                globe.setToolTip('View the selected image GPS location on the map')
-                globe.setAccessibleName('View on map')
-                globe.setFocusPolicy(Qt.StrongFocus)
-                globe.clicked.connect(lambda _checked=False, action=open_map: action())
-                header_row.addWidget(globe)
-
-            self._location_header = header_row
-
-        header_row.addStretch(1)
-        self.overview_layout.addLayout(header_row)
-        self.overview_layout.addWidget(body)
-        self._overview_section = body
-
-
-    def _set_section_expanded(self, section, expanded, body, button):
-        self.section_expanded[section] = expanded
-        body.setVisible(expanded)
-        button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-        self.settings.setValue(f"overview/expanded/{section}", expanded)
-        body.updateGeometry()
-        self.overview_layout.invalidate()
-        self.overview_body.updateGeometry()
-
-
-    def _add_missing_field(self, label):
-        if not self.show_empty.isChecked():
-            return
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        value = self._subdued_label("Not present")
-        font = value.font()
-        if font.pointSizeF() > 0:
-            font.setPointSizeF(font.pointSizeF() + 1)
-        font.setItalic(True)
-        value.setFont(font)
-        row.addWidget(value)
-        row.addStretch(1)
-        self.section_layout.addLayout(row)
-        self.section_layout.addSpacing(4)
-
-
-    def _preferred(self, record, aliases):
-        entries = self._entries(record, aliases)
-        chosen = preferred_entry(entries, record, self.metadata_preferences.priority,
-                                 language_alt=True, locale=QLocale().name()) if entries else None
-        if chosen is None and entries:
-            priority = self.metadata_preferences.priority
-            names = [name.casefold() for name in aliases]
-            chosen = min(entries, key=lambda entry: (
-                priority.index(source_name(entry, record)) if source_name(entry, record) in priority else len(priority),
-                names.index(entry.name.casefold())))
-        return chosen
-
-
-    def _add_description_field(self, label, entries, record):
-        if not entries:
-            self._add_missing_field(label)
-            return
-        chosen = self._preferred(record, tuple(dict.fromkeys(entry.name for entry in entries)))
-        if isinstance(chosen.value, dict) or (isinstance(chosen.value, list) and
-                (len(chosen.value) > 12 or any(isinstance(item, (dict, list)) for item in chosen.value) or
-                 sum(len(str(item)) for item in chosen.value) > 1000)):
-            text = f'Structured value ({len(chosen.value)} elements)'
-        elif isinstance(chosen.value, str) and len(chosen.value) > 2000:
-            text = f'Long text ({len(chosen.value)} characters)'
-        else:
-            text = _overview_value(chosen.value) if chosen.value not in ('', None, [], {}) else 'Explicitly empty'
-        value = self._content_label(text, prominent=label == 'Title')
-        value.setToolTip('\n'.join(f'{entry.qualified_name}: {_compact(entry.value)}' for entry in entries))
-        self.section_layout.addWidget(value)
-
-
-    def _camera_values(self, label, aliases, record):
-        def value(names):
-            entry = self._preferred(record, names)
-            return entry.value if entry is not None else None
-        if label == 'Camera':
-            text = ' '.join(_overview_value(value((name,))) for name in ('Make', 'Model') if value((name,)) is not None)
-            return [text] if text else []
-        if label == 'Image dimensions':
-            width, height = value(('ImageWidth',)), value(('ImageHeight',))
-            if width is not None and height is not None:
-                return [f'{width} × {height} pixels']
-            aliases = ('ImageSize',)
-        if label == 'GPS position':
-            from kim_location import coordinate
-            from kim_location_ui import position_text
-            def degrees(entry, name, latitude):
-                match = re.fullmatch(r'''\s*(\d+) deg (\d+)' ([\d.]+)" ([NSEW])\s*''', str(entry.value))
-                if match:
-                    degree, minute, second, hemisphere = match.groups()
-                    if float(minute) >= 60 or float(second) >= 60:
-                        raise ValueError('Invalid coordinate')
-                    return coordinate(float(degree) + float(minute) / 60 + float(second) / 3600, hemisphere, latitude)
-                refs = [ref for ref in self._entries(record, (name,))
-                        if ref.source == entry.source and ref.groups[:2] == entry.groups[:2]]
-                ref = str(refs[0].value) if refs else None
-                ref = {'North': 'N', 'South': 'S', 'East': 'E', 'West': 'W'}.get(ref, ref)
-                return coordinate(entry.value, ref, latitude)
-            latitudes = self._entries(record, ('GPSLatitude',))
-            longitude = self._entries(record, ('GPSLongitude',))
-            first = self._preferred(record, ('GPSLatitude',))
-            latitudes = ([first] + [entry for entry in latitudes if entry is not first]) if first else latitudes
-            for lat in latitudes:
-                lon = next((entry for entry in longitude if entry.source == lat.source and entry.groups[:2] == lat.groups[:2]), None)
-                if lon is not None:
-                    try:
-                        return [position_text((degrees(lat, 'GPSLatitudeRef', True),
-                                               degrees(lon, 'GPSLongitudeRef', False)))]
-                    except ValueError:
-                        continue
-            aliases = ('GPSPosition', 'GPSCoordinates')
-        if label == 'GPS altitude':
-            aliases = ('GPSAltitude',)
-        selected = value(aliases)
-        if selected is None:
-            return []
-        if label == 'GPS altitude':
-            from kim_location_ui import height, preferred_units
-            from kim_settings_file import load_settings, config_path
-            match = re.match(r'^\s*([-+]?\d+(?:\.\d+)?)\s*(?:m(?:eters)?(?:\s|$)|$)', str(selected))
-            if match:
-                metres = float(match.group(1))
-                altitude = self._preferred(record, aliases)
-                references = [entry for entry in self._entries(record, ('GPSAltitudeRef',))
-                              if entry.source == altitude.source and entry.groups[:2] == altitude.groups[:2]]
-                reference = str(references[0].value).casefold() if references else ''
-                if reference in ('1', '3', 'below sea level') or 'below sea level' in str(selected).casefold():
-                    metres = -abs(metres)
-                return [height(metres, preferred_units(load_settings(config_path())['KIM_LOCATION_UNITS']))]
-        return [_format_camera_value(label, selected) if selected not in ('', [], {}) else 'Explicitly empty']
-
-
-    @staticmethod
-    def _clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-            elif item.layout():
-                OverviewPresentation._clear_layout(item.layout())
-                item.layout().deleteLater()
-
-
-    def show_metadata_details(self, entries, field_name=None):
-        MetadataDetailsDialog(entries, self, field_name).exec()
-
-
-    def render_overview(self, record):
-        self.metadata_preferences.reload()
-        self._clear_layout(self.overview_layout)
-        self.overview_loading.setVisible(record is None)
-        self.overview_retry.hide()
-        self.overview_scroll.setVisible(record is not None)
-        if record is None:
-            return
-        if record.error:
-            self.overview_loading.setText(record.error)
-            self.overview_loading.show()
-            self.overview_retry.show()
-            self.overview_scroll.hide()
-            return
-        self.overview_loading.setText('Loading metadata…')
-        section = None
-        fields = list(self.overview_preferences.display_fields)
-        profile_view = self.overview_preferences.displaying_profile
-        # Preserve the normal Overview's camera location behavior.
-        gps_default = next(field for field in OVERVIEW_DEFAULTS if field.label == 'GPS position')
-        if not profile_view and gps_default not in fields:
-            fields.append(gps_default)
-        camera_location_shown = False
-        self._location_header = None
-        gps_cards = {}
-        for field in fields:
-            entries = field.entries(record)
-            camera = field in OVERVIEW_DEFAULTS and field.section in ('Camera & capture', 'Location')
-            values = self._camera_values(field.label, field.selectors, record) if camera else []
-            subset = MetadataRecord(record.path, entries, record.sidecars)
-            preferred = self._preferred(subset, tuple(dict.fromkeys(entry.name for entry in entries))) if entries else None
-            visible_value = bool(values and values != ['Explicitly empty']) if camera else bool(
-                preferred and preferred.value not in ('', None, [], {}))
-            if not visible_value and not self.show_empty.isChecked() and field != gps_default:
-                continue
-            if field.section != section:
-                self._section_heading(field.section, first=section is None)
-                section = field.section
-            card = QWidget()
-            card.setObjectName('overviewField')
-            from kim_ui import information_panel
-            information_panel(card)
-
-            self.section_layout = QVBoxLayout(card)
-            self.section_layout.setContentsMargins(12, 9, 12, 10)
-            self.section_layout.setSpacing(6)
-            heading = QHBoxLayout()
-            heading.setSpacing(6)
-            field_heading = QLabel(kimng_simple_field_label(field.label))
-            field_heading.setTextFormat(Qt.PlainText)
-            field_heading.setWordWrap(True)
-            from kim_ui import information_caption
-            information_caption(field_heading)
-            heading.addWidget(field_heading)
-            details = QToolButton()
-            details.setIcon(QIcon.fromTheme('dialog-information', self.style().standardIcon(QStyle.SP_MessageBoxInformation)))
-            details.setToolTip('View field details')
-            details.setAccessibleName(f'View {field.label} details')
-            details.setFocusPolicy(Qt.StrongFocus)
-            details.setAutoRaise(True)
-            details.setIconSize(QSize(16, 16))
-            details.clicked.connect(lambda _checked=False, values=entries, name=field.label: self.show_metadata_details(values, name))
-            heading.addWidget(details)
-            gps_entry = preferred
-            if field in OVERVIEW_DEFAULTS and field.label == 'GPS altitude':
-                gps_entry = self._preferred(record, ('GPSAltitude',))
-            if field == gps_default:
-                gps_entry = self._preferred(record, ('GPSLatitude',)) or self._preferred(record, ('GPSPosition', 'GPSCoordinates'))
-                context = gps_field(record, gps_entry)
-                if gps_entry is not None and context.position is not None:
-                    from kim_location_ui import position_text
-                    values = [position_text(context.position)]
-                elif gps_entry is not None:
-                    values = [value_text(gps_entry.value)]
-                else:
-                    values = ['No embedded camera GPS coordinates']
-            else:
-                context = gps_field(record, gps_entry) if (is_gps_entry(gps_entry) or
-                    field in OVERVIEW_DEFAULTS and field.label == 'GPS altitude') else None
-            shared_card = False
-            if context is not None:
-                # Position and altitude in the same storage record share a
-                # card and one action cluster. Distinct sources/records keep
-                # their own controls and provenance.
-                representation = (gps_entry.source, entry_key(gps_entry).rsplit(':', 1)[0],
-                                  context.provenance.rsplit(' · ', 1)[-1], repr(context.position)) if gps_entry else ('missing-camera',)
-                if representation in gps_cards:
-                    card.deleteLater()
-                    card, self.section_layout = gps_cards[representation]
-                    shared_card = True
-                else:
-                    gps_cards[representation] = (card, self.section_layout)
-                    if not (context.camera and field.section == 'Location'):
-                        add_field_controls(heading, action_owner(self), context)
-                camera_location_shown |= context.camera
-            heading.addStretch(1)
-            self.section_layout.addLayout(heading)
-            if camera:
-                if not values:
-                    self._add_missing_field(field.label)
-                else:
-                    for value in values:
-                        self.section_layout.addWidget(self._content_label(value))
-            else:
-                self._add_description_field(field.label, entries, subset)
-            # Keep provenance in field details, All tags,
-            # and Sources & Targets, not below Overview values.
-            shown = ' '.join(values) if camera else _compact(preferred.value) if preferred else ''
-            wide = len(shown) > 90 or len(field.label) > 45 or '\n' in shown
-            if not shared_card:
-                self._overview_section.add_field(card, wide or context is not None)
-        if self._location_header is not None:
-            from kim_metadata_gps_actions import (
-                configure_gps_location_button, field_actions, dispatch
-            )
-            owner = action_owner(self)
-            camera_context = gps_field(record)
-            available_actions = field_actions(owner, camera_context)
-            if len(available_actions) > 1:
-                action = available_actions[1]
-                button = QToolButton()
-                button.setObjectName("editGpsLocation")
-                configure_gps_location_button(
-                    button, action[0] == "Edit GPS"
-                )
-                button.setAutoRaise(False)
-                button.setEnabled(action[2])
-                button.setToolTip(action[3])
-                button.clicked.connect(
-                    lambda checked=False, target=camera_context, selected=action:
-                    dispatch(owner, target, selected)
-                )
-                self._location_header.insertWidget(
-                    self._location_header.count() - 1, button
-                )
-
-                for pending_action in available_actions[2:]:
-                    if pending_action[0] != "Discard change":
-                        continue
-
-                    discard = QToolButton()
-                    discard.setObjectName("discardGpsLocation")
-                    discard.setText("Discard change")
-                    discard.setAccessibleName("Discard GPS change")
-                    discard.setIcon(QIcon.fromTheme("edit-undo"))
-                    discard.setToolButtonStyle(
-                        Qt.ToolButtonTextBesideIcon
-                    )
-                    discard.setAutoRaise(False)
-                    discard.setEnabled(pending_action[2])
-                    discard.setToolTip(pending_action[3])
-                    discard.clicked.connect(
-                        lambda checked=False,
-                        target=camera_context,
-                        selected=pending_action:
-                        dispatch(owner, target, selected)
-                    )
-                    self._location_header.insertWidget(
-                        self._location_header.count() - 1,
-                        discard
-                    )
-
-                camera_location_shown = True
-
-            remove_button = gps_removal_button(
-                owner, camera_context
-            )
-
-            if remove_button is not None:
-                self._location_header.insertWidget(
-                    self._location_header.count() - 1,
-                    remove_button,
-                )
-
-        if not profile_view and not camera_location_shown:
-            self._section_heading('Camera GPS location', first=section is None)
-            card = QWidget()
-            row = QHBoxLayout(card)
-            context = gps_field(record)
-            from kim_location_ui import position_text
-            text = position_text(context.position) if context.position is not None else 'No verified embedded camera coordinates in this view.'
-            row.addWidget(self._content_label('GPS location · ' + text), 1)
-            owner = action_owner(self)
-            add_field_controls(row, owner, context)
-
-            remove_button = gps_removal_button(owner, context)
-
-            if remove_button is not None:
-                row.addWidget(remove_button)
-
-            self._overview_section.add_field(card, True)
-        if section is None:
-            self.overview_layout.addWidget(self._subdued_label('No configured metadata values are present.'))
-        self.overview_layout.addStretch(1)
-
 
 def gps_removal_button(owner, context):
     """Create the shared reviewed GPS privacy menu."""
@@ -1672,7 +431,7 @@ def gps_removal_button(owner, context):
 
     reduce_action = QAction(
         QIcon.fromTheme("mark-location"),
-        "Reduce GPS accuracy…",
+        tr("Reduce GPS accuracy…"),
         button,
     )
 
@@ -1685,7 +444,7 @@ def gps_removal_button(owner, context):
 
     remove_action = QAction(
         QIcon.fromTheme("edit-clear"),
-        "Remove GPS metadata…",
+        tr("Remove GPS metadata…"),
         button,
     )
 
@@ -1696,198 +455,6 @@ def gps_removal_button(owner, context):
     return configure_gps_privacy_button(
         button, reduce_action, remove_action
     )
-
-
-class MetadataOverview(QWidget, OverviewPresentation):
-    """A read-only Overview using the same preferences and rendering as Browser."""
-    retry = Signal()
-    configuration_changed = Signal()
-
-    def __init__(self, preferences, overview_preferences, parent=None):
-        super().__init__(parent)
-        self.metadata_preferences = preferences
-        self.overview_preferences = overview_preferences
-        self.settings = preferences.settings
-        self.section_expanded = {}
-        self.record = None
-        layout = QVBoxLayout(self)
-        controls = QHBoxLayout()
-        self.show_empty = QCheckBox("Show empty fields")
-        self.show_empty.toggled.connect(lambda: self.render_overview(self.record))
-        controls.addWidget(self.show_empty)
-        configure = QPushButton("Configure fields…")
-        configure.setIcon(QIcon.fromTheme("configure"))
-        configure.clicked.connect(self.configure_fields)
-        controls.addWidget(configure)
-        controls.addStretch(1)
-        layout.addLayout(controls)
-        self.overview_loading = QLabel("Loading metadata…")
-        self.overview_loading.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.overview_loading)
-        self.overview_retry = QPushButton("Retry metadata")
-        self.overview_retry.clicked.connect(self.retry.emit)
-        layout.addWidget(self.overview_retry, 0, Qt.AlignLeft)
-        self.overview_scroll = QScrollArea()
-        self.overview_scroll.setWidgetResizable(True)
-        self.overview_body = QWidget()
-        self.overview_layout = QVBoxLayout(self.overview_body)
-        self.overview_layout.setContentsMargins(0, 0, 0, 0)
-        self.overview_layout.setSpacing(0)
-        self.overview_scroll.setWidget(self.overview_body)
-        layout.addWidget(self.overview_scroll, 1)
-        self.set_record(None)
-
-    def set_record(self, record):
-        self.record = record
-        self.render_overview(record)
-
-    def configure_fields(self):
-        if OverviewFieldsDialog(self.overview_preferences, self).exec() == QDialog.Accepted:
-            self.configuration_changed.emit()
-
-
-class ListThumbnails:
-    """One low-priority list decode, shared by Browser and Editor."""
-
-    def _store_thumbnail(self, path, image, stamp):
-        image = image.scaled(QSize(96, 72), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        if image.sizeInBytes() > self.thumbnails.budget:
-            self._thumbnail_seen[path] = ('failed', stamp)
-            return
-        self.thumbnails.store(path, (image, ''), stamp, image.sizeInBytes())
-        self._thumbnail_seen[path] = stamp
-        self.image_list.item(self._path_rows[path]).setIcon(QIcon(QPixmap.fromImage(image).scaled(
-            QSize(48, 36), Qt.KeepAspectRatio, Qt.SmoothTransformation)))
-        self._icon_paths.add(path)
-        for old in tuple(self._icon_paths):
-            if old not in self.thumbnails and old not in self.previews:
-                self.image_list.item(self._path_rows[old]).setIcon(QIcon())
-                self._icon_paths.discard(old)
-
-    def _pump_thumbnails(self):
-        """Fill at most four low-priority thumbnail decoder slots."""
-        if (
-            self._closing
-            or not self.paths
-            or len(self.thumbnail_workers) >= 4
-        ):
-            return
-
-        # Never start background decoding ahead of selected-image
-        # or comparison preview work.
-        if any(
-            self._preview_for(path) is None
-            and not self._preview_failure(path)
-            for path in self._wanted_previews()
-        ):
-            return
-
-        visible = [
-            self.image_list.row(
-                self.image_list.itemAt(0, y)
-            )
-            for y in range(
-                0,
-                self.image_list.viewport().height(),
-                max(1, self.image_list.sizeHintForRow(0)),
-            )
-        ]
-
-        candidates = [
-            self.paths[row]
-            for row in dict.fromkeys(visible)
-            if 0 <= row < len(self.paths)
-        ]
-
-        active = {
-            worker.path for worker in self.thumbnail_workers
-        }
-
-        while len(self.thumbnail_workers) < 4:
-            path = next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if candidate not in active
-                    and self.thumbnails.get(candidate) is None
-                    and self._thumbnail_seen.get(candidate)
-                    != ('failed', _file_stamp(candidate))
-                ),
-                None,
-            )
-
-            while (
-                path is None
-                and self._thumbnail_cursor < len(self.paths)
-            ):
-                candidate = self.paths[self._thumbnail_cursor]
-                self._thumbnail_cursor += 1
-
-                if (
-                    candidate in active
-                    or self.thumbnails.get(candidate) is not None
-                ):
-                    continue
-
-                seen = self._thumbnail_seen.get(candidate)
-
-                if (
-                    isinstance(seen, tuple)
-                    and len(seen) == 2
-                    and seen[0] == 'failed'
-                ):
-                    seen = seen[1]
-
-                if seen != _file_stamp(candidate):
-                    path = candidate
-
-            if path is None:
-                return
-
-            cached = self._preview_for(path)
-
-            if cached is not None:
-                self._store_thumbnail(
-                    path, cached[0], _file_stamp(path)
-                )
-                active.add(path)
-                continue
-
-            worker = PreviewWorker(
-                path, self, QSize(96, 72)
-            )
-            self.thumbnail_workers.add(worker)
-            active.add(path)
-
-            worker.completed.connect(
-                self._thumbnail_ready,
-                Qt.QueuedConnection,
-            )
-            worker.finished.connect(
-                lambda job=worker:
-                self._thumbnail_finished(job),
-                Qt.QueuedConnection,
-            )
-
-            worker.start(QThread.LowPriority)
-
-    def _thumbnail_ready(self, path, value, stamp):
-        if self._closing or path not in self._path_rows or stamp != _file_stamp(path):
-            return
-        if value[0].isNull():
-            self._thumbnail_seen[path] = ('failed', stamp)
-        else:
-            self._store_thumbnail(path, value[0], stamp)
-
-    def _thumbnail_finished(self, worker):
-        self.thumbnail_workers.discard(worker)
-        worker.deleteLater()
-        if self._closing:
-            self._finish_close()
-        else:
-            QTimer.singleShot(0, self._pump_thumbnails)
-
-
 
 
 class _ElidedMetadataPathLabel(QLabel):
@@ -1931,6 +498,8 @@ class _ElidedMetadataPathLabel(QLabel):
 
 
 class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
+    gps_privacy_button = gps_removal_button
+
     def __init__(self, paths, *, start_compare=False):
         super().__init__()
         initial_paths = [_source_path(Path(path).expanduser()) for path in paths]
@@ -1997,7 +566,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
         self.close_after_worker = False
         self.add_button = None
-        self.setWindowTitle("KIMng Metadata Browser")
+        self.setWindowTitle(tr("KIMng Metadata Browser"))
         available = QApplication.primaryScreen().availableGeometry()
         minimum_width = min(900, max(620, available.width() - 24))
         minimum_height = min(560, max(480, available.height() - 48))
@@ -2076,8 +645,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             else:
                 self.tabs.setCurrentIndex(2)
                 self.comparison_empty.setText(
-                    "Select exactly two images to compare their metadata. "
-                    "Use Ctrl+click in the list and choose Compare images."
+                    tr("Select exactly two images to compare their metadata. "
+                       "Use Ctrl+click in the list and choose Compare images.")
                 )
                 self.comparison_empty.show()
                 self.comparison_content.hide()
@@ -2097,8 +666,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if not paths:
             QMessageBox.information(
                 self,
-                "Metadata compliance",
-                "Select one or more loaded images to audit.",
+                tr("Metadata compliance"),
+                tr("Select one or more loaded images to audit."),
             )
             return
 
@@ -2128,7 +697,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.image_list.verticalScrollBar().valueChanged.connect(lambda _value: self._pump_thumbnails())
         self.preview = PreviewLabel(responsive=True)
         self.preview.painted.connect(self._preview_painted)
-        self.preview.setText("Choose one or more images to inspect")
+        self.preview.setText(tr("Choose one or more images to inspect"))
         self.preview.setFrameShape(QFrame.StyledPanel)
         self.preview.setFrameShadow(QFrame.Sunken)
         self.preview.setAutoFillBackground(True)
@@ -2148,7 +717,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.format_label.setTextFormat(Qt.PlainText)
         self.format_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.format_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.position_label = QLabel("0 of 0")
+        self.position_label = QLabel(tr("{current} of {total}").format(current=0, total=0))
         self.position_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.position_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.filename)
@@ -2161,7 +730,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         directory_row = QHBoxLayout()
         directory_row.setSpacing(8)
-        directory_row.addWidget(QLabel("Directory:"))
+        directory_row.addWidget(QLabel(tr("Directory:")))
         self.directory_label = _ElidedMetadataPathLabel("")
         self.directory_label.setTextInteractionFlags(
             Qt.TextSelectableByMouse
@@ -2171,24 +740,24 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         navigation = QHBoxLayout()
         navigation.setSpacing(6)
-        self.previous_button = QPushButton("Previous")
-        self.next_button = QPushButton("Next")
+        self.previous_button = QPushButton(tr("Previous"))
+        self.next_button = QPushButton(tr("Next"))
         self.previous_button.clicked.connect(lambda: self._navigate_image(-1))
         self.next_button.clicked.connect(lambda: self._navigate_image(1))
         navigation.addWidget(self.previous_button, 1)
         navigation.addWidget(self.next_button, 1)
         layout.addLayout(navigation)
         selection_row = QHBoxLayout()
-        selection_heading = QLabel("Loaded images")
+        selection_heading = QLabel(tr("Loaded images"))
         self.selection_heading = selection_heading
         selection_heading.setStyleSheet("font-weight: 600")
         selection_row.addWidget(selection_heading)
-        self.selection_count = QLabel("0 images")
+        self.selection_count = QLabel(trn("{count} image", "{count} images", 0).format(count=0))
         information_caption(self.selection_count)
         selection_row.addWidget(self.selection_count)
         selection_row.addStretch(1)
-        self.compare_images_button = QPushButton("Compare images")
-        self.compare_images_button.setToolTip("Select exactly two images to compare their metadata")
+        self.compare_images_button = QPushButton(tr("Compare images"))
+        self.compare_images_button.setToolTip(tr("Select exactly two images to compare their metadata"))
         self.compare_images_button.setEnabled(False)
         self.compare_images_button.clicked.connect(self.compare_images)
         sidebar_actions = QVBoxLayout()
@@ -2197,21 +766,21 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         sidebar_actions.addWidget(
             self.compare_images_button
         )
-        self.edit_metadata_button = QPushButton("Edit metadata…")
+        self.edit_metadata_button = QPushButton(tr("Edit metadata…"))
         self.edit_metadata_button.setIcon(QIcon.fromTheme("document-edit"))
-        self.edit_metadata_button.setToolTip("Open the loaded images in the read-only Metadata Editor")
+        self.edit_metadata_button.setToolTip(tr("Open the loaded images in the read-only Metadata Editor"))
         self.edit_metadata_button.setEnabled(False)
         self.edit_metadata_button.clicked.connect(self.open_in_editor)
         sidebar_actions.addWidget(self.edit_metadata_button)
 
         self.image_health_button = QPushButton(
-            "Check image health…"
+            tr("Check image health…")
         )
         self.image_health_button.setIcon(
             QIcon.fromTheme("document-properties")
         )
         self.image_health_button.setToolTip(
-            "Select images to check their health"
+            tr("Select images to check their health")
         )
         self.image_health_button.setEnabled(False)
         self.image_health_button.clicked.connect(
@@ -2219,20 +788,20 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
         sidebar_actions.addWidget(self.image_health_button)
 
-        self.statistics_button = QPushButton("Image statistics…")
+        self.statistics_button = QPushButton(tr("Image statistics…"))
         self.statistics_button.setIcon(QIcon.fromTheme("view-statistics"))
         self.statistics_button.setEnabled(False)
         self.statistics_button.clicked.connect(self.open_statistics)
         sidebar_actions.addWidget(self.statistics_button)
 
-        self.audit_button = QPushButton("Metadata compliance…")
+        self.audit_button = QPushButton(tr("Metadata compliance…"))
         self.audit_button.setIcon(
             QIcon.fromTheme("document-properties")
         )
         self.audit_button.clicked.connect(self.open_metadata_audit)
         sidebar_actions.addWidget(self.audit_button)
 
-        self.add_button = QPushButton("Add images…")
+        self.add_button = QPushButton(tr("Add images…"))
         self.add_button.clicked.connect(self.choose_files)
         sidebar_actions.addWidget(self.add_button)
         layout.addLayout(selection_row)
@@ -2260,7 +829,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.metadata_diagnostics = ()
 
         self.metadata_diagnostics_button = QPushButton(
-            "Technical details…"
+            tr("Technical details…")
         )
 
         self.metadata_diagnostics_button.setIcon(
@@ -2268,8 +837,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
 
         self.metadata_diagnostics_button.setToolTip(
-            "View metadata reader warnings and errors "
-            "for the current image"
+            tr("View metadata reader warnings and errors "
+               "for the current image")
         )
 
         self.metadata_diagnostics_button.setEnabled(False)
@@ -2286,7 +855,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.right_panel = QWidget()
         layout = QVBoxLayout(self.right_panel)
         layout.setContentsMargins(10, 10, 10, 10)
-        self.status_summary = QLabel("Select images to inspect metadata")
+        self.status_summary = QLabel(tr("Select images to inspect metadata"))
         self.status_summary.setTextFormat(Qt.PlainText)
         information_caption(self.status_summary)
         self.status_summary.setWordWrap(True)
@@ -2305,24 +874,24 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         overview_layout = QVBoxLayout(self.overview)
         overview_layout.setContentsMargins(10, 10, 10, 10)
         overview_layout.setSpacing(8)
-        self.show_empty = QCheckBox("Show empty fields")
+        self.show_empty = QCheckBox(tr("Show empty fields"))
         self.show_empty.toggled.connect(lambda _checked: self.update_overview())
-        self.configure_overview = QPushButton('Configure fields…')
+        self.configure_overview = QPushButton(tr('Configure fields…'))
         self.configure_overview.setIcon(QIcon.fromTheme('configure'))
         self.configure_overview.clicked.connect(
             self.configure_overview_fields
         )
         profile_row = QHBoxLayout()
-        profile_row.addWidget(QLabel("Display profile:"))
+        profile_row.addWidget(QLabel(tr("Display profile:")))
 
         self.display_profile = QComboBox()
-        self.display_profile.setAccessibleName("Metadata display profile")
+        self.display_profile.setAccessibleName(tr("Metadata display profile"))
         self.display_profile.setMaximumWidth(480)
         profile_row.addWidget(self.display_profile, 1)
 
         self.display_profile_details = QPushButton(
             QIcon.fromTheme("document-edit"),
-            "Edit profile…",
+            tr("Edit profile…"),
         )
 
         self.display_profile_details.clicked.connect(
@@ -2356,10 +925,10 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.display_profile.currentIndexChanged.connect(
             self._display_profile_changed
         )
-        self.overview_loading = QLabel('Loading metadata…')
+        self.overview_loading = QLabel(tr('Loading metadata…'))
         self.overview_loading.setTextFormat(Qt.PlainText)
         overview_layout.addWidget(self.overview_loading)
-        self.overview_retry = QPushButton('Retry metadata')
+        self.overview_retry = QPushButton(tr('Retry metadata'))
         self.overview_retry.setIcon(QIcon.fromTheme('view-refresh'))
         self.overview_retry.clicked.connect(self.retry_overview)
         self.overview_retry.hide()
@@ -2373,26 +942,26 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.overview_scroll.setWidget(self.overview_body)
         self.overview_scroll.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         overview_layout.addWidget(self.overview_scroll, 1)
-        self.tabs.addTab(self.overview, "Overview")
+        self.tabs.addTab(self.overview, tr("Overview"))
 
         tags = QWidget()
         tags_layout = QVBoxLayout(tags)
         tags_layout.setContentsMargins(10, 10, 10, 10)
         tags_layout.setSpacing(8)
         search_row = QHBoxLayout()
-        search_row.addWidget(QLabel("Search"))
+        search_row.addWidget(QLabel(tr("Search")))
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText("Search tag names, values, groups or identifiers")
+        self.search.setPlaceholderText(tr("Search tag names, values, groups or identifiers"))
         search_row.addWidget(self.search, 1)
-        search_row.addWidget(QLabel("View:"))
+        search_row.addWidget(QLabel(tr("View:")))
         self.tag_view_mode = QComboBox()
-        self.tag_view_mode.addItems(["Grouped", "Flat"])
-        self.tag_view_mode.setToolTip("Choose grouped or flat metadata inspection")
+        self.tag_view_mode.addItems([tr("Grouped"), tr("Flat")])
+        self.tag_view_mode.setToolTip(tr("Choose grouped or flat metadata inspection"))
         search_row.addWidget(self.tag_view_mode)
         tags_layout.addLayout(search_row)
         load_row = QHBoxLayout()
-        self.all_tags_status = QLabel('Open All tags to read complete metadata.')
+        self.all_tags_status = QLabel(tr('Open All tags to read complete metadata.'))
         self.all_tags_status.setTextFormat(Qt.PlainText)
         load_row.addWidget(self.all_tags_status, 1)
         self.all_tags_progress = QProgressBar()
@@ -2400,12 +969,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.all_tags_progress.setMaximumWidth(140)
         self.all_tags_progress.hide()
         load_row.addWidget(self.all_tags_progress)
-        self.all_tags_cancel = QPushButton('Cancel')
+        self.all_tags_cancel = QPushButton(tr('Cancel'))
         style_button(self.all_tags_cancel)
         self.all_tags_cancel.clicked.connect(self.cancel_all_tags)
         self.all_tags_cancel.hide()
         load_row.addWidget(self.all_tags_cancel)
-        self.all_tags_retry = QPushButton('Load all metadata')
+        self.all_tags_retry = QPushButton(tr('Load all metadata'))
         self.all_tags_retry.clicked.connect(self._request_all_tags)
         self.all_tags_retry.hide()
         load_row.addWidget(self.all_tags_retry)
@@ -2460,7 +1029,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.value_detail.setMinimumHeight(54)
         self.value_detail.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         details_layout.addWidget(self.value_detail, 1)
-        self.details_placeholder = QLabel("Select a tag to inspect its details")
+        self.details_placeholder = QLabel(tr("Select a tag to inspect its details"))
         self.details_placeholder.setTextFormat(Qt.PlainText)
         information_caption(self.details_placeholder)
         self.details_placeholder.setMinimumHeight(22)
@@ -2476,9 +1045,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.tags_splitter.setCollapsible(1, False)
         self.tags_splitter.setSizes([420, 90])
         pin_hint = QLabel(
-            '<span style="color: #32a852; font-weight: bold;">+</span>'
-            ' Click a plus to show that field in Overview. '
-            'Click its pin to remove it.'
+            tr('<span style="color: #32a852; font-weight: bold;">+</span>'
+               ' Click a plus to show that field in Overview. '
+               'Click its pin to remove it.')
         )
         pin_hint.setTextFormat(Qt.RichText)
         pin_hint.setWordWrap(True)
@@ -2487,8 +1056,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         tags_layout.addWidget(self.tags_splitter, 1)
         copy_row = QHBoxLayout()
-        self.copy_button = QPushButton("Copy raw value")
-        self.pin_button = QAction('Show in overview', self)
+        self.copy_button = QPushButton(tr("Copy raw value"))
+        self.pin_button = QAction(tr('Show in overview'), self)
         self.pin_button.setIcon(QIcon.fromTheme('list-add'))
         self.pin_button.setEnabled(False)
         self.pin_button.triggered.connect(self.toggle_overview_entry)
@@ -2501,13 +1070,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_value)
         copy_row.addWidget(self.copy_button)
-        inspect = QPushButton('Details')
+        inspect = QPushButton(tr('Details'))
         inspect.setIcon(QIcon.fromTheme('dialog-information'))
         inspect.clicked.connect(lambda: self.show_metadata_details(metadata_alternatives(self.selected_entry, self._tag_record)) if self.selected_entry else None)
         copy_row.addWidget(inspect)
         copy_row.addStretch(1)
         tags_layout.addLayout(copy_row)
-        self.tabs.addTab(tags, "All tags")
+        self.tabs.addTab(tags, tr("All tags"))
         self.search.textChanged.connect(self._filter_tags)
         self.tag_view_mode.currentTextChanged.connect(self._set_tag_view_mode)
 
@@ -2516,16 +1085,16 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         compare_layout.setContentsMargins(10, 8, 10, 8)
         compare_layout.setSpacing(7)
         compare_controls = QHBoxLayout()
-        compare_controls.addWidget(QLabel("View:"))
+        compare_controls.addWidget(QLabel(tr("View:")))
         self.compare_scope = QComboBox()
-        self.compare_scope.addItems(['Overview fields', 'All fields'])
+        self.compare_scope.addItems([tr('Overview fields'), tr('All fields')])
         self.compare_scope.currentTextChanged.connect(self._compare_scope_changed)
         compare_controls.addWidget(self.compare_scope)
         self.compare_mode = QComboBox()
-        self.compare_mode.addItems(['Differences only', 'All values'])
+        self.compare_mode.addItems([tr('Differences only'), tr('All values')])
         self.compare_mode.currentTextChanged.connect(self._populate_comparison)
         compare_controls.addWidget(self.compare_mode)
-        self.swap_button = QPushButton('Swap')
+        self.swap_button = QPushButton(tr('Swap'))
         self.swap_button.setIcon(QIcon.fromTheme('object-flip-horizontal'))
         self.swap_button.clicked.connect(self.swap_comparison)
         compare_controls.addWidget(self.swap_button)
@@ -2534,19 +1103,19 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.compare_progress.setMaximumWidth(100)
         self.compare_progress.hide()
         compare_controls.addWidget(self.compare_progress)
-        self.compare_cancel = QPushButton('Cancel')
+        self.compare_cancel = QPushButton(tr('Cancel'))
         style_button(self.compare_cancel)
         self.compare_cancel.clicked.connect(self.cancel_comparison)
         self.compare_cancel.hide()
         compare_controls.addWidget(self.compare_cancel)
-        self.compare_retry = QPushButton('Load comparison')
+        self.compare_retry = QPushButton(tr('Load comparison'))
         self.compare_retry.clicked.connect(self._compare_scope_changed)
         self.compare_retry.hide()
         compare_controls.addWidget(self.compare_retry)
         compare_controls.addStretch(1)
         compare_layout.addLayout(compare_controls)
         self.comparison_empty = QLabel(
-            "Select two images in the list to compare their metadata. Use Ctrl+click to select the second image.")
+            tr("Select two images in the list to compare their metadata. Use Ctrl+click to select the second image."))
         self.comparison_empty.setTextFormat(Qt.PlainText)
         self.comparison_empty.setWordWrap(True)
         self.comparison_empty.setAlignment(Qt.AlignCenter)
@@ -2560,8 +1129,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         image_header = QHBoxLayout(preview_host)
         image_header.setContentsMargins(0, 0, 0, 0)
         image_header.setSpacing(14)
-        self.comparison_image_1_header = self._comparison_image_header("Left image", 0)
-        self.comparison_image_2_header = self._comparison_image_header("Right image", 1)
+        self.comparison_image_1_header = self._comparison_image_header(tr("Left image"), 0)
+        self.comparison_image_2_header = self._comparison_image_header(tr("Right image"), 1)
         image_header.addWidget(self.comparison_image_1_header, 1)
         image_header.addWidget(self.comparison_image_2_header, 1)
         self.comparison_summary = QLabel("")
@@ -2584,7 +1153,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.Stretch)
         field_width = self.fontMetrics().horizontalAdvance(
-            "Camera manufacturer"
+            tr("Camera manufacturer")
         ) + 32
         self.comparison_tree.setColumnWidth(0, field_width)
         self.comparison_field_space = QWidget()
@@ -2602,7 +1171,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.comparison_splitter.setStretchFactor(1, 2)
         self.comparison_splitter.setSizes([340, 240])
         content_layout.addWidget(self.comparison_splitter, 1)
-        details = QPushButton('Details…')
+        details = QPushButton(tr('Details…'))
         details.setIcon(QIcon.fromTheme('dialog-information'))
         details.clicked.connect(self.show_comparison_details)
         details.setEnabled(self.comparison_model.rowCount() > 0)
@@ -2625,7 +1194,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.comparison_tree.doubleClicked.connect(lambda _index: self.show_comparison_details())
         self.comparison_content.hide()
         compare_layout.addWidget(self.comparison_content, 1)
-        self.tabs.addTab(compare, "Compare")
+        self.tabs.addTab(compare, tr("Compare"))
 
         sources_panel = QWidget()
         sources_layout = QVBoxLayout(sources_panel)
@@ -2660,27 +1229,27 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         self.sources_status = section_value()
 
-        section_heading('Metadata reading priority')
+        section_heading(tr('Metadata reading priority'))
         self.sources_priority = section_value()
 
-        section_heading('Common metadata fields')
+        section_heading(tr('Common metadata fields'))
         self.sources_common = section_value()
 
-        section_heading('Camera and GPS')
+        section_heading(tr('Camera and GPS'))
         self.sources_gps = section_value()
 
-        section_heading('Associated sidecars')
+        section_heading(tr('Associated sidecars'))
         self.sources_sidecars = section_value()
 
-        section_heading('Metadata representations')
+        section_heading(tr('Metadata representations'))
         self.sources_representations = section_value()
 
-        section_heading('Storage targets')
+        section_heading(tr('Storage targets'))
         self.sources_target_note = section_value()
         self.sources_target_note.setText(
-            'Browser is read-only. No storage targets or '
-            'metadata changes are proposed. Use the Editor '
-            'to prepare changes and review their targets.'
+            tr('Browser is read-only. No storage targets or '
+               'metadata changes are proposed. Use the Editor '
+               'to prepare changes and review their targets.')
         )
 
         sources_content.addStretch(1)
@@ -2689,7 +1258,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         sources_layout.addWidget(self.sources_scroll, 1)
 
         self.tabs.addTab(
-            sources_panel, 'Sources && Targets'
+            sources_panel, tr('Sources && Targets')
         )
         self.tabs.currentChanged.connect(self._tab_changed)
 
@@ -2700,13 +1269,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         layout.addWidget(QLabel(role))
         panel.selector = QComboBox()
         panel.selector.setAccessibleName(role)
-        panel.selector.addItem('Choose image…', None)
+        panel.selector.addItem(tr('Choose image…'), None)
         panel.selector.currentIndexChanged.connect(lambda _row: self.assign_comparison(side, panel.selector.currentData()))
         layout.addWidget(panel.selector)
         panel.preview = ComparisonPreview(side, panel)
         panel.preview.assigned.connect(lambda path: self.assign_comparison(side, path))
         panel.preview.swapped.connect(self.swap_comparison)
-        panel.preview.setText('Drop a loaded image here')
+        panel.preview.setText(tr('Drop a loaded image here'))
         layout.addWidget(panel.preview, 1)
         panel.filename = QLabel('')
         panel.filename.setTextFormat(Qt.PlainText)
@@ -2725,7 +1294,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             previous = self.comparison_slots[side]
             if previous is None or previous == path:
                 self._update_slot_headers()
-                self.comparison_summary.setText('Choose a different image for the other comparison slot.')
+                self.comparison_summary.setText(tr('Choose a different image for the other comparison slot.'))
                 return
             self.comparison_slots[opposite] = previous
         self._comparison_cancelled = False
@@ -2745,7 +1314,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._update_slot_headers()
         self.comparison_content.show()
         self.comparison_empty.hide()
-        self.comparison_summary.setText('Preparing metadata comparison…' if self.compared_paths else 'Assign a left image and a right image.')
+        self.comparison_summary.setText(tr('Preparing metadata comparison…') if self.compared_paths else tr('Assign a left image and a right image.'))
         for worker in self.preview_workers:
             if worker.path not in self._wanted_previews():
                 worker.requestInterruption()
@@ -2772,10 +1341,10 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 panel.filename.clear()
                 panel.info.clear()
                 panel.preview.set_image(QImage())
-                panel.preview.setText('Drop a loaded image here')
+                panel.preview.setText(tr('Drop a loaded image here'))
 
     def choose_files(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Open images", str(Path.home()), "Images and XMP sidecars (*)")
+        files, _ = QFileDialog.getOpenFileNames(self, tr("Open images"), str(Path.home()), tr("Images and XMP sidecars (*)"))
         if files:
             self.set_images([*self.paths, *files])
 
@@ -2792,9 +1361,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         enabled = len(selected) == 2
         self.compare_images_button.setEnabled(enabled)
         if enabled:
-            self.compare_images_button.setToolTip("Compare the two selected images")
+            self.compare_images_button.setToolTip(tr("Compare the two selected images"))
         else:
-            self.compare_images_button.setToolTip("Select exactly two images to compare their metadata")
+            self.compare_images_button.setToolTip(tr("Select exactly two images to compare their metadata"))
         if hasattr(self, "edit_metadata_button"):
             eligible = self._eligible_editor_paths()
             self.edit_metadata_button.setEnabled(bool(eligible))
@@ -2802,20 +1371,27 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 excluded = len(self.paths) - len(eligible)
                 if excluded:
                     self.edit_metadata_button.setToolTip(
-                        f"Open {len(eligible)} eligible image(s) in the read-only Metadata Editor "
-                        f"({excluded} PDF document(s) will be excluded)"
+                        tr("Open {eligible} in the read-only Metadata Editor "
+                           "({excluded} will be excluded)").format(
+                            eligible=trn("{count} eligible image", "{count} eligible images", len(eligible)).format(
+                                count=len(eligible)
+                            ),
+                            excluded=trn("{count} PDF document", "{count} PDF documents", excluded).format(
+                                count=excluded
+                            ),
+                        )
                     )
                 else:
                     self.edit_metadata_button.setToolTip(
-                        "Open the loaded images in the read-only Metadata Editor"
+                        tr("Open the loaded images in the read-only Metadata Editor")
                     )
             elif self.paths:
                 self.edit_metadata_button.setToolTip(
-                    "Edit metadata is unavailable: PDF documents are not editable."
+                    tr("Edit metadata is unavailable: PDF documents are not editable.")
                 )
             else:
                 self.edit_metadata_button.setToolTip(
-                    "Load at least one image to open the Metadata Editor"
+                    tr("Load at least one image to open the Metadata Editor")
                 )
 
     def reusable_editor_for_path(self, path):
@@ -2836,18 +1412,21 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         eligible = self._eligible_editor_paths()
         if not eligible:
             message = (
-                "No eligible images are loaded. PDF documents are not editable in Metadata Editor."
+                tr("No eligible images are loaded. PDF documents are not editable in Metadata Editor.")
                 if self.paths else
-                "Select at least one image first."
+                tr("Select at least one image first.")
             )
-            QMessageBox.information(self, "Edit metadata", message)
+            QMessageBox.information(self, tr("Edit metadata"), message)
             return None
         current = self._current_path()
         active = current if current in eligible else eligible[0]
         excluded = len(self.paths) - len(eligible)
         if excluded:
             self.statusBar().showMessage(
-                f"Excluded {excluded} PDF document(s); opening {len(eligible)} image(s) in Metadata Editor.",
+                tr("Excluded {excluded}; opening {eligible} in Metadata Editor.").format(
+                    excluded=trn("{count} PDF document", "{count} PDF documents", excluded).format(count=excluded),
+                    eligible=trn("{count} image", "{count} images", len(eligible)).format(count=len(eligible)),
+                ),
                 5000,
             )
         from kim_metadata_editor import MetadataEditor
@@ -2866,7 +1445,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         from kim_settings_dialog import MetadataSettingsTab
         self.metadata_preferences.reload()
         dialog = QDialog(self)
-        dialog.setWindowTitle("KIMng - Metadata sources")
+        dialog.setWindowTitle(tr("KIMng - Metadata sources"))
         dialog.resize(460, 340)
         layout = QVBoxLayout(dialog)
         tab = MetadataSettingsTab(self.metadata_preferences, dialog, sources_only=True)
@@ -2932,7 +1511,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             else:
                 self.comparison_content.show()
                 self.comparison_empty.hide()
-                self.comparison_summary.setText('Assign a left image and a right image. You can also Ctrl+click two images and choose Compare images.')
+                self.comparison_summary.setText(tr('Assign a left image and a right image. You can also Ctrl+click two images and choose Compare images.'))
         elif index == 3:
             self._all_requested_path = self._current_path()
             self.update_current()
@@ -2955,13 +1534,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             )
         except (OSError, ValueError) as exc:
             profiles = []
-            error = "Unable to load metadata profiles: " + str(exc)
+            error = tr("Unable to load metadata profiles: {error}").format(error=exc)
 
         previous = self.display_profile.blockSignals(True)
 
         try:
             self.display_profile.clear()
-            self.display_profile.addItem("Default Overview", None)
+            self.display_profile.addItem(tr("Default Overview"), None)
 
             selected_index = 0
 
@@ -3045,14 +1624,14 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             )
 
             count_text = (
-                f"{count} specified values"
-                if count else "No specified values"
+                trn("{count} specified value", "{count} specified values", count).format(count=count)
+                if count else tr("No specified values")
             )
 
             self.display_profile_summary.setText(
                 " · ".join(filter(None, (
                     profile["description"],
-                    f"{len(fields)} fields",
+                    trn("{count} field", "{count} fields", len(fields)).format(count=len(fields)),
                     count_text,
                 )))
             )
@@ -3113,7 +1692,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         selected = self._selected_image_paths()
         if len(selected) != 2:
             self.comparison_empty.setText(
-                "Select two images in the list to compare their metadata. Use Ctrl+click to select the second image.")
+                tr("Select two images in the list to compare their metadata. Use Ctrl+click to select the second image."))
             self.comparison_empty.show()
             self.comparison_content.hide()
             self.tabs.setCurrentIndex(2)
@@ -3141,7 +1720,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._cancel_metadata()
         if self._comparison_worker:
             self._comparison_worker.requestInterruption()
-        self.comparison_summary.setText('Comparison loading canceled.')
+        self.comparison_summary.setText(tr('Comparison loading canceled.'))
         self.compare_progress.hide()
         self.compare_cancel.hide()
         self.compare_retry.show()
@@ -3150,16 +1729,16 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._populate_comparison()
 
     def _comparison_record(self, path):
-        if self.compare_scope.currentText() == 'All fields':
+        if self.compare_scope.currentIndex() == 1:
             return self._full_record(path)
         record = self._overview_record(path)
         return self.overview_preferences.select_record(record) if record is not None and not record.error else record
 
     def _comparison_key(self, records):
-        return (self.compared_paths, self.compare_scope.currentText(), self.overview_preferences.selectors,
+        return (self.compared_paths, self.compare_scope.currentIndex(), self.overview_preferences.selectors,
                 tuple(field.key for field in self.overview_preferences.display_fields),
                 tuple((_record_stamp(record.path, record.sidecars), id(record) if record.error else 0) for record in records),
-                self.metadata_preferences.priority if self.compare_scope.currentText() != 'All fields' else ())
+                self.metadata_preferences.priority if self.compare_scope.currentIndex() != 1 else ())
 
     def _populate_comparison(self, *_args):
         if not hasattr(self, 'comparison_model') or self.tabs.currentIndex() != 2 or self._closing or self._comparison_cancelled:
@@ -3174,10 +1753,17 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._comparison_gps_records = records
         if any(record is None for record in records):
             self.comparison_model.set_result(None)
-            scope = 'full metadata' if self.compare_scope.currentText() == 'All fields' else 'overview fields'
+            scope = tr('full metadata') if self.compare_scope.currentIndex() == 1 else tr('overview fields')
             ready = sum(record is not None for record in records)
-            names = ' and '.join(Path(path).name for path in self.compared_paths)
-            self.comparison_summary.setText(f'Reading {scope}: {ready} of 2 images ready ({names})…')
+            names = tr('{first} and {second}').format(
+                first=Path(self.compared_paths[0]).name,
+                second=Path(self.compared_paths[1]).name,
+            )
+            self.comparison_summary.setText(
+                tr('Reading {scope}: {ready} of 2 images ready ({names})…').format(
+                    scope=scope, ready=ready, names=names
+                )
+            )
             self.compare_progress.show()
             self.compare_cancel.show()
             self._pump_metadata()
@@ -3189,26 +1775,46 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self._comparison_data_key = key
             if key in self._comparison_cache:
                 self._comparison_cache.move_to_end(key)
-            self.comparison_model.set_result(result, self.compare_mode.currentText() == 'Differences only')
+            self.comparison_model.set_result(result, self.compare_mode.currentIndex() == 0)
             counts = result.counts
-            self.comparison_summary.setText(f"{counts.get('identical', 0)} matching · {len(result.differences)} differences · {self.comparison_model.rowCount()} fields shown" +
-                (f' · {result.conflicts} IPTC/XMP source conflicts' if result.conflicts else '') +
-                ''.join('\n' + record.error for record in records if record.error))
+            summary_parts = [
+                tr("{count} matching").format(count=counts.get('identical', 0)),
+                trn("{count} difference", "{count} differences", len(result.differences)).format(
+                    count=len(result.differences)
+                ),
+                trn("{count} field shown", "{count} fields shown", self.comparison_model.rowCount()).format(
+                    count=self.comparison_model.rowCount()
+                ),
+            ]
+            if result.conflicts:
+                summary_parts.append(
+                    trn(
+                        "{count} IPTC/XMP source conflict",
+                        "{count} IPTC/XMP source conflicts",
+                        result.conflicts,
+                    ).format(count=result.conflicts)
+                )
+            self.comparison_summary.setText(
+                ' · '.join(summary_parts) + ''.join('\n' + record.error for record in records if record.error)
+            )
             self.compare_progress.hide()
             self.compare_cancel.hide()
             self.pending_comparison_paths = None
             return
         self.comparison_model.set_result(None)
-        scope = 'full metadata' if self.compare_scope.currentText() == 'All fields' else 'overview fields'
-        names = ' and '.join(Path(path).name for path in self.compared_paths)
-        self.comparison_summary.setText(f'Comparing {scope} for {names}…')
+        scope = tr('full metadata') if self.compare_scope.currentIndex() == 1 else tr('overview fields')
+        names = tr('{first} and {second}').format(
+            first=Path(self.compared_paths[0]).name,
+            second=Path(self.compared_paths[1]).name,
+        )
+        self.comparison_summary.setText(tr('Comparing {scope} for {names}…').format(scope=scope, names=names))
         self.compare_progress.show()
         self.compare_cancel.show()
         if self._comparison_worker is not None:
             if self._comparison_worker.key != key:
                 self._comparison_worker.requestInterruption()
             return
-        worker = ComparisonWorker(*records, self.compare_scope.currentText() == 'All fields', key, self)
+        worker = ComparisonWorker(*records, self.compare_scope.currentIndex() == 1, key, self)
         worker.overview_fields = tuple(self.overview_preferences.display_fields)
         worker.priority = self.metadata_preferences.priority
         worker.locale = QLocale().name()
@@ -3308,11 +1914,15 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         preview = self._preview_for(path) or self.thumbnails.get(path)
         panel.preview.set_image(preview[0] if preview else QImage())
         if preview is None:
-            panel.preview.setText(self._preview_failure(path) or 'Loading preview…')
+            panel.preview.setText(self._preview_failure(path) or tr('Loading preview…'))
         record = record or self._overview_record(path)
         width = next((entry.value for entry in record.entries if entry.name == 'ImageWidth'), None) if record else None
         height = next((entry.value for entry in record.entries if entry.name == 'ImageHeight'), None) if record else None
-        panel.info.setText(f'Source: {width} × {height} px' if width and height else 'Source dimensions pending')
+        panel.info.setText(
+            tr('Source: {width} × {height} px').format(width=width, height=height)
+            if width and height
+            else tr('Source dimensions pending')
+        )
 
     def set_images(self, paths):
         self._gif_preview_retries.clear()
@@ -3342,14 +1952,14 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         for worker in tuple(self.thumbnail_workers):
             if worker.path not in self._path_rows:
                 worker.requestInterruption()
-        self.selection_count.setText(f'{len(self.paths)} image' + ('s' if len(self.paths) != 1 else ''))
+        self.selection_count.setText(trn('{count} image', '{count} images', len(self.paths)).format(count=len(self.paths)))
         if self.paths:
             self.image_list.setCurrentRow(self.paths.index(current) if current in self.paths else 0)
         self.image_list.blockSignals(False)
         for panel in (self.comparison_image_1_header, self.comparison_image_2_header):
             panel.selector.blockSignals(True)
             panel.selector.clear()
-            panel.selector.addItem('Choose image…', None)
+            panel.selector.addItem(tr('Choose image…'), None)
             for path in self.paths:
                 panel.selector.addItem(Path(path).name, path)
                 panel.selector.setItemData(panel.selector.count() - 1, path, Qt.ToolTipRole)
@@ -3379,8 +1989,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         current = gps_field(record)
         if origin and origin.camera and current.camera and current.position is None:
             return current  # Missing camera GPS: Add opens this column's image.
-        return GPSField(path, None, False, 'Not present · ' + exemplar.group,
-                        'This representation is absent or incomplete. Inspect camera GPS in Overview; another location record will not be edited here.')
+        return GPSField(
+            path,
+            None,
+            False,
+            tr('Not present · {group}').format(group=exemplar.group),
+            tr('This representation is absent or incomplete. Inspect camera GPS in Overview; another location record will not be edited here.'),
+        )
 
     def edit_gps_from_report(self, path, position):
         """Reuse Browser GPS proposal handling for the report's image."""
@@ -3417,7 +2032,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             run_location("reduce", ["--", *(self._selected_image_paths() or (path,))])
         except (OSError, RuntimeError, ValueError) as exc:
             QMessageBox.warning(
-                self, "Reduce GPS accuracy", str(exc)
+                self, tr("Reduce GPS accuracy"), str(exc)
             )
 
     def remove_gps_from_browser(self, path):
@@ -3435,7 +2050,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             QMessageBox.warning(
-                self, "Remove GPS metadata", str(exc)
+                self, tr("Remove GPS metadata"), str(exc)
             )
 
     def view_gps_on_map(self):
@@ -3443,7 +2058,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         path = self._current_path()
         if not path:
             QMessageBox.information(
-                self, "View on map", "Select an image first."
+                self, tr("View on map"), tr("Select an image first.")
             )
             return
 
@@ -3457,8 +2072,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             dialog.exec()
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             QMessageBox.warning(
-                self, "View on map",
-                "Could not open the GPS viewer: " + str(exc)
+                self, tr("View on map"),
+                tr("Could not open the GPS viewer: {error}").format(error=exc)
             )
 
     def _update_sources_targets(self):
@@ -3480,7 +2095,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         if not path:
             self.sources_status.setText(
-                'Select an image to inspect its metadata.'
+                tr('Select an image to inspect its metadata.')
             )
             return
 
@@ -3488,13 +2103,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         if record is None:
             self.sources_status.setText(
-                'Loading metadata for ' + Path(path).name + '…'
+                tr('Loading metadata for {name}…').format(name=Path(path).name)
             )
             return
 
         if record.error:
             self.sources_status.setText(
-                'Metadata unavailable: ' + record.error
+                tr('Metadata unavailable: {error}').format(error=record.error)
             )
             return
 
@@ -3502,8 +2117,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         self.sources_status.setText(
             Path(path).name + '\n' +
-            str(len(record.entries)) +
-            ' metadata entries'
+            trn('{count} metadata entry', '{count} metadata entries', len(record.entries)).format(
+                count=len(record.entries)
+            )
         )
 
         priority = self.metadata_preferences.priority
@@ -3515,17 +2131,17 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         )
 
         common_fields = (
-            ('Title', ('Title', 'ObjectName')),
-            ('Description', (
+            (tr('Title'), ('Title', 'ObjectName')),
+            (tr('Description'), (
                 'Description', 'Caption-Abstract',
                 'ImageDescription',
             )),
-            ('Keywords', ('Subject', 'Keywords')),
-            ('Creator', ('Creator', 'Artist', 'By-line')),
-            ('Copyright', (
+            (tr('Keywords'), ('Subject', 'Keywords')),
+            (tr('Creator'), ('Creator', 'Artist', 'By-line')),
+            (tr('Copyright'), (
                 'Rights', 'Copyright', 'CopyrightNotice',
             )),
-            ('Usage terms', ('UsageTerms',)),
+            (tr('Usage terms'), ('UsageTerms',)),
         )
 
         descriptions = []
@@ -3539,7 +2155,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             )
 
             if chosen is None:
-                descriptions.append(label + ': Not present')
+                descriptions.append(tr('{label}: Not present').format(label=label))
                 continue
 
             value = _overview_value(chosen.value)
@@ -3551,14 +2167,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             alternate_count = len(entries) - 1
 
             if alternate_count:
-                text += (
-                    ' (' + str(alternate_count) +
-                    ' alternate representation' +
-                    ('s' if alternate_count != 1 else '') +
-                    ')'
-                )
+                text += ' (' + trn(
+                    '{count} alternate representation',
+                    '{count} alternate representations',
+                    alternate_count,
+                ).format(count=alternate_count) + ')'
 
-            descriptions.append(label + ': ' + text)
+            descriptions.append(tr('{label}: {value}').format(label=label, value=text))
 
         self.sources_common.setText(
             '\n'.join(descriptions)
@@ -3578,28 +2193,28 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 'Embedded image · ', ''
             ).replace('Embedded image', '').strip()
         else:
-            location = 'No verified embedded camera GPS location'
+            location = tr('No verified embedded camera GPS location')
             location_source = ''
 
         camera_text = (
             ' | '.join(camera)
             if camera
-            else 'Not present'
+            else tr('Not present')
         )
 
         gps_lines = [
-            'Camera: ' + camera_text,
-            'GPS location: ' + location,
+            tr('Camera: {camera}').format(camera=camera_text),
+            tr('GPS location: {location}').format(location=location),
         ]
 
         if location_source:
             gps_lines.append(
-                'Representation: ' + location_source
+                tr('Representation: {source}').format(source=location_source)
             )
 
         gps_lines.append(
-            'Additional camera and GPS metadata is available '
-            'in Overview and All tags.'
+            tr('Additional camera and GPS metadata is available '
+               'in Overview and All tags.')
         )
 
         self.sources_gps.setText(
@@ -3611,11 +2226,11 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if sidecars:
             self.sources_sidecars.setText(
                 '\n'.join(str(item) for item in sidecars)
-                + '\nAssociated sidecars are not modified.'
+                + '\n' + tr('Associated sidecars are not modified.')
             )
         else:
             self.sources_sidecars.setText(
-                'No associated sidecars.'
+                tr('No associated sidecars.')
             )
 
         by_source = {}
@@ -3633,14 +2248,16 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             entries = by_source[source]
 
             source_name = (
-                'Image metadata'
+                tr('Image metadata')
                 if source == record.path
-                else 'Sidecar: ' + Path(source).name
+                else tr('Sidecar: {name}').format(name=Path(source).name)
             )
 
             summaries.append(
-                source_name + ': ' +
-                str(len(entries)) + ' tags'
+                tr('{source}: {tags}').format(
+                    source=source_name,
+                    tags=trn('{count} tag', '{count} tags', len(entries)).format(count=len(entries)),
+                )
             )
 
             groups = Counter(
@@ -3650,11 +2267,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
             if groups:
                 summaries.append(
-                    'Groups: ' + ', '.join(
-                        group + ' (' + str(count) + ')'
-                        for group, count in sorted(
-                            groups.items(),
-                            key=lambda item: item[0].casefold(),
+                    tr('Groups: {groups}').format(
+                        groups=', '.join(
+                            group + ' (' + str(count) + ')'
+                            for group, count in sorted(
+                                groups.items(),
+                                key=lambda item: item[0].casefold(),
+                            )
                         )
                     )
                 )
@@ -3667,10 +2286,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
             if languages:
                 summaries.append(
-                    'Languages: ' + ', '.join(
-                        language + ' (' + str(count) + ')'
-                        for language, count in sorted(
-                            languages.items()
+                    tr('Languages: {languages}').format(
+                        languages=', '.join(
+                            language + ' (' + str(count) + ')'
+                            for language, count in sorted(
+                                languages.items()
+                            )
                         )
                     )
                 )
@@ -3680,7 +2301,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.sources_representations.setText(
             '\n'.join(summaries).strip()
             if summaries else
-            'No metadata representations found.'
+            tr('No metadata representations found.')
         )
 
     def open_image_health(self):
@@ -3710,8 +2331,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if not started:
             QMessageBox.warning(
                 self,
-                "Check image health",
-                "Could not start the Image Health inspector.",
+                tr("Check image health"),
+                tr("Could not start the Image Health inspector."),
             )
 
     def open_statistics(self):
@@ -3733,8 +2354,8 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if not started:
             QMessageBox.warning(
                 self,
-                "Image statistics",
-                "Could not open Image Statistics.",
+                tr("Image statistics"),
+                tr("Could not open Image Statistics."),
             )
 
     def _health_selection_paths(self):
@@ -3764,19 +2385,22 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         if count == 1:
             self.image_health_button.setToolTip(
-                "Check the selected image for integrity "
-                "and metadata problems"
+                tr("Check the selected image for integrity "
+                   "and metadata problems")
             )
 
         elif count > 1:
             self.image_health_button.setToolTip(
-                f"Check {count:,} selected images for "
-                "integrity and metadata problems"
+                trn(
+                    "Check {count:,} selected image for integrity and metadata problems",
+                    "Check {count:,} selected images for integrity and metadata problems",
+                    count,
+                ).format(count=count)
             )
 
         else:
             self.image_health_button.setToolTip(
-                "Select images to check their health"
+                tr("Select images to check their health")
             )
 
     def _current_path(self):
@@ -3997,14 +2621,14 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
     def _metadata_item_tooltip(self, path):
         status = self._metadata_item_status(path)
         detail = {
-            "Inspecting": "Reading metadata",
-            "Failed": "Metadata unavailable",
+            "Inspecting": tr("Reading metadata"),
+            "Failed": tr("Metadata unavailable"),
             "Inspected": (
-                "Metadata cached"
+                tr("Metadata cached")
                 if self._overview_record(path) is not None
-                else "Previously inspected; not cached"
+                else tr("Previously inspected; not cached")
             ),
-            "Pending": "Metadata not loaded",
+            "Pending": tr("Metadata not loaded"),
         }[status]
         return f"{path}\n{detail}"
 
@@ -4078,7 +2702,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 return
 
             message = (
-                f"Metadata inspected: {completed} of {total}"
+                tr("Metadata inspected: {completed} of {total}").format(
+                    completed=completed, total=total
+                )
             )
 
         elif running or waiting or (
@@ -4086,7 +2712,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             and completed < total
         ):
             message = (
-                f"Inspecting metadata: {completed} of {total}"
+                tr("Inspecting metadata: {completed} of {total}").format(
+                    completed=completed, total=total
+                )
             )
 
         else:
@@ -4098,12 +2726,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         if running and worker.paths:
             kind = (
-                "Background"
+                tr("Background")
                 if getattr(worker, "_kim_prefetch", False)
-                else "Selected image"
+                else tr("Selected image")
             )
             self.metadata_activity.setToolTip(
-                f"{kind}: {Path(worker.paths[0]).name}"
+                tr("{kind}: {name}").format(kind=kind, name=Path(worker.paths[0]).name)
             )
         else:
             self.metadata_activity.setToolTip("")
@@ -4132,7 +2760,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 return None
             for candidate in self.pending_comparison_paths or ():
                 if self._comparison_record(candidate) is None:
-                    return ('full' if self.compare_scope.currentText() == 'All fields' else 'overview', candidate)
+                    return ('full' if self.compare_scope.currentIndex() == 1 else 'overview', candidate)
             return None
         if self.tabs.currentIndex() in (1, 3) and self._all_requested_path == path and self._full_record(path) is None:
             return ('full', path)
@@ -4285,7 +2913,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._all_requested_path = None
         if self.worker is not None and self.worker.fields is None:
             self._cancel_metadata()
-        self.all_tags_status.setText('Complete metadata loading canceled.')
+        self.all_tags_status.setText(tr('Complete metadata loading canceled.'))
         self.all_tags_progress.hide()
         self.all_tags_cancel.hide()
         self.all_tags_retry.show()
@@ -4297,14 +2925,18 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         record = self._full_record(path)
         if record is not None:
             if self._preview_for(path) is None and not self._preview_error:
-                self.all_tags_status.setText('Loading preview…')
+                self.all_tags_status.setText(tr('Loading preview…'))
                 self.all_tags_progress.hide()
                 self.all_tags_cancel.hide()
                 return
             self.all_tags_progress.hide()
             self.all_tags_cancel.hide()
             self.all_tags_retry.setVisible(bool(record.error))
-            self.all_tags_status.setText(record.error or f'{len(record.entries)} metadata entries')
+            self.all_tags_status.setText(
+                record.error or trn('{count} metadata entry', '{count} metadata entries', len(record.entries)).format(
+                    count=len(record.entries)
+                )
+            )
             if record is not self._tag_record:
                 self._tag_record = record
                 self._tag_rows = None
@@ -4315,7 +2947,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self.model.set_record(None)
             self.grouped_model.set_record(None)
         if self._all_requested_path == path:
-            self.all_tags_status.setText('Loading all metadata…')
+            self.all_tags_status.setText(tr('Loading all metadata…'))
             self.all_tags_progress.show()
             self.all_tags_cancel.show()
             self.all_tags_retry.hide()
@@ -4361,7 +2993,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.directory_label.set_full_text(str(Path(path).parent))
         self.previous_button.setEnabled(row > 0)
         self.next_button.setEnabled(row + 1 < len(self.paths))
-        self.position_label.setText(f'{row + 1} of {len(self.paths)}')
+        self.position_label.setText(tr('{current} of {total}').format(current=row + 1, total=len(self.paths)))
         preview = self._preview_for(path)
         failure = self._preview_failure(path)
         self._preview_error = (path, failure) if failure else None
@@ -4373,8 +3005,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             if thumbnail is not None:
                 self.preview.set_image(thumbnail[0])
                 self.preview.setToolTip(
-                    'Full preview unavailable: '
-                    + self._preview_error[1]
+                    tr('Full preview unavailable: {error}').format(error=self._preview_error[1])
                 )
             else:
                 self.preview.set_image(QImage())
@@ -4382,7 +3013,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 self.preview.setToolTip('')
         else:
             self.preview.set_image(QImage())
-            self.preview.setText('Loading preview…')
+            self.preview.setText(tr('Loading preview…'))
             self.preview.setToolTip('')
             thumbnail = self.thumbnails.get(path)
             if thumbnail is not None:
@@ -4404,15 +3035,15 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 'TIF': 'TIFF',
             }.get(extension, extension)
             fmt = (
-                f'{extension} (unverified)'
-                if extension else 'Reading format…'
+                tr('{ext} (unverified)').format(ext=extension)
+                if extension else tr('Reading format…')
             )
         self.format_label.setText(str(fmt))
         self.update_metadata_diagnostics(record)
         if record is not None:
             self._update_status_summary(record)
         else:
-            self.status_summary.setText('Loading metadata…')
+            self.status_summary.setText(tr('Loading metadata…'))
         if getattr(self, '_displayed_overview', None) != (path, id(record)):
             if record is None:
                 self._displayed_overview = (path, id(None))
@@ -4420,7 +3051,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 self.update_overview(None)
             elif self.tabs.currentIndex() == 0:
                 self.overview_scroll.hide()
-                self.overview_loading.setText('Loading metadata…')
+                self.overview_loading.setText(tr('Loading metadata…'))
                 self.overview_loading.show()
                 self.overview_retry.hide()
                 self._pending_overview = (path, record, _record_stamp(path, record.sidecars),
@@ -4451,48 +3082,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.update_overview(record)
 
 
-    @staticmethod
-    def _metadata_family(entry):
-        groups = [str(value).strip() for value in (entry.groups or ())]
-        group0 = groups[0].casefold() if groups else ""
-        group1 = groups[1].casefold() if len(groups) > 1 else ""
-        if group0 == "exiftool":
-            return "ExifTool diagnostics"
-        if group0 == "file":
-            return "File information"
-        if group0 == "iptc":
-            return "IPTC-IIM"
-        if group0 == "xmp":
-            return "XMP"
-        if group0 == "makernotes" or group1 == "makernotes" or group1 in MAKERNOTE_GROUPS:
-            return "MakerNotes"
-        if group0 in MAKERNOTE_GROUPS:
-            return "MakerNotes"
-        if group0 == "exif":
-            return "EXIF"
-        return "Other"
-
-    @staticmethod
-    def _grouped_field_name(entry):
-        name = entry.name
-        if not entry.language:
-            return name
-        language = entry.language
-        if language.casefold() == "x-default":
-            label = "default"
-        else:
-            language_names = {
-                "de": "German", "en": "English", "es": "Spanish",
-                "fr": "French", "it": "Italian", "ja": "Japanese",
-                "ko": "Korean", "pt": "Portuguese", "ru": "Russian",
-                "zh": "Chinese",
-            }
-            primary_language = language.split("-", 1)[0].casefold()
-            label = language_names.get(primary_language, language)
-            if "-" in language and primary_language in language_names:
-                label += f" ({language.split('-', 1)[1]})"
-        return f"{name} ({label})"
-
     def _populate_grouped_tree(self, record):
         self.grouped_model.set_record(record, self._tag_rows)
         for row, (family, _indices) in enumerate(self.grouped_model.families):
@@ -4518,7 +3107,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
     def _fetch_tag_rows(self):
         self._tag_fetch_pending = False
-        if self._closing or self.tabs.currentIndex() != 1 or self.tag_view_mode.currentText() != 'Grouped':
+        if self._closing or self.tabs.currentIndex() != 1 or self.tag_view_mode.currentIndex() != 0:
             return
         scroll = self.grouped_tree.verticalScrollBar()
         if scroll.value() < scroll.maximum():
@@ -4565,7 +3154,11 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                 self._tag_record is record and self.tabs.currentIndex() == 1):
             self._tag_rows = rows
             self._render_tag_model()
-            self.all_tags_status.setText(f'{len(rows)} of {len(record.entries)} metadata entries')
+            self.all_tags_status.setText(
+                trn('{shown} of {total} metadata entry', '{shown} of {total} metadata entries', len(record.entries)).format(
+                    shown=len(rows), total=len(record.entries)
+                )
+            )
 
     def _tag_filter_finished(self, worker):
         self._tag_filter_worker = None
@@ -4577,7 +3170,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
     def _render_tag_model(self):
         self._show_entry(None)
-        if self.tag_view_mode.currentText() == 'Grouped':
+        if self.tag_view_mode.currentIndex() == 0:
             self.model.set_record(None)
             self._populate_grouped_tree(self._tag_record)
         else:
@@ -4585,7 +3178,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self.model.set_record(self._tag_record, self._tag_rows)
 
     def _set_tag_view_mode(self, _mode):
-        self.tags_stack.setCurrentIndex(0 if self.tag_view_mode.currentText() == 'Grouped' else 1)
+        self.tags_stack.setCurrentIndex(0 if self.tag_view_mode.currentIndex() == 0 else 1)
         self._render_tag_model()
 
 
@@ -4624,10 +3217,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         button.setEnabled(bool(diagnostics))
 
         button.setToolTip(
-            f"View {len(diagnostics):,} metadata diagnostics "
-            "for the current image"
+            trn(
+                "View {count:,} metadata diagnostic for the current image",
+                "View {count:,} metadata diagnostics for the current image",
+                len(diagnostics),
+            ).format(count=len(diagnostics))
             if diagnostics else
-            "No metadata diagnostics for the current image"
+            tr("No metadata diagnostics for the current image")
         )
 
     def show_metadata_diagnostics(self):
@@ -4637,7 +3233,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
         dialog = QDialog(self)
         dialog.setWindowTitle(
-            "KIMng - Technical details"
+            tr("KIMng - Technical details")
         )
 
         layout = QVBoxLayout(dialog)
@@ -4645,7 +3241,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         path = self._current_path()
 
         heading = QLabel(
-            Path(path).name if path else "Metadata diagnostics"
+            Path(path).name if path else tr("Metadata diagnostics")
         )
 
         heading.setTextFormat(Qt.PlainText)
@@ -4658,19 +3254,26 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         layout.addWidget(heading)
 
         explanation = QLabel(
-            "Metadata reader diagnostics do not necessarily "
-            "indicate damaged image data. Use Check image health "
-            "for a broader inspection."
+            tr("Metadata reader diagnostics do not necessarily "
+               "indicate damaged image data. Use Check image health "
+               "for a broader inspection.")
         )
         explanation.setWordWrap(True)
 
         layout.addWidget(explanation)
 
+        severity_labels = {
+            "Error": tr("Error"),
+            "Warning": tr("Warning"),
+        }
         details = QPlainTextEdit()
         details.setReadOnly(True)
         details.setPlainText(
             (chr(10) * 2).join(
-                severity + ": " + message
+                tr("{severity}: {message}").format(
+                    severity=severity_labels.get(severity, severity),
+                    message=message,
+                )
                 for severity, message
                 in self.metadata_diagnostics
             )
@@ -4684,7 +3287,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         style_button_box(buttons)
 
         copy = buttons.addButton(
-            "Copy diagnostics",
+            tr("Copy diagnostics"),
             QDialogButtonBox.ActionRole,
         )
         copy.setIcon(
@@ -4710,16 +3313,28 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
     def _update_status_summary(self, record):
         if not record:
-            self.status_summary.setText("Metadata is not available")
+            self.status_summary.setText(tr("Metadata is not available"))
             return
-        parts = [f"{len(record.entries)} loaded Overview entries"]
+        parts = [
+            trn(
+                "{count} loaded Overview entry",
+                "{count} loaded Overview entries",
+                len(record.entries),
+            ).format(count=len(record.entries))
+        ]
         conflicts = self._conflicting_field_count(record)
         if conflicts:
-            parts.append(f"{conflicts} conflict" + ("s" if conflicts != 1 else "") + " in Overview")
+            parts.append(
+                trn(
+                    "{count} conflict in Overview",
+                    "{count} conflicts in Overview",
+                    conflicts,
+                ).format(count=conflicts)
+            )
         if record.sidecars:
-            parts.append("XMP sidecar present")
+            parts.append(tr("XMP sidecar present"))
         if record.error:
-            parts.append("Metadata read error")
+            parts.append(tr("Metadata read error"))
         self.status_summary.setText(" · ".join(parts))
 
     def _populate_tags(self, record):
@@ -4753,9 +3368,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         row_layout.setSpacing(5)
         icon = QLabel()
         icon.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxWarning).pixmap(16, 16))
-        icon.setToolTip("Different values are present in multiple metadata representations")
+        icon.setToolTip(tr("Different values are present in multiple metadata representations"))
         row_layout.addWidget(icon)
-        row_layout.addWidget(self._subdued_label("Conflicting values"))
+        row_layout.addWidget(self._subdued_label(tr("Conflicting values")))
         row_layout.addStretch(1)
         self.section_layout.addWidget(row)
 
@@ -4772,7 +3387,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         show_all = self.show_empty.isChecked()
         visible = [(label, values) for label, values in available if values or show_all]
         if not visible:
-            self.section_layout.addWidget(self._subdued_label("No camera or capture details are present."))
+            self.section_layout.addWidget(self._subdued_label(tr("No camera or capture details are present.")))
             return
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
@@ -4784,12 +3399,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             item_layout = QVBoxLayout(item)
             item_layout.setContentsMargins(0, 0, 0, 0)
             item_layout.setSpacing(2)
-            item_layout.addWidget(self._subdued_label(label))
+            item_layout.addWidget(self._subdued_label(_camera_field_label(label)))
             if values:
                 for value in values:
                     item_layout.addWidget(self._content_label(value))
             else:
-                item_layout.addWidget(self._subdued_label("Not present"))
+                item_layout.addWidget(self._subdued_label(tr("Not present")))
             grid.addWidget(item, index // 3, index % 3, Qt.AlignTop)
         for column in range(3):
             grid.setColumnStretch(column, 1)
@@ -4876,13 +3491,13 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self.table.viewport().update()
             self.grouped_tree.viewport().update()
         except ValueError as exc:
-            QMessageBox.warning(self, 'Cannot change overview fields', str(exc))
+            QMessageBox.warning(self, tr('Cannot change overview fields'), str(exc))
 
     def _update_pin_button(self):
         entry = self.selected_entry
         self.pin_button.setEnabled(entry is not None)
         pinned = entry is not None and self.overview_preferences.is_pinned(entry, self._tag_record)
-        self.pin_button.setText('Remove from overview' if pinned else 'Show in overview')
+        self.pin_button.setText(tr('Remove from overview') if pinned else tr('Show in overview'))
 
     def show_entry_value(self, current, _previous):
         self._show_entry(current.data(Qt.UserRole) if current.isValid() else None)
@@ -4907,18 +3522,21 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             return
         self.selected_entry = entry
         self._update_pin_button()
-        family = self._metadata_family(entry)
+        family = _metadata_family(entry)
         namespace = next((group for group in entry.groups or ()
                           if str(group).casefold().startswith("xmp-")), None)
-        details = [f"Family: {family}", f"ExifTool group: {entry.group}"]
+        details = [
+            tr("Family: {family}").format(family=_family_display_name(family)),
+            tr("ExifTool group: {group}").format(group=entry.group),
+        ]
         if namespace:
-            details[0] += f" · Namespace: {namespace}"
+            details[0] += tr(" · Namespace: {namespace}").format(namespace=namespace)
         if entry.tag_id is not None:
-            details.append(f"Tag ID: {entry.tag_id}")
+            details.append(tr("Tag ID: {tag_id}").format(tag_id=entry.tag_id))
         if entry.language:
-            details.append(f"Language: {entry.language}")
-        details.append(f"Qualified tag: {entry.qualified_name}")
-        details.append(f"Source: {entry.source}")
+            details.append(tr("Language: {language}").format(language=entry.language))
+        details.append(tr("Qualified tag: {name}").format(name=entry.qualified_name))
+        details.append(tr("Source: {source}").format(source=entry.source))
         identity_lines = [details[0]]
         technical = " · ".join(details[1:-2])
         if technical:
@@ -5076,7 +3694,7 @@ def main(argv=None):
         paths = qualified[1:]
         if len(paths) != 2:
             raise ValueError(
-                "Select exactly two images to compare their metadata."
+                tr("Select exactly two images to compare their metadata.")
             )
 
     shutdown_requested = False

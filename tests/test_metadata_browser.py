@@ -11,7 +11,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'src/bin')]
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
-from kim_metadata_browser import MetadataBrowser, read_thumbnail
+from kim_metadata_browser import MetadataBrowser
+from kim_photo_selection import read_thumbnail
 from support import Workspace
 from metadata_integrity import sha256_noatime
 
@@ -257,10 +258,6 @@ print(json.dumps([doc]))
 
     def test_background_thumbnail_decoders_use_four_bounded_workers(self):
         from PySide6.QtCore import QSize
-        from kim_metadata_browser import (
-            MetadataBrowser,
-            read_thumbnail as actual_read_thumbnail,
-        )
 
         self.configure(delay=0.01, entries=0)
 
@@ -277,12 +274,12 @@ print(json.dumps([doc]))
         def delayed_decode(path, size, auto_orient=True):
             if size == QSize(96, 72):
                 time.sleep(0.30)
-            return actual_read_thumbnail(
+            return read_thumbnail(
                 path, size, auto_orient=auto_orient
             )
 
         with patch(
-            "kim_metadata_browser.read_thumbnail",
+            "kim_metadata_inspection_ui.read_thumbnail",
             side_effect=delayed_decode,
         ):
             window = MetadataBrowser(list(map(str, paths)))
@@ -456,7 +453,7 @@ print(json.dumps([doc]))
         self.assertEqual(1, len(self.calls()))
         self.assertEqual(heights, [window.image_list.sizeHintForRow(row) for row in range(len(self.paths))])
         self.wait_for(lambda: not window.thumbnail_workers)
-        with patch('kim_metadata_browser.read_thumbnail', side_effect=AssertionError('Cached thumbnail reread')):
+        with patch('kim_metadata_inspection_ui.read_thumbnail', side_effect=AssertionError('Cached thumbnail reread')):
             window._pump_thumbnails()
             self.app.processEvents()
         for path in self.paths:
@@ -649,7 +646,7 @@ print(json.dumps([doc]))
         self.assertFalse(heading.isChecked())
 
     def test_structured_inspector_fetches_every_value_without_expanding_by_default(self):
-        from kim_metadata_browser import MetadataDetailsDialog
+        from kim_metadata_inspection_ui import MetadataDetailsDialog
         from kim_metadata_reader import MetadataEntry
         values = list(range(3000))
         original = {'values': values, 'tail': 'Preserved'}
@@ -672,7 +669,7 @@ print(json.dumps([doc]))
         self.assertEqual(original, json.loads(self.app.clipboard().text()))
 
     def test_inspector_raw_copy_preserves_empty_boolean_and_numeric_types(self):
-        from kim_metadata_browser import MetadataDetailsDialog
+        from kim_metadata_inspection_ui import MetadataDetailsDialog
         from kim_metadata_reader import MetadataEntry
         for value in (None, False, 123, {'fr': 'Français'}):
             entry = MetadataEntry('Value', ('XMP',), 'Value', value, str(self.paths[0]), 'XMP:Value')
@@ -751,7 +748,7 @@ print(json.dumps([doc]))
         self.assertEqual(before, window.overview_preferences.fields)
 
     def test_overview_configuration_search_reorder_remove_defaults_and_validation(self):
-        from kim_metadata_browser import OverviewFieldsDialog
+        from kim_metadata_inspection_ui import OverviewFieldsDialog
         from kim_metadata_sources import OverviewPreferences, PINNED_DEFAULTS, OverviewField
         window = self.open_browser()
         dialog = OverviewFieldsDialog(window.overview_preferences, window)
@@ -1035,7 +1032,7 @@ print(json.dumps([doc]))
             time.sleep(0.2)
             return read_thumbnail(*args, **kwargs)
         calls = len(self.calls())
-        with patch('kim_metadata_browser.read_thumbnail', side_effect=slow_decode):
+        with patch('kim_metadata_inspection_ui.read_thumbnail', side_effect=slow_decode):
             window.image_list.setCurrentRow(0)
             self.app.processEvents()
             self.assertFalse(window.preview.image.isNull())

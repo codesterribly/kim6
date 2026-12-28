@@ -1,0 +1,3223 @@
+# KIMng translation template.
+# Copyright (C) 2026 KIMng contributors
+# This file is distributed under the same license as the KIMng package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: KIMng development\n"
+"Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
+"POT-Creation-Date: 2026-12-28 03:03+0000\n"
+"PO-Revision-Date: 2026-12-28 03:30+0000\n"
+"Last-Translator: Machine-drafted (requires linguistic review)\n"
+"Language-Team: Spanish (unreviewed draft)\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/bin/kim_extensions_dialog.py:1698
+#, fuzzy
+msgid " failed"
+msgstr " con errores"
+
+#: src/bin/kim_extensions_dialog.py:5213
+#, fuzzy
+msgid " options"
+msgstr " opciones"
+
+#: src/bin/kim_extensions_dialog.py:1700
+#, fuzzy
+msgid " warning"
+msgstr " advertencia"
+
+#: src/bin/kim_extensions_dialog.py:3339
+#, fuzzy, python-brace-format
+msgid " · {seconds:.1f} s · {rate:.1f} files/s"
+msgstr " · {seconds:.1f} s · {rate:.1f} archivos/s"
+
+#: src/bin/kim_compress_core.py:1000
+#, fuzzy
+msgid "(adjusted)"
+msgstr "(ajustado)"
+
+#: src/bin/kim_extensions_dialog.py:417
+#, fuzzy
+msgid "(varies)"
+msgstr "(varía)"
+
+#: src/bin/kim_compress_review.py:214
+#, fuzzy, python-brace-format
+msgid "({count} excluded)"
+msgstr "({count} excluidos)"
+
+#: src/bin/kim_extensions_dialog.py:3728
+#, fuzzy
+msgid "1 inspected image"
+msgstr "1 imagen inspeccionada"
+
+#: src/kim_video_av1.desktop.in:18 src/kim_video_h264.desktop.in:18
+#: src/kim_video_h265.desktop.in:18
+#, fuzzy
+msgid "1080p • Balanced • MP4"
+msgstr "1080p • Equilibrada • MP4"
+
+#: src/kim_video_av1.desktop.in:13 src/kim_video_h264.desktop.in:13
+#: src/kim_video_h265.desktop.in:13
+#, fuzzy
+msgid "1080p • High quality • MP4"
+msgstr "1080p • Alta calidad • MP4"
+
+#: src/kim_video_av1.desktop.in:23 src/kim_video_h264.desktop.in:23
+#: src/kim_video_h265.desktop.in:23
+#, fuzzy
+msgid "1080p • Smallest file • MP4"
+msgstr "1080p • Archivo más pequeño • MP4"
+
+#: src/bin/kim_action_dialog.py:3238
+#, fuzzy
+msgid "180°"
+msgstr "180°"
+
+#: src/kim_video_av1.desktop.in:33 src/kim_video_h264.desktop.in:33
+#: src/kim_video_h265.desktop.in:33
+#, fuzzy
+msgid "720p • Balanced • MP4"
+msgstr "720p • Equilibrada • MP4"
+
+#: src/kim_video_av1.desktop.in:28 src/kim_video_h264.desktop.in:28
+#: src/kim_video_h265.desktop.in:28
+#, fuzzy
+msgid "720p • High quality • MP4"
+msgstr "720p • Alta calidad • MP4"
+
+#: src/kim_video_av1.desktop.in:38 src/kim_video_h264.desktop.in:38
+#: src/kim_video_h265.desktop.in:38
+#, fuzzy
+msgid "720p • Smallest file • MP4"
+msgstr "720p • Archivo más pequeño • MP4"
+
+#: src/bin/kim_action_dialog.py:3236
+#, fuzzy
+msgid "90° CCW"
+msgstr "90° antihorario"
+
+#: src/bin/kim_action_dialog.py:3237
+#, fuzzy
+msgid "90° CW"
+msgstr "90° horario"
+
+#: src/bin/kim_extensions_dialog.py:5010
+#, fuzzy
+msgid "A partial report may remain."
+msgstr "Es posible que quede un informe parcial."
+
+#: src/bin/kim_extensions_dialog.py:4917
+#, fuzzy
+msgid ""
+"A report already exists at this location. Choose a different filename to "
+"keep the existing report."
+msgstr "Ya existe un informe en esta ubicación. Elija un nombre de archivo diferente para conservar el informe existente."
+
+#: src/bin/kim_health_findings.py:357
+#, fuzzy
+msgid ""
+"A required EXIF component-layout declaration is missing. The independent "
+"raster decoding result establishes whether the available decoder could read "
+"the image."
+msgstr "Falta una declaración obligatoria de disposición de componentes EXIF. El resultado independiente de decodificación ráster determina si el decodificador disponible pudo leer la imagen."
+
+#: src/bin/kim_health_properties.py:20
+#, fuzzy
+msgid "A single image geometry could not be established."
+msgstr "No se pudo determinar una geometría de imagen única."
+
+#: src/bin/kim_compress_core.py:1021
+#, fuzzy
+msgid "AVIF lossy quality:"
+msgstr "Calidad con pérdida de AVIF:"
+
+#: src/kim_webexport.desktop.in:58
+#, fuzzy
+msgid "AVIF · Large (2048 px)"
+msgstr "AVIF · Grande (2048 px)"
+
+#: src/kim_webexport.desktop.in:63
+#, fuzzy
+msgid "AVIF · Medium (1200 px)"
+msgstr "AVIF · Mediano (1200 px)"
+
+#: src/kim_webexport.desktop.in:68
+#, fuzzy
+msgid "AVIF · Small (640 px)"
+msgstr "AVIF · Pequeño (640 px)"
+
+#: src/bin/kim_all:86
+#, fuzzy
+msgid "About KIMng"
+msgstr "Acerca de KIMng"
+
+#: src/bin/kim_contactsheet_dialog.py:77
+#, fuzzy
+msgid "Above image"
+msgstr "Encima de la imagen"
+
+#: src/bin/kim_extensions_dialog.py:695
+#, fuzzy
+msgid "Action"
+msgstr "Acción"
+
+#: src/bin/kim_location_dialog.py:707
+#, fuzzy
+msgid "Add GPS location"
+msgstr "Añadir ubicación GPS"
+
+#: src/kim_metadataorganize.desktop.in:66
+#, fuzzy
+msgid "Add watermark…"
+msgstr "Añadir marca de agua…"
+
+#: src/bin/kim_extensions_dialog.py:1561 src/bin/kim_extensions_dialog.py:1932
+#: src/bin/kim_extensions_dialog.py:3270 src/bin/kim_extensions_dialog.py:4038
+#, fuzzy
+msgid "Advisories"
+msgstr "Avisos"
+
+#: src/bin/kim_extensions_dialog.py:1068
+#, fuzzy
+msgid "Advisory"
+msgstr "Aviso"
+
+#: src/bin/kim_extensions_dialog.py:4136
+#, fuzzy
+msgid "Affected images: {count:,}"
+msgstr "Imágenes afectadas: {count:,}"
+
+#: src/bin/kim_extensions_dialog.py:3252
+#, fuzzy
+msgid "All results"
+msgstr "Todos los resultados"
+
+#: src/bin/kim_extensions_dialog.py:3351
+#, fuzzy
+msgid "All selected checks passed"
+msgstr "Todas las comprobaciones seleccionadas fueron correctas"
+
+#: src/bin/kim_extensions_dialog.py:4035
+#, fuzzy
+msgid "All severities"
+msgstr "Todas las gravedades"
+
+#: src/bin/kim_health_inspection.py:450
+#, fuzzy, python-brace-format
+msgid ""
+"All {count} GIF frames decoded. Complete timing declarations could not be "
+"qualified."
+msgstr "Se decodificaron todos los {count} fotogramas GIF. No se pudieron calificar las declaraciones de tiempo completas."
+
+#: src/bin/kim_extensions_dialog.py:1039
+#, fuzzy
+msgid "Animation"
+msgstr "Animación"
+
+#: src/bin/kim_extensions_dialog.py:371
+#, fuzzy
+msgid "Animation detected"
+msgstr "Animación detectada"
+
+#: src/bin/kim_health_inspection.py:321
+#, fuzzy
+msgid "Animation detected. Timing declarations could not be qualified."
+msgstr "Animación detectada. No se pudieron calificar las declaraciones de tiempo."
+
+#: src/bin/kim_extensions_dialog.py:2528
+#, fuzzy
+msgid "Animation inspection"
+msgstr "Inspección de animación"
+
+#: src/bin/kim_health_inspection.py:456
+#, fuzzy
+msgid "Animation validation is not qualified for this representation."
+msgstr "La validación de animación no está calificada para esta representación."
+
+#: src/bin/kim_contactsheet_dialog.py:73
+#, fuzzy
+msgid "Auto (recommended)"
+msgstr "Automático (recomendado)"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:38
+#, fuzzy
+msgid "Auto-rotate using EXIF"
+msgstr "Rotar automáticamente según EXIF"
+
+#: src/bin/kim_action_dialog.py:3305
+#, fuzzy
+msgid "Auto-rotate using EXIF orientation"
+msgstr "Rotar automáticamente según la orientación EXIF"
+
+#: src/bin/kim_compress_core.py:1006
+#, fuzzy
+msgid "Automatic"
+msgstr "Automático"
+
+#: src/bin/kim_extensions_dialog.py:90
+#, fuzzy
+msgid "Auxiliary representation could not be qualified."
+msgstr "No se pudo calificar la representación auxiliar."
+
+#: src/bin/kim_health_properties.py:139
+#, fuzzy
+msgid ""
+"Available EXIF orientation checked. Format-specific dimension comparison is "
+"not qualified."
+msgstr "Orientación EXIF disponible comprobada. La comparación de dimensiones específica del formato no está calificada."
+
+#: src/bin/kim_compress_core.py:1007
+#, fuzzy
+msgid "Baseline"
+msgstr "Básico (Baseline)"
+
+#: src/bin/kim_contactsheet_dialog.py:77
+#, fuzzy
+msgid "Below image"
+msgstr "Debajo de la imagen"
+
+#: src/bin/kim_dates_unified.py:1596
+#, fuzzy
+msgid "Blocked images and reasons"
+msgstr "Imágenes bloqueadas y motivos"
+
+#: src/bin/kim_extensions_dialog.py:4863
+#, fuzzy
+msgid "CSV report (*.csv);;JSON report (*.json);;HTML report (*.html)"
+msgstr "Informe CSV (*.csv);;Informe JSON (*.json);;Informe HTML (*.html)"
+
+#: src/bin/kim_ui.py:26
+#, fuzzy
+msgid "Camera Timezone"
+msgstr "Zona horaria de la cámara"
+
+#: src/bin/kim_contactsheet_dialog.py:69
+#, fuzzy
+msgid "Camera and lens"
+msgstr "Cámara y objetivo"
+
+#: src/bin/kim_extensions_dialog.py:3581
+#, fuzzy
+msgid "Camera manufacturer"
+msgstr "Fabricante de la cámara"
+
+#: src/bin/kim_extensions_dialog.py:3582
+#, fuzzy
+msgid "Camera model"
+msgstr "Modelo de la cámara"
+
+#: src/bin/kim_compress.py:293
+#, fuzzy
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: src/bin/kim_compress_core.py:122
+#, fuzzy
+msgid "Cancelled files:"
+msgstr "Archivos cancelados:"
+
+#: src/bin/kim_extensions_dialog.py:3360 src/bin/kim_extensions_dialog.py:4794
+#, fuzzy
+msgid "Cancelling inspection…"
+msgstr "Cancelando la inspección…"
+
+#: src/bin/kim_contactsheet_dialog.py:72
+#, fuzzy
+msgid "Caption font size:"
+msgstr "Tamaño de fuente del pie de foto:"
+
+#: src/bin/kim_contactsheet_dialog.py:76
+#, fuzzy
+msgid "Caption position:"
+msgstr "Posición del pie de foto:"
+
+#: src/bin/kim_album_dialog.py:85
+#, fuzzy
+msgid "Caption source:"
+msgstr "Origen del pie de foto:"
+
+#: src/bin/kim_album_dialog.py:67
+#, fuzzy
+msgid "Captions beneath each image"
+msgstr "Pies de foto debajo de cada imagen"
+
+#: src/bin/kim_extensions_dialog.py:3866
+#, fuzzy
+msgid "Change"
+msgstr "Cambiar"
+
+#: src/bin/kim_extensions_dialog.py:726
+#, fuzzy
+msgid "Change destination"
+msgstr "Cambiar destino"
+
+#: src/bin/kim_extensions_dialog.py:968
+#, fuzzy
+msgid "Check HDR content"
+msgstr "Comprobar contenido HDR"
+
+#: src/bin/kim_extensions_dialog.py:972
+#, fuzzy
+msgid "Check Motion Photos"
+msgstr "Comprobar fotos en movimiento (Motion Photos)"
+
+#: src/bin/kim_extensions_dialog.py:2637
+#, fuzzy
+msgid "Check against a metadata profile"
+msgstr "Comprobar respecto a un perfil de metadatos"
+
+#: src/bin/kim_extensions_dialog.py:987
+#, fuzzy
+msgid "Check animation"
+msgstr "Comprobar animación"
+
+#: src/bin/kim_extensions_dialog.py:954
+#, fuzzy
+msgid "Check color profiles"
+msgstr "Comprobar perfiles de color"
+
+#: src/bin/kim_extensions_dialog.py:964
+#, fuzzy
+msgid "Check embedded previews"
+msgstr "Comprobar vistas previas incrustadas"
+
+#: src/bin/kim_extensions_dialog.py:934
+#, fuzzy
+msgid "Check everything"
+msgstr "Comprobar todo"
+
+#: src/bin/kim_extensions_dialog.py:939 src/bin/kim_ui.py:15
+#, fuzzy
+msgid "Check extensions"
+msgstr "Comprobar extensiones"
+
+#: src/bin/kim_extensions_dialog.py:935
+#, fuzzy
+msgid ""
+"Check extensions, container structures, decoding, color profiles, metadata, "
+"image properties, XMP sidecars and supported auxiliary content."
+msgstr "Comprueba extensiones, estructuras de contenedor, decodificación, perfiles de color, metadatos, propiedades de imagen, archivos XMP complementarios y contenido auxiliar compatible."
+
+#: src/bin/kim_extensions_dialog.py:1065 src/bin/kim_extensions_dialog.py:1080
+#, fuzzy
+msgid "Check failed"
+msgstr "Comprobación fallida"
+
+#: src/bin/kim_extensions_dialog.py:949
+#, fuzzy
+msgid "Check image decoding"
+msgstr "Comprobar decodificación de imagen"
+
+#: src/kim_metadataorganize.desktop.in:46
+#, fuzzy
+msgid "Check image health…"
+msgstr "Comprobar integridad de las imágenes…"
+
+#: src/bin/kim_extensions_dialog.py:944
+#, fuzzy
+msgid "Check image integrity"
+msgstr "Comprobar integridad de la imagen"
+
+#: src/bin/kim_extensions_dialog.py:982
+#, fuzzy
+msgid "Check image properties"
+msgstr "Comprobar propiedades de la imagen"
+
+#: src/bin/kim_extensions_dialog.py:959
+#, fuzzy
+msgid "Check metadata"
+msgstr "Comprobar metadatos"
+
+#: src/bin/kim_extensions_dialog.py:977
+#, fuzzy
+msgid "Check sidecars"
+msgstr "Comprobar archivos complementarios"
+
+#: src/bin/kim_extensions_dialog.py:1082
+#, fuzzy
+msgid "Check warning"
+msgstr "Advertencia de comprobación"
+
+#: src/bin/kim_extensions_dialog.py:2695
+#, fuzzy
+msgid "Check:"
+msgstr "Comprobación:"
+
+#: src/bin/kim_extensions_dialog.py:3362
+#, fuzzy
+msgid "Checking image health…"
+msgstr "Comprobando la integridad de las imágenes…"
+
+#: src/bin/kim_extensions_dialog.py:4908
+#, fuzzy
+msgid "Choose CSV, JSON or HTML."
+msgstr "Elija CSV, JSON o HTML."
+
+#: src/bin/kim_extensions_dialog.py:994
+#, fuzzy
+msgid "Choose a combination of image health checks."
+msgstr "Elija una combinación de comprobaciones de integridad de imagen."
+
+#: src/bin/kim_extensions_dialog.py:1861
+#, fuzzy
+msgid "Choose checks…"
+msgstr "Elegir comprobaciones…"
+
+#: src/bin/kim_action_dialog.py:3256
+#, fuzzy
+msgid "Choose transformation destination"
+msgstr "Elegir destino de transformación"
+
+#: src/bin/kim_ui.py:27
+#, fuzzy
+msgid ""
+"Choose which dates inside the image to update. This doesn't change the "
+"file's modification date unless you also select that operation."
+msgstr "Elija qué fechas internas de la imagen desea actualizar. Esto no cambia la fecha de modificación del archivo a menos que también seleccione esa operación."
+
+#: src/bin/kim_extensions_dialog.py:2459
+#, fuzzy
+msgid "Clear selection"
+msgstr "Borrar selección"
+
+#: src/bin/kim_extensions_dialog.py:2027
+#, fuzzy
+msgid "Collection analysis"
+msgstr "Análisis de la colección"
+
+#: src/bin/kim_extensions_dialog.py:2023
+#, fuzzy
+msgid "Collection summary and report comparison"
+msgstr "Resumen de la colección y comparación de informes"
+
+#: src/bin/kim_extensions_dialog.py:3929
+#, fuzzy
+msgid "Collection summary…"
+msgstr "Resumen de la colección…"
+
+#: src/bin/kim_ui.py:29
+#, fuzzy
+msgid "Color Profile / sRGB"
+msgstr "Perfil de color / sRGB"
+
+#: src/bin/kim_extensions_dialog.py:1034
+#, fuzzy
+msgid "Color profile"
+msgstr "Perfil de color"
+
+#: src/bin/kim_ui.py:29
+#, fuzzy
+msgid ""
+"Color profiles tell applications how colors should appear. sRGB is a good "
+"choice for web sharing and general compatibility. KIMng converts colors "
+"using the original profile when available."
+msgstr "Los perfiles de color indican a las aplicaciones cómo deben mostrarse los colores. sRGB es una buena opción para compartir en la web y para compatibilidad general. KIMng convierte los colores usando el perfil original cuando está disponible."
+
+#: src/bin/kim_extensions_dialog.py:940
+#, fuzzy
+msgid ""
+"Compare filename extensions with detected image formats. Incorrect "
+"extensions can be corrected by creating copies."
+msgstr "Compara las extensiones de archivo con los formatos de imagen detectados. Las extensiones incorrectas se pueden corregir creando copias."
+
+#: src/bin/kim_extensions_dialog.py:983
+#, fuzzy
+msgid ""
+"Compare image geometry with primary EXIF dimension and orientation "
+"declarations."
+msgstr "Compara la geometría de la imagen con las declaraciones principales de dimensión y orientación EXIF."
+
+#: src/bin/kim_extensions_dialog.py:5192 src/bin/kim_extensions_dialog.py:5432
+#, fuzzy
+msgid "Compare metadata"
+msgstr "Comparar metadatos"
+
+#: src/bin/kim_extensions_dialog.py:3933
+#, fuzzy
+msgid "Compare previous report…"
+msgstr "Comparar con informe anterior…"
+
+#: src/bin/kim_extensions_dialog.py:3821
+#, fuzzy
+msgid "Compare reports"
+msgstr "Comparar informes"
+
+#: src/bin/kim_extensions_dialog.py:3851
+#, fuzzy
+msgid ""
+"Comparison uses recorded inspection observations. An image absent from the "
+"current selection is not necessarily missing from disk. Unreported findings "
+"do not establish successful repair."
+msgstr "La comparación usa las observaciones de inspección registradas. Una imagen ausente de la selección actual no implica necesariamente que falte en el disco. Los hallazgos no reportados no demuestran que la reparación haya tenido éxito."
+
+#: src/bin/kim_extensions_dialog.py:1663
+#, fuzzy
+msgid "Complete"
+msgstr "Completo"
+
+#: src/bin/kim_health_inspection.py:548
+#, fuzzy
+msgid "Complete APNG frame decoding is not qualified."
+msgstr "La decodificación completa de fotogramas APNG no está calificada."
+
+#: src/bin/kim_health_inspection.py:554
+#, fuzzy
+msgid "Complete animated WebP decoding is not qualified."
+msgstr "La decodificación completa de WebP animado no está calificada."
+
+#: src/bin/kim_health_inspection.py:336
+#, fuzzy
+msgid "Complete animation decoding remains unqualified."
+msgstr "La decodificación completa de animación sigue sin calificar."
+
+#: src/bin/kim_health_inspection.py:345
+#, fuzzy
+msgid "Complete animation timing inventory is unavailable."
+msgstr "El inventario completo de tiempos de animación no está disponible."
+
+#: src/bin/kim_health_inspection.py:542
+#, fuzzy
+msgid "Complete decoding is not qualified for this format."
+msgstr "La decodificación completa no está calificada para este formato."
+
+#: src/bin/kim_health_inspection.py:663
+#, fuzzy, python-brace-format
+msgid "Complete decoding passed for {count} image frame(s)."
+msgstr "La decodificación completa fue correcta para {count} fotograma(s) de imagen."
+
+#: src/bin/kim_extensions_dialog.py:2535
+#, fuzzy
+msgid "Complete inspection"
+msgstr "Inspección completa"
+
+#: src/bin/kim_health_formats.py:125
+#, fuzzy
+msgid "Complete structural inspection is not qualified."
+msgstr "La inspección estructural completa no está calificada."
+
+#: src/bin/kim_extensions_dialog.py:950
+#, fuzzy
+msgid ""
+"Completely decode supported JPEG, PNG, WebP, GIF and TIFF image data. This "
+"check may take longer."
+msgstr "Decodifica completamente los datos de imagen JPEG, PNG, WebP, GIF y TIFF compatibles. Esta comprobación puede tardar más tiempo."
+
+#: src/bin/kim_compress_review.py:203
+#, fuzzy
+msgid "Compress"
+msgstr "Comprimir"
+
+#: src/bin/kim_compress.py:303
+#, fuzzy
+msgid "Compress Images"
+msgstr "Comprimir imágenes"
+
+#: src/kim_convertcompress.desktop.in:93
+#, fuzzy
+msgid "Compress custom…"
+msgstr "Comprimir personalizado…"
+
+#: src/kim_convertcompress.desktop.in:88
+#, fuzzy
+msgid "Compress maximum"
+msgstr "Compresión máxima"
+
+#: src/kim_convertcompress.desktop.in:83
+#, fuzzy
+msgid "Compress recommended"
+msgstr "Compresión recomendada"
+
+#: src/bin/kim_compress.py:292
+#, fuzzy
+msgid "Compressing selected images…"
+msgstr "Comprimiendo las imágenes seleccionadas…"
+
+#: src/bin/kim_ui.py:30
+#, fuzzy
+msgid "Compression Quality"
+msgstr "Calidad de compresión"
+
+#: src/bin/kim_compress_core.py:1017
+#, fuzzy
+msgid "Compression level:"
+msgstr "Nivel de compresión:"
+
+#: src/bin/kim_compress_core.py:229 src/bin/kim_compress_core.py:232
+#, fuzzy
+msgid "Compression quality must be 1-100."
+msgstr "La calidad de compresión debe estar entre 1 y 100."
+
+#: src/bin/kim_extensions_dialog.py:2007
+#, fuzzy
+msgid "Configure columns"
+msgstr "Configurar columnas"
+
+#: src/bin/kim_extensions_dialog.py:2009
+#, fuzzy
+msgid "Configure inventory columns"
+msgstr "Configurar columnas del inventario"
+
+#: src/bin/kim_health_properties.py:72
+#, fuzzy
+msgid "Conflicting primary EXIF orientation values."
+msgstr "Valores principales de orientación EXIF en conflicto."
+
+#: src/bin/kim_health_properties.py:375
+#, fuzzy
+msgid "Conflicting thumbnail orientation declarations."
+msgstr "Declaraciones de orientación de miniatura en conflicto."
+
+#: src/bin/kim_health_formats.py:140
+#, fuzzy
+msgid "Container representation not fully qualified: "
+msgstr "Representación de contenedor no completamente calificada: "
+
+#: src/bin/kim_extensions_dialog.py:1032
+#, fuzzy
+msgid "Container structure"
+msgstr "Estructura del contenedor"
+
+#: src/bin/kim_extensions_dialog.py:298
+#, fuzzy
+msgid "Content format could not be qualified"
+msgstr "No se pudo calificar el formato de contenido"
+
+#: src/kim_convertcompress.desktop.in:73
+#, fuzzy
+msgid "Convert PDF pages to images…"
+msgstr "Convertir páginas de PDF a imágenes…"
+
+#: src/kim_convertcompress.desktop.in:68
+#, fuzzy
+msgid "Convert custom…"
+msgstr "Convertir personalizado…"
+
+#: src/kim_convertcompress.desktop.in:13
+#, fuzzy
+msgid "Convert to AVIF"
+msgstr "Convertir a AVIF"
+
+#: src/kim_convertcompress.desktop.in:18
+#, fuzzy
+msgid "Convert to BMP"
+msgstr "Convertir a BMP"
+
+#: src/kim_convertcompress.desktop.in:23
+#, fuzzy
+msgid "Convert to GIF"
+msgstr "Convertir a GIF"
+
+#: src/kim_convertcompress.desktop.in:28
+#, fuzzy
+msgid "Convert to HEIC/HEIF"
+msgstr "Convertir a HEIC/HEIF"
+
+#: src/kim_convertcompress.desktop.in:33
+#, fuzzy
+msgid "Convert to JPEG"
+msgstr "Convertir a JPEG"
+
+#: src/kim_convertcompress.desktop.in:38
+#, fuzzy
+msgid "Convert to JPEG 2000"
+msgstr "Convertir a JPEG 2000"
+
+#: src/kim_convertcompress.desktop.in:43
+#, fuzzy
+msgid "Convert to JPEG XL"
+msgstr "Convertir a JPEG XL"
+
+#: src/kim_convertcompress.desktop.in:48
+#, fuzzy
+msgid "Convert to PDF"
+msgstr "Convertir a PDF"
+
+#: src/kim_convertcompress.desktop.in:53
+#, fuzzy
+msgid "Convert to PNG"
+msgstr "Convertir a PNG"
+
+#: src/kim_convertcompress.desktop.in:58
+#, fuzzy
+msgid "Convert to TIFF"
+msgstr "Convertir a TIFF"
+
+#: src/kim_convertcompress.desktop.in:63
+#, fuzzy
+msgid "Convert to WebP"
+msgstr "Convertir a WebP"
+
+#: src/bin/kim_extensions_dialog.py:5193
+#, fuzzy
+msgid "Copy"
+msgstr "Copiar"
+
+#: src/bin/kim_extensions_dialog.py:4089
+#, fuzzy
+msgid "Copy finding"
+msgstr "Copiar hallazgo"
+
+#: src/bin/kim_extensions_dialog.py:5309
+#, fuzzy
+msgid "Copy findings"
+msgstr "Copiar hallazgos"
+
+#: src/bin/kim_extensions_dialog.py:5390
+#, fuzzy
+msgid "Copy selected filenames"
+msgstr "Copiar nombres de archivo seleccionados"
+
+#: src/bin/kim_extensions_dialog.py:5394
+#, fuzzy
+msgid "Copy selected full paths"
+msgstr "Copiar rutas completas seleccionadas"
+
+#: src/bin/kim_health_inspection.py:213
+#, fuzzy
+msgid "Correct"
+msgstr "Correcto"
+
+#: src/bin/kim_extensions_dialog.py:4648
+#, fuzzy
+msgid "Correction excluded from review."
+msgstr "Corrección excluida de la revisión."
+
+#: src/bin/kim_extensions_dialog.py:4656
+#, fuzzy
+msgid "Correction: fix extension. The original will be kept."
+msgstr "Corrección: corregir extensión. Se conservará el archivo original."
+
+#: src/bin/kim_extensions_dialog.py:5195
+#, fuzzy
+msgid "Corrections"
+msgstr "Correcciones"
+
+#: src/bin/kim_all:96
+#, fuzzy
+msgid "Could not open the KIMng license."
+msgstr "No se pudo abrir la licencia de KIMng."
+
+#: src/bin/kim_extensions_dialog.py:5153
+#, fuzzy
+msgid "Could not start the metadata application."
+msgstr "No se pudo iniciar la aplicación de metadatos."
+
+#: src/bin/kim_extensions_dialog.py:3642
+#, fuzzy
+msgid ""
+"Counts represent affected images, not individual diagnostics. Categories may "
+"overlap. Processing time sums per-image worker times; parallel processing "
+"means it may exceed elapsed time."
+msgstr "Los recuentos representan imágenes afectadas, no diagnósticos individuales. Las categorías pueden superponerse. El tiempo de procesamiento suma los tiempos por imagen de cada hilo; el procesamiento en paralelo puede superar el tiempo transcurrido."
+
+#: src/bin/kim_extensions_dialog.py:1562
+#, fuzzy
+msgid "Coverage"
+msgstr "Cobertura"
+
+#: src/bin/kim_extensions_dialog.py:812
+#, fuzzy
+msgid "Create 1 correctly named image copy."
+msgstr "Crear 1 copia de imagen con el nombre correcto."
+
+#: src/kim_createpublish.desktop.in:28
+#, fuzzy
+msgid "Create a PDF album…"
+msgstr "Crear un álbum PDF…"
+
+#: src/kim_createpublish.desktop.in:18
+#, fuzzy
+msgid "Create a collage…"
+msgstr "Crear un collage…"
+
+#: src/kim_createpublish.desktop.in:23
+#, fuzzy
+msgid "Create a contact sheet…"
+msgstr "Crear una hoja de contactos…"
+
+#: src/kim_createpublish.desktop.in:13
+#, fuzzy
+msgid "Create a gallery…"
+msgstr "Crear una galería…"
+
+#: src/kim_createpublish.desktop.in:48
+#, fuzzy
+msgid "Create a multi-page TIFF…"
+msgstr "Crear un TIFF multipágina…"
+
+#: src/kim_createpublish.desktop.in:33
+#, fuzzy
+msgid "Create a print-layout PDF…"
+msgstr "Crear un PDF de diseño de impresión…"
+
+#: src/kim_createpublish.desktop.in:38
+#, fuzzy
+msgid "Create a video slideshow…"
+msgstr "Crear una presentación de vídeo…"
+
+#: src/kim_createpublish.desktop.in:43
+#, fuzzy
+msgid "Create an animated image…"
+msgstr "Crear una imagen animada…"
+
+#: src/kim_createpublish.desktop.in:53
+#, fuzzy
+msgid "Create an icon set…"
+msgstr "Crear un conjunto de iconos…"
+
+#: src/kim_video_utilities.desktop.in:38
+#, fuzzy
+msgid "Create animated GIF from video…"
+msgstr "Crear GIF animado a partir de vídeo…"
+
+#: src/bin/kim_dates_unified.py:1569
+#, fuzzy
+msgid "Create copies: original images will not be modified."
+msgstr "Crear copias: las imágenes originales no se modificarán."
+
+#: src/bin/kim_compress_review.py:220
+#, fuzzy
+msgid "Create new files (originals untouched)"
+msgstr "Crear archivos nuevos (originales intactos)"
+
+#: src/kim_video_utilities.desktop.in:33
+#, fuzzy
+msgid "Create video contact sheet…"
+msgstr "Crear hoja de contactos de vídeo…"
+
+#: src/bin/kim_extensions_dialog.py:814
+#, fuzzy
+msgid "Create {count:,} correctly named image copies."
+msgstr "Crear {count:,} copias de imagen con el nombre correcto."
+
+#: src/kim_cropresizerotateflipflop.desktop.in:33
+#, fuzzy
+msgid "Crop image…"
+msgstr "Recortar imagen…"
+
+#: src/bin/kim_extensions_dialog.py:692
+#, fuzzy
+msgid "Current"
+msgstr "Actual"
+
+#: src/bin/kim_extensions_dialog.py:1557
+#, fuzzy
+msgid "Current suffix"
+msgstr "Sufijo actual"
+
+#: src/bin/kim_action_dialog.py:3239 src/bin/kim_compress_core.py:224
+#: src/bin/kim_compress_core.py:999
+#, fuzzy
+msgid "Custom"
+msgstr "Personalizado"
+
+#: src/bin/kim_extensions_dialog.py:993
+#, fuzzy
+msgid "Custom checks…"
+msgstr "Comprobaciones personalizadas…"
+
+#: src/bin/kim_album_dialog.py:80
+#, fuzzy
+msgid "Custom per-image captions"
+msgstr "Pies de foto personalizados por imagen"
+
+#: src/bin/kim_action_dialog.py:3239
+#, fuzzy
+msgid "Custom rotation"
+msgstr "Rotación personalizada"
+
+#: src/bin/kim_extensions_dialog.py:2833
+#, fuzzy
+msgid "Custom selection"
+msgstr "Selección personalizada"
+
+#: src/bin/kim_extensions_dialog.py:272 src/bin/kim_extensions_dialog.py:1077
+#, fuzzy
+msgid "Damaged"
+msgstr "Dañado"
+
+#: src/bin/kim_extensions_dialog.py:1934 src/bin/kim_extensions_dialog.py:3272
+#, fuzzy
+msgid "Damaged or empty"
+msgstr "Dañado o vacío"
+
+#: src/bin/kim_extensions_dialog.py:5366
+#, fuzzy
+msgid "Damaged or empty images"
+msgstr "Imágenes dañadas o vacías"
+
+#: src/bin/kim_ui.py:27
+#, fuzzy
+msgid "Date Fields / All Dates"
+msgstr "Campos de fecha / Todas las fechas"
+
+#: src/bin/kim_health_properties.py:256
+#, fuzzy
+msgid "Date consistency: "
+msgstr "Coherencia de fechas: "
+
+#: src/bin/kim_health_inspection.py:355
+#, fuzzy, python-brace-format
+msgid "Declared play count: {count}."
+msgstr "Número de reproducciones declarado: {count}."
+
+#: src/bin/kim_health_inspection.py:424
+#, fuzzy, python-brace-format
+msgid "Declared repetitions: {count}."
+msgstr "Repeticiones declaradas: {count}."
+
+#: src/bin/kim_extensions_dialog.py:1081
+#, fuzzy
+msgid "Decode failed"
+msgstr "Error de decodificación"
+
+#: src/bin/kim_health_inspection.py:644
+#, fuzzy
+msgid "Decoded frame count differs from the preliminary frame inventory."
+msgstr "El número de fotogramas decodificados difiere del inventario preliminar de fotogramas."
+
+#: src/bin/kim_health_inspection.py:636
+#, fuzzy
+msgid "Decoder format differs from the detected format."
+msgstr "El formato del decodificador difiere del formato detectado."
+
+#: src/bin/kim_health_inspection.py:591
+#, fuzzy
+msgid "Decoder returned an unsuccessful result."
+msgstr "El decodificador devolvió un resultado fallido."
+
+#: src/bin/kim_extensions_dialog.py:1563
+#, fuzzy
+msgid "Decoding"
+msgstr "Decodificación"
+
+#: src/bin/kim_health_inspection.py:673
+#, fuzzy
+msgid "Decoding exceeded the inspection time limit."
+msgstr "La decodificación superó el límite de tiempo de inspección."
+
+#: src/bin/kim_health_inspection.py:500
+#, fuzzy
+msgid ""
+"Decoding not attempted because preliminary inspection did not qualify the "
+"source."
+msgstr "No se intentó decodificar porque la inspección preliminar no calificó el archivo de origen."
+
+#: src/bin/kim_extensions_dialog.py:2577
+#, fuzzy
+msgid "Delete"
+msgstr "Eliminar"
+
+#: src/bin/kim_extensions_dialog.py:2929
+#, fuzzy
+msgid "Delete inspection profile"
+msgstr "Eliminar perfil de inspección"
+
+#: src/bin/kim_extensions_dialog.py:2930
+#, fuzzy, python-brace-format
+msgid "Delete the saved profile named {name}?"
+msgstr "¿Eliminar el perfil guardado llamado {name}?"
+
+#: src/bin/kim_extensions_dialog.py:3867
+#, fuzzy
+msgid "Details"
+msgstr "Detalles"
+
+#: src/bin/kim_extensions_dialog.py:945
+#, fuzzy
+msgid ""
+"Detect empty files and inspect image headers and supported JPEG, PNG and "
+"WebP container structures."
+msgstr "Detecta archivos vacíos e inspecciona cabeceras de imagen y estructuras de contenedor JPEG, PNG y WebP compatibles."
+
+#: src/bin/kim_extensions_dialog.py:1555
+#, fuzzy
+msgid "Dimensions"
+msgstr "Dimensiones"
+
+#: src/bin/kim_extensions_dialog.py:3579
+#, fuzzy
+msgid "Directory"
+msgstr "Directorio"
+
+#: src/bin/kim_extensions_dialog.py:3324
+#, fuzzy
+msgid "Discovering selected images…"
+msgstr "Buscando imágenes seleccionadas…"
+
+#: src/bin/kim_action_dialog.py:3240
+#, fuzzy
+msgid "EXIF"
+msgstr "EXIF"
+
+#: src/bin/kim_action_dialog.py:3240
+#, fuzzy
+msgid "EXIF auto-rotation"
+msgstr "Rotación automática EXIF"
+
+#: src/bin/kim_health_properties.py:90
+#, fuzzy
+msgid "EXIF height differs from primary JPEG height."
+msgstr "La altura EXIF difiere de la altura JPEG principal."
+
+#: src/bin/kim_health_inspection.py:257
+#, fuzzy
+msgid "EXIF thumbnail could not be qualified: "
+msgstr "No se pudo calificar la miniatura EXIF: "
+
+#: src/bin/kim_health_inspection.py:249
+#, fuzzy
+msgid "EXIF thumbnail reference and JPEG boundaries passed."
+msgstr "La referencia de miniatura EXIF y los límites JPEG son correctos."
+
+#: src/bin/kim_health_findings.py:61
+#, fuzzy
+msgid "EXIF version compatibility"
+msgstr "Compatibilidad de versión EXIF"
+
+#: src/bin/kim_health_properties.py:85
+#, fuzzy
+msgid "EXIF width differs from primary JPEG width."
+msgstr "La anchura EXIF difiere de la anchura JPEG principal."
+
+#: src/bin/kim_location_dialog.py:707
+#, fuzzy
+msgid "Edit GPS location"
+msgstr "Editar ubicación GPS"
+
+#: src/kim_locationgps.desktop.in:18
+#, fuzzy
+msgid "Edit GPS metadata…"
+msgstr "Editar metadatos GPS…"
+
+#: src/kim_metadataorganize.desktop.in:18
+#, fuzzy
+msgid "Edit metadata…"
+msgstr "Editar metadatos…"
+
+#: src/bin/kim_extensions_dialog.py:2685
+#, fuzzy
+msgid "Edit profile…"
+msgstr "Editar perfil…"
+
+#: src/bin/kim_health_sidecars.py:292
+#, fuzzy, python-brace-format
+msgid ""
+"Embedded XMP and sidecar differ for {tag}: {sidecar}. Neither representation "
+"was modified."
+msgstr "El XMP incrustado y el archivo complementario difieren para {tag}: {sidecar}. No se modificó ninguna representación."
+
+#: src/bin/kim_album_dialog.py:78 src/bin/kim_contactsheet_dialog.py:70
+#, fuzzy
+msgid "Embedded caption"
+msgstr "Pie de foto incrustado"
+
+#: src/bin/kim_extensions_dialog.py:1035
+#, fuzzy
+msgid "Embedded metadata"
+msgstr "Metadatos incrustados"
+
+#: src/bin/kim_health_inspection.py:955
+#, fuzzy
+msgid "Embedded property declarations could not be inspected."
+msgstr "No se pudieron inspeccionar las declaraciones de propiedades incrustadas."
+
+#: src/bin/kim_extensions_dialog.py:273 src/bin/kim_extensions_dialog.py:1078
+#, fuzzy
+msgid "Empty file"
+msgstr "Archivo vacío"
+
+#: src/bin/kim_extensions_dialog.py:4036
+#, fuzzy
+msgid "Errors"
+msgstr "Errores"
+
+#: src/bin/kim_health_inspection.py:725
+#, fuzzy
+msgid ""
+"Exact ICC extraction could not be established. The profile may be malformed "
+"or unsupported."
+msgstr "No se pudo realizar la extracción exacta del perfil ICC. El perfil puede estar dañado o no ser compatible."
+
+#: src/bin/kim_extensions_dialog.py:5354
+#, fuzzy
+msgid "Exclude selected corrections"
+msgstr "Excluir correcciones seleccionadas"
+
+#: src/bin/kim_dates_unified.py:1612
+#, fuzzy, python-brace-format
+msgid "Exclude {count} blocked image from this operation"
+msgid_plural "Exclude {count} blocked images from this operation"
+msgstr[0] "Excluir {count} imagen bloqueada de esta operación"
+msgstr[1] "Excluir {count} imágenes bloqueadas de esta operación"
+
+#: src/bin/kim_health_inspection.py:1018
+#, fuzzy
+msgid "ExifTool reported no metadata validation issues."
+msgstr "ExifTool no informó problemas de validación de metadatos."
+
+#: src/bin/kim_health_formats.py:400
+#, fuzzy
+msgid ""
+"Existing LibRaw backend decoded the image raster. Complete proprietary RAW "
+"structure validation is not provided."
+msgstr "El motor LibRaw existente decodificó el ráster de la imagen. No se proporciona validación completa de la estructura RAW propietaria."
+
+#: src/bin/kim_health_inspection.py:1067
+#, fuzzy
+msgid "Expected suffix: ."
+msgstr "Sufijo esperado: ."
+
+#: src/bin/kim_extensions_dialog.py:4879
+#, fuzzy
+msgid "Export image health report"
+msgstr "Exportar informe de integridad de imagen"
+
+#: src/bin/kim_extensions_dialog.py:1996
+#, fuzzy
+msgid "Export inspection report"
+msgstr "Exportar informe de inspección"
+
+#: src/bin/kim_extensions_dialog.py:1994
+#, fuzzy
+msgid "Export inspection report…"
+msgstr "Exportar informe de inspección…"
+
+#: src/bin/kim_extensions_dialog.py:4872 src/bin/kim_extensions_dialog.py:4907
+#: src/bin/kim_extensions_dialog.py:4916 src/bin/kim_extensions_dialog.py:4927
+#: src/bin/kim_extensions_dialog.py:5014 src/bin/kim_extensions_dialog.py:5020
+#, fuzzy
+msgid "Export report"
+msgstr "Exportar informe"
+
+#: src/bin/kim_health_inspection.py:213
+#, fuzzy
+msgid "Extension mismatch"
+msgstr "Extensión no coincidente"
+
+#: src/kim_video_utilities.desktop.in:13
+#, fuzzy
+msgid "Extract audio…"
+msgstr "Extraer audio…"
+
+#: src/kim_video_utilities.desktop.in:23
+#, fuzzy
+msgid "Extract automatic thumbnail"
+msgstr "Extraer miniatura automática"
+
+#: src/kim_convertcompress.desktop.in:78
+#, fuzzy
+msgid "Extract embedded images from PDF…"
+msgstr "Extraer imágenes incrustadas de PDF…"
+
+#: src/kim_video_utilities.desktop.in:18
+#, fuzzy
+msgid "Extract frame at timestamp…"
+msgstr "Extraer fotograma en marca de tiempo…"
+
+#: src/bin/kim_extensions_dialog.py:1064
+#, fuzzy
+msgid "Failed"
+msgstr "Fallido"
+
+#: src/bin/kim_extensions_dialog.py:1083
+#, fuzzy
+msgid "Failed check"
+msgstr "Comprobación fallida"
+
+#: src/bin/kim_extensions_dialog.py:1935 src/bin/kim_extensions_dialog.py:3273
+#, fuzzy
+msgid "Failed checks"
+msgstr "Comprobaciones fallidas"
+
+#: src/bin/kim_compress_core.py:119
+#, fuzzy
+msgid "Failed files (first 10):"
+msgstr "Archivos fallidos (primeros 10):"
+
+#: src/bin/kim_extensions_dialog.py:2591
+#, fuzzy
+msgid "File and image"
+msgstr "Archivo e imagen"
+
+#: src/bin/kim_extensions_dialog.py:290
+#, fuzzy
+msgid "File contains no data"
+msgstr "El archivo no contiene datos"
+
+#: src/bin/kim_extensions_dialog.py:1556 src/bin/kim_extensions_dialog.py:3614
+#, fuzzy
+msgid "File size"
+msgstr "Tamaño de archivo"
+
+#: src/bin/kim_album_dialog.py:79 src/bin/kim_extensions_dialog.py:1552
+#, fuzzy
+msgid "Filename"
+msgstr "Nombre de archivo"
+
+#: src/bin/kim_extensions_dialog.py:1031
+#, fuzzy
+msgid "Filename extension"
+msgstr "Extensión de archivo"
+
+#: src/bin/kim_health_inspection.py:1069
+#, fuzzy
+msgid "Filename extension matches detected format."
+msgstr "La extensión de archivo coincide con el formato detectado."
+
+#: src/bin/kim_dates_unified.py:1580
+#, fuzzy
+msgid ""
+"Filenames and destinations come from the current KIMng preview plan, "
+"including collision handling."
+msgstr "Los nombres de archivo y destinos provienen del plan de vista previa actual de KIMng, incluido el manejo de colisiones."
+
+#: src/bin/kim_extensions_dialog.py:4056
+#, fuzzy
+msgid "Finding"
+msgstr "Hallazgo"
+
+#: src/bin/kim_extensions_dialog.py:2200 src/bin/kim_extensions_dialog.py:4376
+#: src/bin/kim_extensions_dialog.py:4383 src/bin/kim_extensions_dialog.py:4394
+#, fuzzy
+msgid "Findings"
+msgstr "Hallazgos"
+
+#: src/bin/kim_extensions_dialog.py:785 src/bin/kim_extensions_dialog.py:793
+#, fuzzy
+msgid "Fix extension"
+msgstr "Corregir extensión"
+
+#: src/bin/kim_action_dialog.py:3241
+#, fuzzy
+msgid "Flip Vertically"
+msgstr "Voltear verticalmente"
+
+#: src/bin/kim_action_dialog.py:3307
+#, fuzzy
+msgid "Flip vertically"
+msgstr "Voltear verticalmente"
+
+#: src/bin/kim_action_dialog.py:3242
+#, fuzzy
+msgid "Flop Horizontally"
+msgstr "Voltear horizontalmente"
+
+#: src/bin/kim_action_dialog.py:3309
+#, fuzzy
+msgid "Flop horizontally"
+msgstr "Voltear horizontalmente"
+
+#: src/bin/kim_extensions_dialog.py:1553
+#, fuzzy
+msgid "Format"
+msgstr "Formato"
+
+#: src/bin/kim_extensions_dialog.py:3709
+#, fuzzy
+msgid "Format and structure"
+msgstr "Formato y estructura"
+
+#: src/bin/kim_extensions_dialog.py:1559
+#, fuzzy
+msgid "Frames"
+msgstr "Fotogramas"
+
+#: src/bin/kim_extensions_dialog.py:4676
+#, fuzzy
+msgid "Frames observed: "
+msgstr "Fotogramas observados: "
+
+#: src/bin/kim_health_inspection.py:409
+#, fuzzy
+msgid "GIF timing inventory differs from decoded frame count."
+msgstr "El inventario de tiempos GIF difiere del número de fotogramas decodificados."
+
+#: src/bin/kim_health_properties.py:187
+#, fuzzy
+msgid "GPS consistency: "
+msgstr "Coherencia GPS: "
+
+#: src/bin/kim_extensions_dialog.py:3608
+#, fuzzy
+msgid "Group"
+msgstr "Grupo"
+
+#: src/bin/kim_extensions_dialog.py:3576
+#, fuzzy
+msgid "Group by:"
+msgstr "Agrupar por:"
+
+#: src/bin/kim_extensions_dialog.py:2247
+#, fuzzy
+msgid "Group recurring diagnostics across inspected images"
+msgstr "Agrupar diagnósticos recurrentes entre las imágenes inspeccionadas"
+
+#: src/bin/kim_extensions_dialog.py:2239
+#, fuzzy
+msgid "Grouped findings…"
+msgstr "Hallazgos agrupados…"
+
+#: src/bin/kim_extensions_dialog.py:401
+#, fuzzy, python-brace-format
+msgid "Header inspection incomplete: {reason}"
+msgstr "Inspección de cabecera incompleta: {reason}"
+
+#: src/bin/kim_ui.py:30
+#, fuzzy
+msgid ""
+"Higher quality generally preserves more detail but creates larger files. "
+"Lower quality generally makes smaller files but may lose detail. Results "
+"vary by image and format."
+msgstr "Una mayor calidad generalmente conserva más detalle pero genera archivos más grandes. Una menor calidad generalmente crea archivos más pequeños pero puede perder detalle. Los resultados varían según la imagen y el formato."
+
+#: src/bin/kim_health_inspection.py:786
+#, fuzzy
+msgid ""
+"ICC boundaries passed, but the profile is not supported by Qt color "
+"management."
+msgstr "Los límites ICC son correctos, pero el perfil no es compatible con la gestión de color de Qt."
+
+#: src/bin/kim_health_inspection.py:814
+#, fuzzy
+msgid "ICC extraction is not qualified for this JPEG XL representation."
+msgstr "La extracción ICC no está calificada para esta representación JPEG XL."
+
+#: src/bin/kim_health_inspection.py:792
+#, fuzzy
+msgid ""
+"ICC header, tag boundaries and color-space interpretation passed. {size:,} "
+"bytes; {space}."
+msgstr "La cabecera ICC, los límites de etiquetas y la interpretación del espacio de color son correctos. {size:,} bytes; {space}."
+
+#: src/bin/kim_health_inspection.py:748
+#, fuzzy
+msgid "ICC tag directory exceeds profile boundaries."
+msgstr "El directorio de etiquetas ICC excede los límites del perfil."
+
+#: src/bin/kim_health_inspection.py:774
+#, fuzzy
+msgid "ICC tag payload exceeds valid profile boundaries."
+msgstr "El contenido de la etiqueta ICC excede los límites válidos del perfil."
+
+#: src/bin/kim_extensions_dialog.py:3865
+#, fuzzy
+msgid "Image"
+msgstr "Imagen"
+
+#: src/bin/kim_contactsheet_dialog.py:68 src/bin/kim_ui.py:25
+#, fuzzy
+msgid "Image Capture Date"
+msgstr "Fecha de captura de la imagen"
+
+#: src/bin/kim_extensions_dialog.py:4743
+#, fuzzy
+msgid "Image changed since inspection"
+msgstr "La imagen cambió desde la inspección"
+
+#: src/bin/kim_extensions_dialog.py:682
+#, fuzzy
+msgid "Image content will remain unchanged. Original files will be kept."
+msgstr "El contenido de la imagen permanecerá sin cambios. Se conservarán los archivos originales."
+
+#: src/bin/kim_extensions_dialog.py:1033
+#, fuzzy
+msgid "Image decoding"
+msgstr "Decodificación de imagen"
+
+#: src/bin/kim_extensions_dialog.py:2514
+#, fuzzy
+msgid "Image delivery"
+msgstr "Entrega de imagen"
+
+#: src/bin/kim_extensions_dialog.py:2117
+#, fuzzy
+msgid "Image details"
+msgstr "Detalles de la imagen"
+
+#: src/bin/kim_health_findings.py:367
+#, fuzzy
+msgid ""
+"Image dimensions are declared in a metadata directory where the JPEG "
+"specification does not expect them. Compare the independent image properties "
+"result."
+msgstr "Las dimensiones de la imagen están declaradas en un directorio de metadatos donde la especificación JPEG no las espera. Compare el resultado independiente de propiedades de imagen."
+
+#: src/bin/kim_extensions_dialog.py:3580
+#, fuzzy
+msgid "Image format"
+msgstr "Formato de imagen"
+
+#: src/bin/kim_health_inspection.py:1071
+#, fuzzy
+msgid "Image format could not be established."
+msgstr "No se pudo determinar el formato de imagen."
+
+#: src/bin/kim_extensions_dialog.py:429
+#, fuzzy
+msgid ""
+"Image headers checked; complete structural validation was not established."
+msgstr "Cabeceras de imagen comprobadas; no se estableció la validación estructural completa."
+
+#: src/kim_locationgps.desktop.in:33
+#, fuzzy
+msgid "Image journey map…"
+msgstr "Mapa de recorrido de imágenes…"
+
+#: src/bin/kim_extensions_dialog.py:1040
+#, fuzzy
+msgid "Image properties"
+msgstr "Propiedades de la imagen"
+
+#: src/kim_metadataorganize.desktop.in:51
+#, fuzzy
+msgid "Image statistics…"
+msgstr "Estadísticas de imagen…"
+
+#: src/bin/kim_extensions_dialog.py:3609 src/bin/kim_extensions_dialog.py:4057
+#, fuzzy
+msgid "Images"
+msgstr "Imágenes"
+
+#: src/bin/kim_extensions_dialog.py:5365
+#, fuzzy
+msgid "Images with failed checks"
+msgstr "Imágenes con comprobaciones fallidas"
+
+#: src/bin/kim_extensions_dialog.py:5368
+#, fuzzy
+msgid "Images with limited coverage"
+msgstr "Imágenes con cobertura limitada"
+
+#: src/bin/kim_extensions_dialog.py:5364
+#, fuzzy
+msgid "Images with warnings"
+msgstr "Imágenes con advertencias"
+
+#: src/bin/kim_album_dialog.py:90
+#, fuzzy
+msgid "Include camera and lens"
+msgstr "Incluir cámara y objetivo"
+
+#: src/bin/kim_album_dialog.py:88
+#, fuzzy
+msgid "Include image capture date"
+msgstr "Incluir fecha de captura de la imagen"
+
+#: src/bin/kim_extensions_dialog.py:4007
+#, fuzzy
+msgid "Include limited diagnostic coverage"
+msgstr "Incluir cobertura de diagnóstico limitada"
+
+#: src/bin/kim_extensions_dialog.py:5350
+#, fuzzy
+msgid "Include selected corrections"
+msgstr "Incluir correcciones seleccionadas"
+
+#: src/bin/kim_extensions_dialog.py:1075
+#, fuzzy
+msgid "Incorrect extension"
+msgstr "Extensión incorrecta"
+
+#: src/bin/kim_extensions_dialog.py:309
+#, fuzzy, python-brace-format
+msgid "Incorrect extension; suggested suffix: .{suffix}"
+msgstr "Extensión incorrecta; sufijo sugerido: .{suffix}"
+
+#: src/bin/kim_health_inspection.py:353 src/bin/kim_health_inspection.py:422
+#, fuzzy
+msgid "Infinite looping."
+msgstr "Bucle infinito."
+
+#: src/bin/kim_extensions_dialog.py:978
+#, fuzzy
+msgid "Inspect adjacent XMP files and identify ambiguous image associations."
+msgstr "Inspecciona archivos XMP adyacentes e identifica asociaciones de imagen ambiguas."
+
+#: src/bin/kim_extensions_dialog.py:955
+#, fuzzy
+msgid ""
+"Inspect embedded ICC profile headers, tag boundaries and supported color-"
+"space interpretation."
+msgstr "Inspecciona cabeceras de perfiles ICC incrustados, límites de etiquetas e interpretación del espacio de color compatible."
+
+#: src/bin/kim_extensions_dialog.py:969
+#, fuzzy
+msgid "Inspect qualified JPEG gain maps and auxiliary references."
+msgstr "Inspecciona mapas de ganancia JPEG calificados y referencias auxiliares."
+
+#: src/bin/kim_extensions_dialog.py:973
+#, fuzzy
+msgid "Inspect qualified embedded Motion Photo video and component boundaries."
+msgstr "Inspecciona vídeo Motion Photo incrustado calificado y límites de componentes."
+
+#: src/bin/kim_extensions_dialog.py:988
+#, fuzzy
+msgid "Inspect supported animation markers and frame observations."
+msgstr "Inspecciona marcadores de animación compatibles y observaciones de fotogramas."
+
+#: src/bin/kim_extensions_dialog.py:965
+#, fuzzy
+msgid "Inspect supported embedded EXIF JPEG thumbnail references."
+msgstr "Inspecciona referencias de miniaturas JPEG EXIF incrustadas compatibles."
+
+#: src/bin/kim_extensions_dialog.py:1883
+#, fuzzy
+msgid "Inspect the selected images again using fresh observations."
+msgstr "Inspecciona de nuevo las imágenes seleccionadas usando observaciones recientes."
+
+#: src/bin/kim_extensions_dialog.py:2173 src/bin/kim_extensions_dialog.py:4055
+#, fuzzy
+msgid "Inspection"
+msgstr "Inspección"
+
+#: src/bin/kim_extensions_dialog.py:3511
+#, fuzzy
+msgid ""
+"Inspection cancelled. Completed results are retained. Corrections are "
+"unavailable."
+msgstr "Inspección cancelada. Se conservan los resultados completados. Las correcciones no están disponibles."
+
+#: src/bin/kim_extensions_dialog.py:3355
+#, fuzzy
+msgid "Inspection complete"
+msgstr "Inspección completada"
+
+#: src/bin/kim_dates_unified.py:1603
+#, fuzzy
+msgid "Inspection failed"
+msgstr "Inspección fallida"
+
+#: src/bin/kim_extensions_dialog.py:275 src/bin/kim_health_inspection.py:226
+#, fuzzy
+msgid "Inspection failure"
+msgstr "Fallo de inspección"
+
+#: src/bin/kim_extensions_dialog.py:3367
+#, fuzzy
+msgid "Inspection incomplete"
+msgstr "Inspección incompleta"
+
+#: src/bin/kim_extensions_dialog.py:2897
+#, fuzzy
+msgid "Inspection profile"
+msgstr "Perfil de inspección"
+
+#: src/bin/kim_extensions_dialog.py:1919
+#, fuzzy
+msgid "Inspection progress"
+msgstr "Progreso de la inspección"
+
+#: src/bin/kim_extensions_dialog.py:1840
+#, fuzzy
+msgid "Inspection:"
+msgstr "Inspección:"
+
+#: src/bin/kim_health_properties.py:68
+#, fuzzy
+msgid "Invalid EXIF orientation."
+msgstr "Orientación EXIF no válida."
+
+#: src/bin/kim_health_inspection.py:740
+#, fuzzy
+msgid "Invalid ICC header or profile size."
+msgstr "Cabecera ICC o tamaño de perfil no válido."
+
+#: src/bin/kim_health_properties.py:365
+#, fuzzy
+msgid "Invalid embedded thumbnail orientation declaration."
+msgstr "Declaración de orientación de miniatura incrustada no válida."
+
+#: src/bin/kim_health_properties.py:28
+#, fuzzy
+msgid "Invalid image dimensions."
+msgstr "Dimensiones de imagen no válidas."
+
+#: src/bin/kim_health_properties.py:59
+#, fuzzy
+msgid "Invalid primary EXIF property: "
+msgstr "Propiedad EXIF principal no válida: "
+
+#: src/bin/kim_extensions_dialog.py:1037
+#, fuzzy
+msgid "JPEG HDR content"
+msgstr "Contenido JPEG HDR"
+
+#: src/bin/kim_compress_core.py:1014
+#, fuzzy
+msgid "JPEG Huffman optimization:"
+msgstr "Optimización Huffman de JPEG:"
+
+#: src/bin/kim_extensions_dialog.py:1038
+#, fuzzy
+msgid "JPEG Motion Photo"
+msgstr "Motion Photo JPEG"
+
+#: src/bin/kim_health_formats.py:205
+#, fuzzy
+msgid "JPEG XL decoded geometry differs from its header."
+msgstr "La geometría decodificada de JPEG XL difiere de su cabecera."
+
+#: src/bin/kim_health_formats.py:233
+#, fuzzy
+msgid "JPEG XL decoder detected truncated image data. "
+msgstr "El decodificador JPEG XL detectó datos de imagen truncados. "
+
+#: src/bin/kim_health_formats.py:239
+#, fuzzy
+msgid "JPEG XL decoding could not be qualified: "
+msgstr "No se pudo calificar la decodificación de JPEG XL: "
+
+#: src/bin/kim_health_formats.py:222
+#, fuzzy
+msgid "JPEG XL decoding exceeded its inspection time limit."
+msgstr "La decodificación de JPEG XL superó su límite de tiempo de inspección."
+
+#: src/bin/kim_health_formats.py:190
+#, fuzzy
+msgid "JPEG XL image exceeds the pixel inspection limit."
+msgstr "La imagen JPEG XL supera el límite de inspección de píxeles."
+
+#: src/bin/kim_health_formats.py:212
+#, fuzzy
+msgid "JPEG XL reference decoding and decoded raster verification passed."
+msgstr "La decodificación de referencia JPEG XL y la verificación del ráster decodificado fueron correctas."
+
+#: src/bin/kim_health_formats.py:168
+#, fuzzy
+msgid "JPEG XL source exceeds the decoding inspection limit."
+msgstr "El origen JPEG XL supera el límite de inspección de decodificación."
+
+#: src/bin/kim_extensions_dialog.py:175
+#, fuzzy
+msgid "JPEG and supported auxiliary-container checks passed: "
+msgstr "Las comprobaciones de JPEG y contenedores auxiliares compatibles fueron correctas: "
+
+#: src/bin/kim_health_inspection.py:393
+#, fuzzy
+msgid ""
+"JPEG animation is not applicable; Motion Photo content is checked separately."
+msgstr "La animación JPEG no es aplicable; el contenido de Motion Photo se comprueba por separado."
+
+#: src/bin/kim_health_findings.py:328
+#, fuzzy
+msgid ""
+"JPEG application segments can contain vendor-specific information. The "
+"metadata validator does not recognize this segment. Its presence alone does "
+"not establish damage."
+msgstr "Los segmentos de aplicación JPEG pueden contener información específica del fabricante. El validador de metadatos no reconoce este segmento. Su presencia por sí sola no indica daño."
+
+#: src/bin/kim_extensions_dialog.py:1036
+#, fuzzy
+msgid "JPEG embedded previews"
+msgstr "Vistas previas incrustadas JPEG"
+
+#: src/bin/kim_compress_core.py:1013
+#, fuzzy
+msgid "JPEG encoding mode:"
+msgstr "Modo de codificación JPEG:"
+
+#: src/bin/kim_extensions_dialog.py:193
+#, fuzzy
+msgid "JPEG marker and scan boundaries checked."
+msgstr "Límites de marcadores y barridos JPEG comprobados."
+
+#: src/bin/kim_compress_core.py:1012
+#, fuzzy
+msgid "JPEG quality:"
+msgstr "Calidad JPEG:"
+
+#: src/kim_webexport.desktop.in:13
+#, fuzzy
+msgid "JPEG · Large (2048 px)"
+msgstr "JPEG · Grande (2048 px)"
+
+#: src/kim_webexport.desktop.in:18
+#, fuzzy
+msgid "JPEG · Medium (1200 px)"
+msgstr "JPEG · Mediano (1200 px)"
+
+#: src/kim_webexport.desktop.in:23
+#, fuzzy
+msgid "JPEG · Small (640 px)"
+msgstr "JPEG · Pequeño (640 px)"
+
+#: src/bin/kim_extensions_dialog.py:3792
+#, fuzzy
+msgid "JSON report (*.json)"
+msgstr "Informe JSON (*.json)"
+
+#: src/bin/kim_all:52
+#, fuzzy
+msgid "KIMng"
+msgstr "KIMng"
+
+#: src/bin/kim_extensions_dialog.py:1802
+#, fuzzy
+msgid "KIMng - Check image health"
+msgstr "KIMng - Comprobar integridad de imágenes"
+
+#: src/bin/kim_extensions_dialog.py:2439
+#, fuzzy
+msgid "KIMng - Choose image health checks"
+msgstr "KIMng - Elegir comprobaciones de integridad"
+
+#: src/bin/kim_compress.py:525
+#, fuzzy
+msgid "KIMng - Compress"
+msgstr "KIMng - Comprimir"
+
+#: src/kim_video_av1.desktop.in:7
+#, fuzzy
+msgid "KIMng - Convert Video: AV1"
+msgstr "KIMng - Convertir vídeo: AV1"
+
+#: src/kim_video_h264.desktop.in:7
+#, fuzzy
+msgid "KIMng - Convert Video: H.264"
+msgstr "KIMng - Convertir vídeo: H.264"
+
+#: src/kim_video_h265.desktop.in:7
+#, fuzzy
+msgid "KIMng - Convert Video: H.265"
+msgstr "KIMng - Convertir vídeo: H.265"
+
+#: src/kim_convertcompress.desktop.in:7
+#, fuzzy
+msgid "KIMng - Convert/Compress"
+msgstr "KIMng - Convertir/Comprimir"
+
+#: src/kim_createpublish.desktop.in:7
+#, fuzzy
+msgid "KIMng - Create/Publish"
+msgstr "KIMng - Crear/Publicar"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:7
+#, fuzzy
+msgid "KIMng - Crop/Resize/Rotate"
+msgstr "KIMng - Recortar/Redimensionar/Rotar"
+
+#: src/bin/kim_extensions_dialog.py:3570
+#, fuzzy
+msgid "KIMng - Image Health - Collection summary"
+msgstr "KIMng - Integridad de imágenes - Resumen de colección"
+
+#: src/bin/kim_extensions_dialog.py:3828
+#, fuzzy
+msgid "KIMng - Image Health - Report comparison"
+msgstr "KIMng - Integridad de imágenes - Comparación de informes"
+
+#: src/bin/kim_location_dialog.py:2863
+#, fuzzy
+msgid "KIMng - Location results"
+msgstr "KIMng - Resultados de ubicación"
+
+#: src/kim_locationgps.desktop.in:7
+#, fuzzy
+msgid "KIMng - Location/GPS"
+msgstr "KIMng - Ubicación/GPS"
+
+#: src/kim_metadataorganize.desktop.in:7
+#, fuzzy
+msgid "KIMng - Metadata/Organize"
+msgstr "KIMng - Metadatos/Organizar"
+
+#: src/kim_recipes.desktop.in:7
+#, fuzzy
+msgid "KIMng - Recipes"
+msgstr "KIMng - Recetas"
+
+#: src/bin/kim_location_dialog.py:502
+#, fuzzy
+msgid "KIMng - Reduce GPS accuracy"
+msgstr "KIMng - Reducir precisión GPS"
+
+#: src/kim_settingsabout.desktop.in:7
+#, fuzzy
+msgid "KIMng - Settings/About"
+msgstr "KIMng - Configuración/Acerca de"
+
+#: src/kim_video_utilities.desktop.in:7
+#, fuzzy
+msgid "KIMng - Video Utilities"
+msgstr "KIMng - Utilidades de vídeo"
+
+#: src/kim_webexport.desktop.in:7
+#, fuzzy
+msgid "KIMng - Web Export"
+msgstr "KIMng - Exportación web"
+
+#: src/bin/kim_ui.py:17
+#, fuzzy
+msgid ""
+"KIMng identifies formats from file content, not filename extensions. Search "
+"or filter the results to find specific images. Review Changes includes every "
+"extension mismatch, regardless of the current filter. Corrected copies keep "
+"the original image content. Original files are not overwritten. Unknown "
+"formats are not necessarily corrupt."
+msgstr "KIMng identifica los formatos a partir del contenido del archivo, no de la extensión. Busque o filtre los resultados para encontrar imágenes específicas. Revisar cambios incluye todas las extensiones no coincidentes, independientemente del filtro actual. Las copias corregidas conservan el contenido de imagen original. Los archivos originales no se sobrescriben. Los formatos desconocidos no están necesariamente dañados."
+
+#: src/bin/kim_ui.py:35
+#, fuzzy
+msgid ""
+"KIMng saves new files without replacing existing ones. If a filename is "
+"taken, it adds a number. The final name is checked again when saving."
+msgstr "KIMng guarda archivos nuevos sin reemplazar los existentes. Si un nombre de archivo está ocupado, añade un número. El nombre final se vuelve a comprobar al guardar."
+
+#: src/bin/kim_ui.py:36
+#, fuzzy
+msgid ""
+"KIMng uses Photoshop's saved composite when available, or ImageMagick's best-"
+"effort reconstruction. Complex layers and effects may look different. Your "
+"original PSD is never modified."
+msgstr "KIMng usa la composición guardada de Photoshop cuando está disponible, o la reconstrucción de mejor esfuerzo de ImageMagick. Las capas y efectos complejos pueden verse diferentes. Su PSD original nunca se modifica."
+
+#: src/bin/kim_compress.py:298 src/bin/kim_compress.py:471
+#: src/bin/kim_compress.py:476 src/bin/kim_compress.py:501
+#: src/bin/kim_compress.py:512 src/bin/kim_compress.py:572
+#: src/bin/kim_compress.py:618 src/bin/kim_compress.py:720
+#: src/bin/kim_compress.py:729 src/bin/kim_compress.py:749
+#, fuzzy
+msgid "KIMng – Compress"
+msgstr "KIMng – Comprimir"
+
+#: src/bin/kim_extensions_dialog.py:3997
+#, fuzzy
+msgid "KIMng – Image Health – Grouped findings"
+msgstr "KIMng – Integridad de imágenes – Hallazgos agrupados"
+
+#: src/bin/kim_contactsheet_dialog.py:74
+#, fuzzy
+msgid "Large"
+msgstr "Grande"
+
+#: src/bin/kim_health_findings.py:198
+#, fuzzy
+msgid "Large metadata arrays not inspected"
+msgstr "Matrices de metadatos grandes no inspeccionadas"
+
+#: src/kim_settingsabout.desktop.in:23
+#, fuzzy
+msgid "License"
+msgstr "Licencia"
+
+#: src/bin/kim_extensions_dialog.py:1661
+#, fuzzy
+msgid "Limited"
+msgstr "Limitado"
+
+#: src/bin/kim_extensions_dialog.py:271 src/bin/kim_extensions_dialog.py:1066
+#: src/bin/kim_extensions_dialog.py:1076
+#, fuzzy
+msgid "Limited checks"
+msgstr "Comprobaciones limitadas"
+
+#: src/bin/kim_extensions_dialog.py:3613 src/bin/kim_extensions_dialog.py:4039
+#, fuzzy
+msgid "Limited coverage"
+msgstr "Cobertura limitada"
+
+#: src/bin/kim_extensions_dialog.py:3275
+#, fuzzy
+msgid "Limited diagnostic coverage"
+msgstr "Cobertura de diagnóstico limitada"
+
+#: src/bin/kim_extensions_dialog.py:4733 src/bin/kim_extensions_dialog.py:4784
+#, fuzzy
+msgid "Loading preview…"
+msgstr "Cargando vista previa…"
+
+#: src/bin/kim_compress_core.py:219
+#, fuzzy
+msgid "Maximum"
+msgstr "Máximo"
+
+#: src/bin/kim_contactsheet_dialog.py:74
+#, fuzzy
+msgid "Medium"
+msgstr "Mediano"
+
+#: src/bin/kim_extensions_dialog.py:5152
+#, fuzzy
+msgid "Metadata"
+msgstr "Metadatos"
+
+#: src/bin/kim_extensions_dialog.py:1084
+#, fuzzy
+msgid "Metadata advisory"
+msgstr "Aviso de metadatos"
+
+#: src/bin/kim_health_findings.py:25 src/bin/kim_health_findings.py:185
+#, fuzzy
+msgid "Metadata alignment"
+msgstr "Alineación de metadatos"
+
+#: src/bin/kim_extensions_dialog.py:2596
+#, fuzzy
+msgid "Metadata and embedded content"
+msgstr "Metadatos y contenido incrustado"
+
+#: src/bin/kim_health_findings.py:187
+#, fuzzy
+msgid ""
+"Metadata fields use odd byte offsets. This is an alignment conformance issue."
+msgstr "Los campos de metadatos usan desplazamientos de bytes impares. Este es un problema de conformidad de alineación."
+
+#: src/bin/kim_extensions_dialog.py:1045
+#, fuzzy
+msgid "Metadata profile"
+msgstr "Perfil de metadatos"
+
+#: src/bin/kim_extensions_dialog.py:2507
+#, fuzzy
+msgid "Metadata quality"
+msgstr "Calidad de metadatos"
+
+#: src/bin/kim_health_findings.py:46
+#, fuzzy
+msgid "Metadata tag ordering"
+msgstr "Orden de etiquetas de metadatos"
+
+#: src/bin/kim_health_inspection.py:1037
+#, fuzzy
+msgid "Metadata validation exceeded its time limit."
+msgstr "La validación de metadatos superó su límite de tiempo."
+
+#: src/bin/kim_health_inspection.py:1008
+#, fuzzy
+msgid "Metadata validator returned an unsuccessful result."
+msgstr "El validador de metadatos devolvió un resultado fallido."
+
+#: src/bin/kim_health_inspection.py:1023
+#, fuzzy
+msgid "Metadata was inspected, but complete validation was not established."
+msgstr "Se inspeccionaron los metadatos, pero no se estableció la validación completa."
+
+#: src/bin/kim_health_findings.py:158
+#, fuzzy
+msgid "Missing XMP packet wrapper"
+msgstr "Falta el contenedor del paquete XMP"
+
+#: src/bin/kim_health_findings.py:89
+#, fuzzy
+msgid "Missing metadata declarations"
+msgstr "Faltan declaraciones de metadatos"
+
+#: src/bin/kim_health_sidecars.py:255
+#, fuzzy
+msgid "Multiple same-stem XMP sidecars found."
+msgstr "Se encontraron varios archivos XMP complementarios con el mismo nombre base."
+
+#: src/bin/kim_health_formats.py:406
+#, fuzzy, python-brace-format
+msgid "Native HEIF/AVIF raster decoding passed for {count} image record(s)."
+msgstr "La decodificación ráster nativa HEIF/AVIF fue correcta para {count} registro(s) de imagen."
+
+#: src/bin/kim_health_formats.py:319
+#, fuzzy
+msgid "Native decoder rejected the image."
+msgstr "El decodificador nativo rechazó la imagen."
+
+#: src/bin/kim_health_formats.py:363
+#, fuzzy
+msgid "Native image decoding passed."
+msgstr "La decodificación de imagen nativa fue correcta."
+
+#: src/bin/kim_health_formats.py:365
+#, fuzzy
+msgid "Native image headers read successfully."
+msgstr "Las cabeceras de imagen nativas se leyeron correctamente."
+
+#: src/bin/kim_health_formats.py:375
+#, fuzzy
+msgid "Native inspection exceeded its time limit."
+msgstr "La inspección nativa superó su límite de tiempo."
+
+#: src/bin/kim_compress_core.py:1010
+#, fuzzy
+msgid "No"
+msgstr "No"
+
+#: src/bin/kim_health_inspection.py:242
+#, fuzzy
+msgid "No EXIF JPEG thumbnail."
+msgstr "No hay miniatura JPEG EXIF."
+
+#: src/bin/kim_extensions_dialog.py:78
+#, fuzzy
+msgid "No HDR auxiliary representation detected."
+msgstr "No se detectó representación auxiliar HDR."
+
+#: src/bin/kim_extensions_dialog.py:65
+#, fuzzy
+msgid "No HDR gain map in the qualified container."
+msgstr "No hay mapa de ganancia HDR en el contenedor calificado."
+
+#: src/bin/kim_extensions_dialog.py:83
+#, fuzzy
+msgid "No Motion Photo representation detected."
+msgstr "No se detectó representación de Motion Photo."
+
+#: src/bin/kim_extensions_dialog.py:72
+#, fuzzy
+msgid "No Motion Photo video in the qualified container."
+msgstr "No hay vídeo Motion Photo en el contenedor calificado."
+
+#: src/bin/kim_health_sidecars.py:183
+#, fuzzy
+msgid "No RDF metadata container found."
+msgstr "No se encontró contenedor de metadatos RDF."
+
+#: src/bin/kim_health_sidecars.py:247
+#, fuzzy
+msgid "No adjacent same-stem XMP sidecar found."
+msgstr "No se encontró ningún archivo XMP complementario adyacente con el mismo nombre base."
+
+#: src/bin/kim_health_inspection.py:387
+#, fuzzy
+msgid "No animation markers in the qualified container."
+msgstr "No hay marcadores de animación en el contenedor calificado."
+
+#: src/bin/kim_action_dialog.py:3303
+#, fuzzy
+msgid "No change (0°)"
+msgstr "Sin cambios (0°)"
+
+#: src/bin/kim_health_inspection.py:732
+#, fuzzy
+msgid "No embedded ICC profile reported by the qualified extractor."
+msgstr "El extractor calificado no informó ningún perfil ICC incrustado."
+
+#: src/bin/kim_health_inspection.py:420
+#, fuzzy
+msgid "No explicit repeat declaration."
+msgstr "No hay declaración explícita de repetición."
+
+#: src/bin/kim_extensions_dialog.py:2787
+#, fuzzy
+msgid "No metadata profiles available."
+msgstr "No hay perfiles de metadatos disponibles."
+
+#: src/bin/kim_extensions_dialog.py:2149 src/bin/kim_extensions_dialog.py:3390
+#: src/bin/kim_extensions_dialog.py:4452
+#, fuzzy
+msgid "No preview"
+msgstr "Sin vista previa"
+
+#: src/bin/kim_extensions_dialog.py:1074 src/bin/kim_extensions_dialog.py:1085
+#: src/bin/kim_extensions_dialog.py:1931 src/bin/kim_extensions_dialog.py:3269
+#, fuzzy
+msgid "No problems detected"
+msgstr "No se detectaron problemas"
+
+#: src/bin/kim_health_inspection.py:351
+#, fuzzy
+msgid "No repeat declaration."
+msgstr "No hay declaración de repetición."
+
+#: src/bin/kim_extensions_dialog.py:3752
+#, fuzzy
+msgid "No saved inspection results reused."
+msgstr "No se reutilizaron resultados de inspección guardados."
+
+#: src/bin/kim_album_dialog.py:77
+#, fuzzy
+msgid "None"
+msgstr "Ninguno"
+
+#: src/bin/kim_health_findings.py:119
+#, fuzzy
+msgid "Nonstandard image dimension declarations"
+msgstr "Declaraciones de dimensiones de imagen no estándar"
+
+#: src/bin/kim_health_findings.py:68
+#, fuzzy
+msgid "Nonstandard metadata field types"
+msgstr "Tipos de campos de metadatos no estándar"
+
+#: src/bin/kim_health_findings.py:172
+#, fuzzy
+msgid "Nonstandard metadata tags"
+msgstr "Etiquetas de metadatos no estándar"
+
+#: src/bin/kim_extensions_dialog.py:284
+#, fuzzy
+msgid "Not a regular file"
+msgstr "No es un archivo regular"
+
+#: src/bin/kim_health_sidecars.py:99
+#, fuzzy
+msgid "Not a regular sidecar file: "
+msgstr "No es un archivo complementario regular: "
+
+#: src/bin/kim_extensions_dialog.py:1062 src/bin/kim_extensions_dialog.py:1073
+#, fuzzy
+msgid "Not applicable"
+msgstr "No aplicable"
+
+#: src/bin/kim_extensions_dialog.py:1067
+#, fuzzy
+msgid "Not checked"
+msgstr "No comprobado"
+
+#: src/bin/kim_extensions_dialog.py:1936 src/bin/kim_extensions_dialog.py:3274
+#, fuzzy
+msgid "Not fully checked"
+msgstr "No comprobado por completo"
+
+#: src/bin/kim_extensions_dialog.py:5367
+#, fuzzy
+msgid "Not fully checked images"
+msgstr "Imágenes no comprobadas por completo"
+
+#: src/bin/kim_extensions_dialog.py:1061
+#, fuzzy
+msgid "Not present"
+msgstr "No presente"
+
+#: src/bin/kim_health_inspection.py:399
+#, fuzzy
+msgid "One GIF frame observed."
+msgstr "Se observó un fotograma GIF."
+
+#: src/bin/kim_health_findings.py:91
+#, fuzzy
+msgid ""
+"One or more metadata fields required by the format specification were not "
+"found. See the technical diagnostics for the specific declarations."
+msgstr "No se encontraron uno o más campos de metadatos exigidos por la especificación del formato. Consulte los diagnósticos técnicos para ver las declaraciones específicas."
+
+#: src/bin/kim_health_findings.py:70
+#, fuzzy
+msgid ""
+"One or more metadata fields use a data type different from the "
+"specification. Their interpretation may vary between applications."
+msgstr "Uno o más campos de metadatos usan un tipo de datos distinto al de la especificación. Su interpretación puede variar entre aplicaciones."
+
+#: src/bin/kim_extensions_dialog.py:5189 src/bin/kim_extensions_dialog.py:5416
+#, fuzzy
+msgid "Open image"
+msgstr "Abrir imagen"
+
+#: src/bin/kim_ui.py:32
+#, fuzzy
+msgid "Optimize JPEG Huffman Coding"
+msgstr "Optimizar codificación Huffman de JPEG"
+
+#: src/bin/kim_ui.py:35
+#, fuzzy
+msgid "Output Filename / Location"
+msgstr "Nombre de archivo / Ubicación de salida"
+
+#: src/bin/kim_compress_review.py:223
+#, fuzzy
+msgid "Overwrite originals (confirmation required)"
+msgstr "Sobrescribir originales (requiere confirmación)"
+
+#: src/kim_webexport.desktop.in:28
+#, fuzzy
+msgid "PNG · Large (2048 px)"
+msgstr "PNG · Grande (2048 px)"
+
+#: src/kim_webexport.desktop.in:33
+#, fuzzy
+msgid "PNG · Medium (1200 px)"
+msgstr "PNG · Mediano (1200 px)"
+
+#: src/kim_webexport.desktop.in:38
+#, fuzzy
+msgid "PNG · Small (640 px)"
+msgstr "PNG · Pequeño (640 px)"
+
+#: src/bin/kim_ui.py:36
+#, fuzzy
+msgid "PSD Compatibility"
+msgstr "Compatibilidad PSD"
+
+#: src/bin/kim_extensions_dialog.py:2713
+#, fuzzy
+msgid ""
+"Partially checked items are required preliminary checks. Click one to "
+"include it as an independent inspection result."
+msgstr "Los elementos comprobados parcialmente son comprobaciones preliminares obligatorias. Haga clic en uno para incluirlo como resultado de inspección independiente."
+
+#: src/bin/kim_extensions_dialog.py:270 src/bin/kim_extensions_dialog.py:1060
+#: src/bin/kim_extensions_dialog.py:1072
+#, fuzzy
+msgid "Passed"
+msgstr "Correcto"
+
+#: src/bin/kim_extensions_dialog.py:1895
+#, fuzzy
+msgid ""
+"Passed means the selected qualified checks passed. Unsupported "
+"representations remain limited. Auxiliary validation covers qualified JPEG "
+"representations. Other formats and unsupported checks remain limited."
+msgstr "Correcto significa que las comprobaciones calificadas seleccionadas fueron correctas. Las representaciones no compatibles siguen limitadas. La validación auxiliar cubre representaciones JPEG calificadas. Otros formatos y comprobaciones no compatibles siguen limitados."
+
+#: src/bin/kim_extensions_dialog.py:3744
+#, fuzzy
+msgid "Persistent cache disabled."
+msgstr "Caché persistente deshabilitada."
+
+#: src/bin/kim_extensions_dialog.py:2521
+#, fuzzy
+msgid "Photographic RAW inspection"
+msgstr "Inspección RAW fotográfica"
+
+#: src/bin/kim_health_properties.py:133
+#, fuzzy
+msgid ""
+"Positive image geometry established. No primary EXIF property declarations "
+"returned."
+msgstr "Se estableció geometría de imagen positiva. No se devolvieron declaraciones de propiedades EXIF principales."
+
+#: src/bin/kim_health_findings.py:144
+#, fuzzy
+msgid "Possible camera metadata offset problems"
+msgstr "Posibles problemas de desplazamiento en metadatos de cámara"
+
+#: src/bin/kim_extensions_dialog.py:4701 src/bin/kim_extensions_dialog.py:4774
+#: src/bin/kim_extensions_dialog.py:4785
+#, fuzzy
+msgid "Preview unavailable"
+msgstr "Vista previa no disponible"
+
+#: src/bin/kim_extensions_dialog.py:3835
+#, fuzzy
+msgid ""
+"Previous: {previous:,} images · Current: {current:,} images · In both: "
+"{common:,} images · Changes: {changes:,}"
+msgstr "Anterior: {previous:,} imágenes · Actual: {current:,} imágenes · En ambos: {common:,} imágenes · Cambios: {changes:,}"
+
+#: src/bin/kim_extensions_dialog.py:167
+#, fuzzy
+msgid ""
+"Primary JPEG boundaries checked. Auxiliary representation not fully "
+"qualified: "
+msgstr "Límites JPEG principales comprobados. Representación auxiliar no completamente calificada: "
+
+#: src/bin/kim_health_properties.py:126
+#, fuzzy
+msgid ""
+"Primary JPEG dimensions and available EXIF property declarations are "
+"consistent."
+msgstr "Las dimensiones JPEG principales y las declaraciones de propiedades EXIF disponibles son coherentes."
+
+#: src/bin/kim_health_inspection.py:657
+#, fuzzy
+msgid ""
+"Primary JPEG raster decoded successfully. Auxiliary content is reported "
+"separately."
+msgstr "El ráster JPEG principal se decodificó correctamente. El contenido auxiliar se informa por separado."
+
+#: src/bin/kim_health_properties.py:387
+#, fuzzy
+msgid ""
+"Primary image and embedded thumbnail have different orientation "
+"declarations. The thumbnail may have been independently rotated."
+msgstr "La imagen principal y la miniatura incrustada tienen declaraciones de orientación diferentes. Es posible que la miniatura se haya rotado de forma independiente."
+
+#: src/bin/kim_extensions_dialog.py:3258
+#, fuzzy
+msgid "Problems and warnings"
+msgstr "Problemas y advertencias"
+
+#: src/bin/kim_extensions_dialog.py:3615
+#, fuzzy
+msgid "Processing time (s)"
+msgstr "Tiempo de procesamiento (s)"
+
+#: src/bin/kim_extensions_dialog.py:3705
+#, fuzzy
+msgid "Processing time by inspection:"
+msgstr "Tiempo de procesamiento por inspección:"
+
+#: src/bin/kim_extensions_dialog.py:1214
+#, fuzzy
+msgid "Profile inspection unavailable."
+msgstr "Inspección de perfil no disponible."
+
+#: src/bin/kim_extensions_dialog.py:2886
+#, fuzzy
+msgid "Profile name:"
+msgstr "Nombre del perfil:"
+
+#: src/bin/kim_extensions_dialog.py:2692
+#, fuzzy
+msgid "Profile:"
+msgstr "Perfil:"
+
+#: src/bin/kim_compress_core.py:1008
+#, fuzzy
+msgid "Progressive"
+msgstr "Progresivo"
+
+#: src/bin/kim_ui.py:31
+#, fuzzy
+msgid "Progressive JPEG"
+msgstr "JPEG progresivo"
+
+#: src/bin/kim_extensions_dialog.py:693
+#, fuzzy
+msgid "Proposed"
+msgstr "Propuesto"
+
+#: src/bin/kim_health_formats.py:106
+#, fuzzy
+msgid "Qualified GIF blocks, extensions and trailer boundaries passed."
+msgstr "Los bloques, extensiones y límites de cierre GIF calificados fueron correctos."
+
+#: src/bin/kim_health_formats.py:119
+#, fuzzy
+msgid "Qualified ISO-BMFF container and image payload references passed."
+msgstr "El contenedor ISO-BMFF calificado y las referencias de carga de imagen fueron correctos."
+
+#: src/bin/kim_health_formats.py:179
+#, fuzzy
+msgid "Qualified JPEG XL geometry is unavailable."
+msgstr "La geometría JPEG XL calificada no está disponible."
+
+#: src/bin/kim_health_formats.py:82
+#, fuzzy
+msgid "Qualified TIFF directories and image payload references passed."
+msgstr "Los directorios TIFF calificados y las referencias de carga de imagen fueron correctos."
+
+#: src/bin/kim_extensions_dialog.py:2499
+#, fuzzy
+msgid "Quick integrity check"
+msgstr "Comprobación rápida de integridad"
+
+#: src/bin/kim_extensions_dialog.py:2503
+#, fuzzy
+msgid "Raster integrity"
+msgstr "Integridad del ráster"
+
+#: src/bin/kim_extensions_dialog.py:786 src/bin/kim_extensions_dialog.py:794
+#, fuzzy
+msgid "Ready"
+msgstr "Listo"
+
+#: src/bin/kim_extensions_dialog.py:1875 src/bin/kim_extensions_dialog.py:5194
+#, fuzzy
+msgid "Recheck"
+msgstr "Volver a comprobar"
+
+#: src/bin/kim_extensions_dialog.py:5358
+#, fuzzy
+msgid "Recheck by result"
+msgstr "Volver a comprobar por resultado"
+
+#: src/bin/kim_extensions_dialog.py:5346
+#, fuzzy
+msgid "Recheck selected images"
+msgstr "Volver a comprobar imágenes seleccionadas"
+
+#: src/kim_recipes.desktop.in:18
+#, fuzzy
+msgid "Recipe editor…"
+msgstr "Editor de recetas…"
+
+#: src/bin/kim_compress_core.py:222
+#, fuzzy
+msgid "Recommended"
+msgstr "Recomendado"
+
+#: src/kim_locationgps.desktop.in:28
+#, fuzzy
+msgid "Reduce exact GPS location…"
+msgstr "Reducir precisión GPS exacta…"
+
+#: src/bin/kim_ui.py:34
+#, fuzzy
+msgid "Remove All Metadata"
+msgstr "Eliminar todos los metadatos"
+
+#: src/kim_locationgps.desktop.in:23
+#, fuzzy
+msgid "Remove GPS metadata…"
+msgstr "Eliminar metadatos GPS…"
+
+#: src/kim_video_utilities.desktop.in:28
+#, fuzzy
+msgid "Remove audio (copy video)"
+msgstr "Eliminar audio (copiar vídeo)"
+
+#: src/kim_metadataorganize.desktop.in:28
+#, fuzzy
+msgid "Remove metadata…"
+msgstr "Eliminar metadatos…"
+
+#: src/bin/kim_ui.py:34
+#, fuzzy
+msgid ""
+"Removes embedded information such as camera details, dates, GPS, copyright "
+"and color profiles. Use the more specific removal options if you want to "
+"keep other information."
+msgstr "Elimina información incrustada como detalles de la cámara, fechas, GPS, derechos de autor y perfiles de color. Use las opciones de eliminación más específicas si desea conservar otra información."
+
+#: src/kim_metadataorganize.desktop.in:56
+#, fuzzy
+msgid "Rename images…"
+msgstr "Renombrar imágenes…"
+
+#: src/bin/kim_extensions_dialog.py:2905
+#, fuzzy
+msgid "Replace saved checks"
+msgstr "Reemplazar comprobaciones guardadas"
+
+#: src/bin/kim_extensions_dialog.py:2906
+#, fuzzy, python-brace-format
+msgid "Replace the saved profile named {name}?"
+msgstr "¿Reemplazar el perfil guardado llamado {name}?"
+
+#: src/bin/kim_dates_unified.py:1572
+#, fuzzy
+msgid "Replacement mode: review every Replace action above."
+msgstr "Modo de reemplazo: revise cada acción de reemplazo anterior."
+
+#: src/bin/kim_extensions_dialog.py:5021
+#, fuzzy
+msgid "Report saved to:"
+msgstr "Informe guardado en:"
+
+#: src/bin/kim_extensions_dialog.py:2613 src/bin/kim_extensions_dialog.py:2615
+#, fuzzy
+msgid "Required"
+msgstr "Obligatorio"
+
+#: src/bin/kim_health_inspection.py:1047
+#, fuzzy
+msgid "Required metadata observations are unavailable."
+msgstr "Las observaciones de metadatos obligatorias no están disponibles."
+
+#: src/bin/kim_ui.py:28
+#, fuzzy
+msgid "Reset from Settings"
+msgstr "Restablecer desde Configuración"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:28
+#, fuzzy
+msgid "Resize custom…"
+msgstr "Redimensionar personalizado…"
+
+#: src/bin/kim_ui.py:33
+#, fuzzy
+msgid "Resize to Fit / Exact Dimensions"
+msgstr "Ajustar tamaño / Dimensiones exactas"
+
+#: src/bin/kim_ui.py:33
+#, fuzzy
+msgid ""
+"Resize to Fit keeps the original proportions within your chosen dimensions. "
+"Exact Dimensions forces the specified width and height, which can stretch "
+"the image."
+msgstr "Ajustar tamaño mantiene las proporciones originales dentro de las dimensiones elegidas. Dimensiones exactas fuerza la anchura y altura especificadas, lo que puede deformar la imagen."
+
+#: src/kim_cropresizerotateflipflop.desktop.in:23
+#, fuzzy
+msgid "Resize to fit 1024 × 1024"
+msgstr "Ajustar a 1024 × 1024"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:18
+#, fuzzy
+msgid "Resize to fit 1280 × 1280"
+msgstr "Ajustar a 1280 × 1280"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:13
+#, fuzzy
+msgid "Resize to fit 1600 × 1600"
+msgstr "Ajustar a 1600 × 1600"
+
+#: src/bin/kim_extensions_dialog.py:2173
+#, fuzzy
+msgid "Result"
+msgstr "Resultado"
+
+#: src/bin/kim_extensions_dialog.py:3952
+#, fuzzy
+msgid ""
+"Reuse qualified structural and decoding results during subsequent "
+"inspections. Metadata and sidecars are always checked separately."
+msgstr "Reutiliza los resultados estructurales y de decodificación calificados en inspecciones posteriores. Los metadatos y archivos complementarios se comprueban siempre por separado."
+
+#: src/bin/kim_extensions_dialog.py:3939
+#, fuzzy
+msgid "Reuse saved inspection results"
+msgstr "Reutilizar resultados de inspección guardados"
+
+#: src/bin/kim_extensions_dialog.py:754
+#, fuzzy
+msgid "Review Changes"
+msgstr "Revisar cambios"
+
+#: src/bin/kim_extensions_dialog.py:5559
+#, fuzzy
+msgid "Review corrections"
+msgstr "Revisar correcciones"
+
+#: src/bin/kim_extensions_dialog.py:3198
+#, fuzzy
+msgid "Review corrections ({count:,})…"
+msgstr "Revisar correcciones ({count:,})…"
+
+#: src/bin/kim_extensions_dialog.py:2296
+#, fuzzy
+msgid "Review corrections…"
+msgstr "Revisar correcciones…"
+
+#: src/bin/kim_action_dialog.py:3238 src/bin/kim_action_dialog.py:3316
+#, fuzzy
+msgid "Rotate 180°"
+msgstr "Rotar 180°"
+
+#: src/bin/kim_action_dialog.py:3237 src/bin/kim_action_dialog.py:3312
+#, fuzzy
+msgid "Rotate 90° clockwise"
+msgstr "Rotar 90° en sentido horario"
+
+#: src/bin/kim_action_dialog.py:3236 src/bin/kim_action_dialog.py:3314
+#, fuzzy
+msgid "Rotate 90° counterclockwise"
+msgstr "Rotar 90° en sentido antihorario"
+
+#: src/kim_cropresizerotateflipflop.desktop.in:58
+#, fuzzy
+msgid "Rotate custom…"
+msgstr "Rotar personalizado…"
+
+#: src/bin/kim_action_dialog.py:3321
+#, fuzzy, python-brace-format
+msgid "Rotate {deg}° clockwise"
+msgstr "Rotar {deg}° en sentido horario"
+
+#: src/bin/kim_action_dialog.py:3320
+#, fuzzy, python-brace-format
+msgid "Rotate {deg}° counterclockwise"
+msgstr "Rotar {deg}° en sentido antihorario"
+
+#: src/bin/kim_action_dialog.py:3323
+#, fuzzy, python-brace-format
+msgid "Rotate {val}°"
+msgstr "Rotar {val}°"
+
+#: src/kim_recipes.desktop.in:13
+#, fuzzy
+msgid "Run a recipe…"
+msgstr "Ejecutar una receta…"
+
+#: src/bin/kim_extensions_dialog.py:2576
+#, fuzzy
+msgid "Save as…"
+msgstr "Guardar como…"
+
+#: src/bin/kim_extensions_dialog.py:2885
+#, fuzzy
+msgid "Save custom checks"
+msgstr "Guardar comprobaciones personalizadas"
+
+#: src/bin/kim_extensions_dialog.py:2569
+#, fuzzy
+msgid "Saved checks:"
+msgstr "Comprobaciones guardadas:"
+
+#: src/bin/kim_ui.py:31
+#, fuzzy
+msgid ""
+"Saves JPEG images in multiple passes, so a partially downloaded image can "
+"appear before the full file arrives. It does not change image dimensions or "
+"the selected quality. File size may change slightly."
+msgstr "Guarda imágenes JPEG en varias pasadas, para que una imagen parcialmente descargada pueda aparecer antes de que llegue el archivo completo. No cambia las dimensiones ni la calidad seleccionada. El tamaño del archivo puede variar ligeramente."
+
+#: src/bin/kim_extensions_dialog.py:1978
+#, fuzzy
+msgid "Search filenames or paths…"
+msgstr "Buscar nombres de archivo o rutas…"
+
+#: src/bin/kim_extensions_dialog.py:4026
+#, fuzzy
+msgid "Search findings or affected images…"
+msgstr "Buscar hallazgos o imágenes afectadas…"
+
+#: src/bin/kim_health_inspection.py:173
+#, fuzzy
+msgid "Select a regular file without a symlink"
+msgstr "Seleccione un archivo regular sin enlace simbólico"
+
+#: src/bin/kim_extensions_dialog.py:4084
+#, fuzzy
+msgid "Select affected images"
+msgstr "Seleccionar imágenes afectadas"
+
+#: src/bin/kim_extensions_dialog.py:2458
+#, fuzzy
+msgid "Select all"
+msgstr "Seleccionar todo"
+
+#: src/bin/kim_extensions_dialog.py:46
+#, fuzzy
+msgid "Select an ordinary file with no symlinks or hardlink aliases"
+msgstr "Seleccione un archivo ordinario sin enlaces simbólicos ni alias de enlace duro"
+
+#: src/bin/kim_extensions_dialog.py:5444
+#, fuzzy
+msgid "Select exactly two images to compare metadata."
+msgstr "Seleccione exactamente dos imágenes para comparar metadatos."
+
+#: src/bin/kim_extensions_dialog.py:930
+#, fuzzy
+msgid "Select images or a folder in Dolphin."
+msgstr "Seleccione imágenes o una carpeta en Dolphin."
+
+#: src/bin/kim_extensions_dialog.py:3790
+#, fuzzy
+msgid "Select previous image health report"
+msgstr "Seleccionar informe anterior de integridad de imagen"
+
+#: src/bin/kim_extensions_dialog.py:2448
+#, fuzzy
+msgid ""
+"Select the inspections you want to perform. Required checks are included "
+"automatically."
+msgstr "Seleccione las inspecciones que desea realizar. Las comprobaciones obligatorias se incluyen automáticamente."
+
+#: src/bin/kim_extensions_dialog.py:3060
+#, fuzzy
+msgid "Selected checks: "
+msgstr "Comprobaciones seleccionadas: "
+
+#: src/bin/kim_extensions_dialog.py:2222
+#, fuzzy
+msgid "Selected inspection findings"
+msgstr "Hallazgos de inspección seleccionados"
+
+#: src/kim_metadataorganize.desktop.in:38
+#, fuzzy
+msgid "Set creator/copyright/usage…"
+msgstr "Establecer creador/derechos de autor/uso…"
+
+#: src/bin/kim_dates_unified.py:1424
+#, fuzzy
+msgid "Set dates"
+msgstr "Establecer fechas"
+
+#: src/kim_metadataorganize.desktop.in:61
+#, fuzzy
+msgid "Set dates…"
+msgstr "Establecer fechas…"
+
+#: src/kim_settingsabout.desktop.in:13
+#, fuzzy
+msgid "Settings…"
+msgstr "Configuración…"
+
+#: src/bin/kim_extensions_dialog.py:4054
+#, fuzzy
+msgid "Severity"
+msgstr "Gravedad"
+
+#: src/bin/kim_extensions_dialog.py:5190 src/bin/kim_extensions_dialog.py:5421
+#, fuzzy
+msgid "Show in Dolphin"
+msgstr "Mostrar en Dolphin"
+
+#: src/bin/kim_extensions_dialog.py:1959
+#, fuzzy
+msgid "Show matching inspection results"
+msgstr "Mostrar resultados de inspección coincidentes"
+
+#: src/bin/kim_extensions_dialog.py:2209 src/bin/kim_extensions_dialog.py:4012
+#, fuzzy
+msgid "Show technical diagnostics"
+msgstr "Mostrar diagnósticos técnicos"
+
+#: src/bin/kim_extensions_dialog.py:1983
+#, fuzzy
+msgid "Show:"
+msgstr "Mostrar:"
+
+#: src/bin/kim_health_sidecars.py:105
+#, fuzzy
+msgid "Sidecar exceeds the 8 MiB inspection limit: "
+msgstr "El archivo complementario supera el límite de inspección de 8 MiB: "
+
+#: src/bin/kim_action_dialog.py:3243
+#, fuzzy
+msgid "Skip"
+msgstr "Omitir"
+
+#: src/bin/kim_action_dialog.py:3303
+#, fuzzy
+msgid "Skipped"
+msgstr "Omitido"
+
+#: src/bin/kim_compress_core.py:125
+#, fuzzy
+msgid "Skipped files:"
+msgstr "Archivos omitidos:"
+
+#: src/bin/kim_contactsheet_dialog.py:73
+#, fuzzy
+msgid "Small"
+msgstr "Pequeño"
+
+#: src/bin/kim_health_findings.py:48
+#, fuzzy
+msgid ""
+"Some metadata directory entries are stored outside their expected sequence. "
+"The issue concerns metadata conformance and may affect compatibility with "
+"stricter readers."
+msgstr "Algunas entradas del directorio de metadatos están almacenadas fuera de su secuencia esperada. El problema afecta a la conformidad de metadatos y puede influir en la compatibilidad con lectores más estrictos."
+
+#: src/bin/kim_health_findings.py:27
+#, fuzzy
+msgid ""
+"Some metadata fields are stored at odd byte offsets. Stricter metadata "
+"readers may object to this representation. This does not by itself establish "
+"damaged image data."
+msgstr "Algunos campos de metadatos están almacenados en desplazamientos de bytes impares. Lectores de metadatos más estrictos pueden objetar esta representación. Esto no indica por sí solo datos de imagen dañados."
+
+#: src/bin/kim_extensions_dialog.py:337
+#, fuzzy
+msgid "Source changed before inspection"
+msgstr "El origen cambió antes de la inspección"
+
+#: src/bin/kim_extensions_dialog.py:304 src/bin/kim_extensions_dialog.py:364
+#: src/bin/kim_health_inspection.py:188
+#, fuzzy
+msgid "Source changed during inspection"
+msgstr "El origen cambió durante la inspección"
+
+#: src/bin/kim_extensions_dialog.py:1204
+#, fuzzy
+msgid "Source changed during profile inspection."
+msgstr "El origen cambió durante la inspección del perfil."
+
+#: src/bin/kim_health_inspection.py:710 src/bin/kim_health_inspection.py:850
+#, fuzzy
+msgid "Source changed since inspection."
+msgstr "El origen cambió desde la inspección."
+
+#: src/bin/kim_health_inspection.py:515 src/bin/kim_health_inspection.py:559
+#, fuzzy
+msgid "Source changed since preliminary inspection."
+msgstr "El origen cambió desde la inspección preliminar."
+
+#: src/bin/kim_health_inspection.py:845
+#, fuzzy
+msgid "Source did not qualify for metadata validation."
+msgstr "El origen no calificó para la validación de metadatos."
+
+#: src/bin/kim_health_inspection.py:705
+#, fuzzy
+msgid "Source did not qualify for profile inspection."
+msgstr "El origen no calificó para la inspección de perfil."
+
+#: src/bin/kim_extensions_dialog.py:694
+#, fuzzy
+msgid "Source directory"
+msgstr "Directorio de origen"
+
+#: src/bin/kim_health_formats.py:274
+#, fuzzy
+msgid "Source exceeds the 256 MiB native inspection limit."
+msgstr "El origen supera el límite de inspección nativa de 256 MiB."
+
+#: src/bin/kim_compress_core.py:1001
+#, fuzzy
+msgid "Starting preset:"
+msgstr "Preajuste inicial:"
+
+#: src/bin/kim_extensions_dialog.py:696 src/bin/kim_extensions_dialog.py:1554
+#, fuzzy
+msgid "Status"
+msgstr "Estado"
+
+#: src/bin/kim_extensions_dialog.py:4637
+#, fuzzy
+msgid "Suggested filename: "
+msgstr "Nombre de archivo sugerido: "
+
+#: src/bin/kim_extensions_dialog.py:1558
+#, fuzzy
+msgid "Suggested suffix"
+msgstr "Sufijo sugerido"
+
+#: src/bin/kim_extensions_dialog.py:70
+#, fuzzy
+msgid "Supported Motion Photo video and component references passed."
+msgstr "El vídeo Motion Photo compatible y las referencias de componentes fueron correctos."
+
+#: src/bin/kim_extensions_dialog.py:424
+#, fuzzy
+msgid "Supported structural and header checks passed."
+msgstr "Las comprobaciones estructurales y de cabecera compatibles fueron correctas."
+
+#: src/bin/kim_extensions_dialog.py:4163
+#, fuzzy
+msgid "Technical diagnostics"
+msgstr "Diagnósticos técnicos"
+
+#: src/bin/kim_health_findings.py:348
+#, fuzzy
+msgid ""
+"The GPS metadata does not declare its specification version. Coordinates may "
+"still be readable."
+msgstr "Los metadatos GPS no declaran su versión de especificación. Las coordenadas aún pueden ser legibles."
+
+#: src/bin/kim_health_findings.py:160
+#, fuzzy
+msgid ""
+"The XMP representation lacks its customary packet wrapper. Compatibility "
+"with some metadata applications may differ."
+msgstr "La representación XMP carece de su envoltorio de paquete habitual. La compatibilidad con algunas aplicaciones de metadatos puede variar."
+
+#: src/bin/kim_health_findings.py:338
+#, fuzzy
+msgid ""
+"The altitude reference uses a field type different from the EXIF "
+"specification. The warning concerns metadata representation, not image "
+"decoding."
+msgstr "La referencia de altitud usa un tipo de campo distinto al de la especificación EXIF. La advertencia afecta a la representación de metadatos, no a la decodificación de la imagen."
+
+#: src/bin/kim_health_findings.py:132
+#, fuzzy
+msgid ""
+"The available metadata reader does not recognize some manufacturer-specific "
+"data. This does not establish damaged image data."
+msgstr "El lector de metadatos disponible no reconoce algunos datos específicos del fabricante. Esto no indica datos de imagen dañados."
+
+#: src/bin/kim_ui.py:25
+#, fuzzy
+msgid ""
+"The date and time the image was taken, stored inside the image as metadata. "
+"This is different from the file's modification date."
+msgstr "La fecha y hora en que se tomó la imagen, almacenadas dentro de la imagen como metadatos. Esto es diferente de la fecha de modificación del archivo."
+
+#: src/bin/kim_health_findings.py:318
+#, fuzzy
+msgid ""
+"The file contains a metadata field introduced in a newer EXIF specification "
+"than the version it declares. This does not by itself indicate damaged image "
+"pixels."
+msgstr "El archivo contiene un campo de metadatos introducido en una especificación EXIF más reciente que la versión declarada. Esto no indica por sí solo píxeles dañados."
+
+#: src/bin/kim_all:92
+#, fuzzy
+msgid "The installed license or xdg-open is unavailable."
+msgstr "La licencia instalada o xdg-open no está disponible."
+
+#: src/bin/kim_health_findings.py:174
+#, fuzzy
+msgid ""
+"The metadata contains tag declarations outside the expected specification."
+msgstr "Los metadatos contienen declaraciones de etiquetas fuera de la especificación esperada."
+
+#: src/bin/kim_health_inspection.py:823
+#, fuzzy
+msgid "The metadata extractor does not recognize this DDS representation."
+msgstr "El extractor de metadatos no reconoce esta representación DDS."
+
+#: src/bin/kim_health_findings.py:200
+#, fuzzy
+msgid ""
+"The metadata reader skipped some large arrays. Complete validation of those "
+"arrays has not been established."
+msgstr "El lector de metadatos omitió algunas matrices grandes. No se ha establecido la validación completa de esas matrices."
+
+#: src/bin/kim_health_findings.py:106
+#, fuzzy
+msgid ""
+"The metadata validator does not recognize one or more field values. Their "
+"intended meaning cannot be established from this diagnostic alone."
+msgstr "El validador de metadatos no reconoce uno o más valores de campo. Su significado previsto no puede establecerse solo con este diagnóstico."
+
+#: src/bin/kim_health_inspection.py:949
+#, fuzzy
+msgid "The metadata validator does not recognize this DDS representation."
+msgstr "El validador de metadatos no reconoce esta representación DDS."
+
+#: src/bin/kim_extensions_dialog.py:3805
+#, fuzzy
+msgid "The report exceeds the 64 MiB import limit."
+msgstr "El informe supera el límite de importación de 64 MiB."
+
+#: src/bin/kim_health_sidecars.py:261
+#, fuzzy
+msgid "The sidecar stem matches multiple image files."
+msgstr "El nombre base del archivo complementario coincide con varios archivos de imagen."
+
+#: src/bin/kim_ui.py:26
+#, fuzzy
+msgid ""
+"The timezone where the image was taken. If you don't know it, choose "
+"Unknown. KIMng won't guess based on your computer's timezone."
+msgstr "La zona horaria donde se tomó la imagen. Si no la conoce, elija Desconocida. KIMng no la deducirá a partir de la zona horaria de su equipo."
+
+#: src/bin/kim_health_findings.py:146
+#, fuzzy
+msgid ""
+"The validator reports potentially incorrect references within manufacturer-"
+"specific metadata. Automatic repair is not supported."
+msgstr "El validador informa de referencias potencialmente incorrectas dentro de metadatos específicos del fabricante. No se admite la reparación automática."
+
+#: src/bin/kim_health_inspection.py:275
+#, fuzzy
+msgid "This auxiliary check is not qualified for the source representation."
+msgstr "Esta comprobación auxiliar no está calificada para la representación de origen."
+
+#: src/bin/kim_health_inspection.py:265
+#, fuzzy
+msgid "This inspection covers primary JPEG containers."
+msgstr "Esta inspección cubre contenedores JPEG principales."
+
+#: src/bin/kim_health_inspection.py:302 src/bin/kim_health_inspection.py:309
+#, fuzzy
+msgid "This representation is not treated as animation."
+msgstr "Esta representación no se trata como animación."
+
+#: src/bin/kim_health_inspection.py:369
+#, fuzzy
+msgid ""
+"Timing declarations inspected; complete animation frame decoding remains "
+"unqualified."
+msgstr "Declaraciones de tiempo inspeccionadas; la decodificación completa de fotogramas de animación sigue sin calificar."
+
+#: src/bin/kim_extensions_dialog.py:1705 src/bin/kim_health_findings.py:695
+#: src/bin/kim_health_findings.py:704 src/bin/kim_health_findings.py:710
+#, fuzzy
+msgid "Unknown"
+msgstr "Desconocido"
+
+#: src/bin/kim_extensions_dialog.py:4469
+#, fuzzy
+msgid "Unknown format"
+msgstr "Formato desconocido"
+
+#: src/bin/kim_extensions_dialog.py:274 src/bin/kim_health_inspection.py:219
+#: src/bin/kim_health_inspection.py:222
+#, fuzzy
+msgid "Unknown or unsupported format"
+msgstr "Formato desconocido o no compatible"
+
+#: src/bin/kim_health_findings.py:82
+#, fuzzy
+msgid "Unrecognized JPEG application segments"
+msgstr "Segmentos de aplicación JPEG no reconocidos"
+
+#: src/bin/kim_health_findings.py:130
+#, fuzzy
+msgid "Unrecognized camera-specific metadata"
+msgstr "Metadatos específicos de cámara no reconocidos"
+
+#: src/bin/kim_health_findings.py:104
+#, fuzzy
+msgid "Unrecognized metadata values"
+msgstr "Valores de metadatos no reconocidos"
+
+#: src/bin/kim_extensions_dialog.py:1079
+#, fuzzy
+msgid "Unsupported"
+msgstr "No compatible"
+
+#: src/bin/kim_health_sidecars.py:146
+#, fuzzy
+msgid "Unsupported XML declarations: "
+msgstr "Declaraciones XML no compatibles: "
+
+#: src/bin/kim_health_sidecars.py:162
+#, fuzzy
+msgid "Unsupported declared encoding: "
+msgstr "Codificación declarada no compatible: "
+
+#: src/bin/kim_health_sidecars.py:136
+#, fuzzy
+msgid "Unsupported sidecar encoding: "
+msgstr "Codificación del archivo complementario no compatible: "
+
+#: src/bin/kim_extensions_dialog.py:2898
+#, fuzzy
+msgid "Use a name of at most 100 characters."
+msgstr "Use un nombre de como máximo 100 caracteres."
+
+#: src/bin/kim_extensions_dialog.py:2730
+#, fuzzy
+msgid "Use selected checks"
+msgstr "Usar comprobaciones seleccionadas"
+
+#: src/bin/kim_ui.py:197
+#, fuzzy
+msgid ""
+"Use the current value from KIMng Settings for this batch instead of your "
+"custom value. The preview shows the value that will be applied."
+msgstr "Usa el valor actual de la Configuración de KIMng para este lote en lugar de su valor personalizado. La vista previa muestra el valor que se aplicará."
+
+#: src/bin/kim_ui.py:28
+#, fuzzy
+msgid ""
+"Use the value from KIMng Settings instead of a custom recipe value. Future "
+"changes in Settings will automatically apply to this recipe."
+msgstr "Usa el valor de la Configuración de KIMng en lugar de un valor de receta personalizado. Los cambios futuros en Configuración se aplicarán automáticamente a esta receta."
+
+#: src/kim_settingsabout.desktop.in:28
+#, fuzzy
+msgid "User Guide"
+msgstr "Guía del usuario"
+
+#: src/bin/kim_ui.py:32
+#, fuzzy
+msgid ""
+"Uses more efficient lossless coding of the JPEG's compressed data. It can "
+"reduce file size without changing the decoded image pixels or selected JPEG "
+"quality. It may take slightly longer to encode."
+msgstr "Usa una codificación sin pérdida más eficiente de los datos comprimidos del JPEG. Puede reducir el tamaño del archivo sin cambiar los píxeles decodificados ni la calidad JPEG seleccionada. Puede tardar un poco más en codificarse."
+
+#: src/bin/kim_extensions_dialog.py:960
+#, fuzzy
+msgid ""
+"Validate supported embedded metadata structures and report ExifTool warnings "
+"and errors."
+msgstr "Valida las estructuras de metadatos incrustadas compatibles e informa de advertencias y errores de ExifTool."
+
+#: src/kim_locationgps.desktop.in:13
+#, fuzzy
+msgid "View GPS metadata"
+msgstr "Ver metadatos GPS"
+
+#: src/bin/kim_extensions_dialog.py:5191 src/bin/kim_extensions_dialog.py:5428
+#, fuzzy
+msgid "View metadata"
+msgstr "Ver metadatos"
+
+#: src/bin/kim_extensions_dialog.py:1063
+#, fuzzy
+msgid "Warning"
+msgstr "Advertencia"
+
+#: src/bin/kim_extensions_dialog.py:1560 src/bin/kim_extensions_dialog.py:1933
+#: src/bin/kim_extensions_dialog.py:3271 src/bin/kim_extensions_dialog.py:4037
+#, fuzzy
+msgid "Warnings"
+msgstr "Advertencias"
+
+#: src/bin/kim_compress_core.py:128
+#, fuzzy
+msgid "Warnings:"
+msgstr "Advertencias:"
+
+#: src/kim_webexport.desktop.in:43
+#, fuzzy
+msgid "WebP · Large (2048 px)"
+msgstr "WebP · Grande (2048 px)"
+
+#: src/kim_webexport.desktop.in:48
+#, fuzzy
+msgid "WebP · Medium (1200 px)"
+msgstr "WebP · Mediano (1200 px)"
+
+#: src/kim_webexport.desktop.in:53
+#, fuzzy
+msgid "WebP · Small (640 px)"
+msgstr "WebP · Pequeño (640 px)"
+
+#: src/bin/kim_extensions_dialog.py:3611
+#, fuzzy
+msgid "With advisories"
+msgstr "Con avisos"
+
+#: src/bin/kim_extensions_dialog.py:3612
+#, fuzzy
+msgid "With errors"
+msgstr "Con errores"
+
+#: src/bin/kim_extensions_dialog.py:3610
+#, fuzzy
+msgid "With warnings"
+msgstr "Con advertencias"
+
+#: src/bin/kim_health_sidecars.py:226
+#, fuzzy
+msgid "XMP XML structure passed."
+msgstr "Estructura XML de XMP correcta."
+
+#: src/bin/kim_extensions_dialog.py:1041
+#, fuzzy
+msgid "XMP sidecars"
+msgstr "Archivos XMP complementarios"
+
+#: src/bin/kim_compress_core.py:1010
+#, fuzzy
+msgid "Yes"
+msgstr "Sí"
+
+#: src/bin/kim_health_inspection.py:377 src/bin/kim_health_inspection.py:441
+#, fuzzy
+msgid "Zero-delay frames may play differently in different viewers."
+msgstr "Los fotogramas sin retardo pueden reproducirse de forma diferente según el visor."
+
+#: src/bin/kim_extensions_dialog.py:3736
+#, fuzzy
+msgid "in 1 group."
+msgstr "en 1 grupo."
+
+#: src/bin/kim_extensions_dialog.py:3738
+#, fuzzy
+msgid "in {count:,} groups."
+msgstr "en {count:,} grupos."
+
+#: src/bin/kim_extensions_dialog.py:3730
+#, fuzzy
+msgid "{count:,} inspected images"
+msgstr "{count:,} imágenes inspeccionadas"
+
+#: src/bin/kim_extensions_dialog.py:3749
+#, fuzzy
+msgid "{count:,} reused saved inspection results."
+msgstr "{count:,} resultados de inspección guardados reutilizados."
+
+#: src/bin/kim_health_inspection.py:430
+#, fuzzy, python-brace-format
+msgid ""
+"{count} GIF frames decoded. Declared frame delays total {seconds:.2f} "
+"seconds."
+msgstr "Se decodificaron {count} fotogramas GIF. Los retardos declarados suman {seconds:.2f} segundos."
+
+#: src/bin/kim_compress_review.py:209
+#, fuzzy, python-brace-format
+msgid "{count} eligible image"
+msgid_plural "{count} eligible images"
+msgstr[0] "{count} imagen elegible"
+msgstr[1] "{count} imágenes elegibles"
+
+#: src/bin/kim_extensions_dialog.py:4169
+#, fuzzy, python-brace-format
+msgid "{count} image(s): {message}"
+msgstr "{count} imagen(es): {message}"
+
+#: src/bin/kim_extensions_dialog.py:4437
+#, fuzzy, python-brace-format
+msgid "{count} technical diagnostics"
+msgstr "{count} diagnósticos técnicos"
+
+#: src/bin/kim_extensions_dialog.py:3330
+#, fuzzy
+msgid "{done:,} of {total:,} files checked"
+msgstr "{done:,} de {total:,} archivos comprobados"
+
+#: src/bin/kim_health_inspection.py:361
+#, fuzzy, python-brace-format
+msgid ""
+"{frames} animation frames observed. Declared frame delays total "
+"{seconds:.3f} seconds."
+msgstr "Se observaron {frames} fotogramas de animación. Los retardos declarados suman {seconds:.3f} segundos."
+
+#: src/bin/kim_extensions_dialog.py:4237
+#, fuzzy
+msgid "{groups:,} distinct findings across {images:,} images."
+msgstr "{groups:,} hallazgos distintos en {images:,} imágenes."

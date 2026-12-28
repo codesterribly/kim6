@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/bin'))
 import test_metadata_editor_gps as fixtures
 import kim_metadata_gps_actions as actions
 from kim_metadata_reader import MetadataRecord, MetadataEntry, read_metadata
-from kim_metadata_browser import (MetadataBrowser, MetadataOverview, TagModel,
-    ComparisonModel, ComparisonData)
+from kim_metadata_browser import ComparisonData, ComparisonModel, MetadataBrowser
+from kim_metadata_inspection_ui import MetadataOverview, TagModel
 from kim_metadata_compare import compare_records
 from kim_metadata_sources import OverviewPreferences, MetadataSourcePreferences, OVERVIEW_DEFAULTS
 from PySide6.QtCore import Qt, QSettings, QEvent, QPointF

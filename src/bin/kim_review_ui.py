@@ -381,7 +381,7 @@ def review_buttons(row, approve, cancel, *, back=None):
         previous = QPushButton('Back')
         previous.setAutoDefault(False)
         style_button(previous, 'back', workflow_colors=True)
-        previous.clicked.connect(back)
+        previous.clicked.connect(lambda _checked=False: back())
         row.addWidget(previous)
     row.addStretch()
     box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -1957,6 +1957,13 @@ class TransformReviewPreview(QWidget):
                 operation = "flip"
 
         operation = operation.lstrip("-")
+
+        # Transform review rows store the canonical selection as "action".
+        action = str(item.get("action", entry.get("action", "")))
+        if action in ("flip", "flop"):
+            operation = action
+        elif action:
+            angle = action
 
         expected = tuple(entry.get("identity") or ())
 

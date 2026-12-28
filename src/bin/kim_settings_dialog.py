@@ -2,6 +2,7 @@
 """KIMng persistent settings and About dialog."""
 
 from kim_ui import information_heading, information_warning
+from kim_translation import N_, tr, trc, trn
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -112,19 +113,19 @@ from kim_destination import (
 
 
 PROCESSING_LABELS = {
-    "KIM_PROCESSING_JPEG_SCAN": "JPEG encoding mode",
-    "KIM_PROCESSING_JPEG_OPTIMIZE": "Optimize JPEG encoding",
-    "KIM_PROCESSING_JP2_MODE": "JPEG 2000 encoding mode",
-    "KIM_PROCESSING_JP2_QUALITY": "JPEG 2000 lossy quality",
-    "KIM_PROCESSING_RESIZE_FILTER": "Resampling algorithm",
-    "KIM_PROCESSING_BACKGROUND": "Transparency background color",
+    "KIM_PROCESSING_JPEG_SCAN": N_("JPEG encoding mode"),
+    "KIM_PROCESSING_JPEG_OPTIMIZE": N_("Optimize JPEG encoding"),
+    "KIM_PROCESSING_JP2_MODE": N_("JPEG 2000 encoding mode"),
+    "KIM_PROCESSING_JP2_QUALITY": N_("JPEG 2000 lossy quality"),
+    "KIM_PROCESSING_RESIZE_FILTER": N_("Resampling algorithm"),
+    "KIM_PROCESSING_BACKGROUND": N_("Transparency background color"),
 }
 
 
 WORKFLOW_PLANNING_LABELS = {
-    "KIM_DESTINATION_SUBFOLDER_MODE": "Destination subfolder",
-    "KIM_DESTINATION_SUBFOLDER_NAME": "Subfolder name",
-    "KIM_FILENAME_COLLISION_POLICY": "Filename collision handling",
+    "KIM_DESTINATION_SUBFOLDER_MODE": N_("Destination subfolder"),
+    "KIM_DESTINATION_SUBFOLDER_NAME": N_("Subfolder name"),
+    "KIM_FILENAME_COLLISION_POLICY": N_("Filename collision handling"),
 }
 
 
@@ -166,14 +167,14 @@ DEFAULTS = default_settings()
 def affix_preference_labels():
     return {
         "KIM_AFFIX_" + tag.upper().replace("-", "_"):
-        description + " filename label"
+        tr("{description} filename label").format(description=description)
         for tag, description, _extension, _separator in AFFIX_ITEMS
     }
 
 
 def validate_pending_settings(settings):
     if set(settings) != set(DEFAULTS):
-        raise ValueError("Incomplete or unexpected Settings inventory.")
+        raise ValueError(tr("Incomplete or unexpected Settings inventory."))
 
     result = {}
 
@@ -181,7 +182,7 @@ def validate_pending_settings(settings):
         normalized = validated_setting(key, value)
 
         if normalized is None:
-            raise ValueError(f"Invalid preference: {key}")
+            raise ValueError(tr("Invalid preference: {key}").format(key=key))
 
         result[key] = normalized
 
@@ -189,7 +190,7 @@ def validate_pending_settings(settings):
         result[DESTINATION_MODE_KEY] == "preferred"
         and not result[DESTINATION_FOLDER_KEY]
     ):
-        raise ValueError("Choose a preferred destination folder.")
+        raise ValueError(tr("Choose a preferred destination folder."))
 
     return result
 
@@ -202,7 +203,7 @@ def metadata_store_snapshot(preferences):
 
     if store.status() != QSettings.NoError:
         raise OSError(
-            "The metadata preference store could not be synchronized."
+            tr("The metadata preference store could not be synchronized.")
         )
 
     preferences.reload()
@@ -239,7 +240,7 @@ def decode_overview_fields(encoded):
 
     if not isinstance(encoded, list) or len(encoded) > 64:
         raise ValueError(
-            "Invalid metadata overview field inventory."
+            tr("Invalid metadata overview field inventory.")
         )
 
     fields = []
@@ -256,12 +257,12 @@ def decode_overview_fields(encoded):
     for entry in encoded:
         if not isinstance(entry, dict):
             raise ValueError(
-                "Invalid metadata overview field."
+                tr("Invalid metadata overview field.")
             )
 
         if not {"selector", "label"} <= set(entry) <= allowed:
             raise ValueError(
-                "Unexpected metadata overview field properties."
+                tr("Unexpected metadata overview field properties.")
             )
 
         aliases = entry.get("aliases", [])
@@ -276,7 +277,7 @@ def decode_overview_fields(encoded):
             )
         ):
             raise ValueError(
-                "Invalid metadata overview aliases."
+                tr("Invalid metadata overview aliases.")
             )
 
         for key, value in entry.items():
@@ -288,7 +289,7 @@ def decode_overview_fields(encoded):
                 or "\n" in value
             ):
                 raise ValueError(
-                    "Invalid metadata overview field value."
+                    tr("Invalid metadata overview field value.")
                 )
 
         fields.append(
@@ -310,7 +311,7 @@ def overview_store_snapshot(preferences):
 
     if store.status() != QSettings.NoError:
         raise OSError(
-            "The metadata overview store could not be synchronized."
+            tr("The metadata overview store could not be synchronized.")
         )
 
     key = OverviewPreferences.KEY
@@ -320,12 +321,12 @@ def overview_store_snapshot(preferences):
     if exists and raw:
         if not isinstance(raw, str):
             raise ValueError(
-                "Stored metadata overview preferences are invalid."
+                tr("Stored metadata overview preferences are invalid.")
             )
 
         if len(raw.encode("utf-8")) > CHECKPOINT_LIMIT:
             raise ValueError(
-                "Stored metadata overview preferences are too large."
+                tr("Stored metadata overview preferences are too large.")
             )
 
         fields = decode_overview_fields(json.loads(raw))
@@ -380,6 +381,18 @@ def checkpoint_general_categories():
     }
 
 
+CHECKPOINT_CATEGORY_LABELS = {
+    "General": N_("General"),
+    "After Report": N_("After Report"),
+    "Image processing": N_("Image processing"),
+    "Output filenames": N_("Output filenames"),
+    "Metadata profiles": N_("Metadata profiles"),
+    "Location and maps": N_("Location and maps"),
+    "Metadata reading preferences": N_("Metadata reading preferences"),
+    "Metadata overview fields": N_("Metadata overview fields"),
+}
+
+
 CHECKPOINT_SCHEMA = 2
 CHECKPOINT_LIMIT = 2 * 1024 * 1024
 CHECKPOINT_RETIRED_GENERAL_KEYS = frozenset({
@@ -422,12 +435,16 @@ class ConfigurationCheckpoints:
 
             if not stat.S_ISDIR(info.st_mode):
                 raise ValueError(
-                    f"Checkpoint path is not an ordinary directory: {candidate}"
+                    tr("Checkpoint path is not an ordinary directory: {candidate}").format(
+                        candidate=candidate
+                    )
                 )
 
             if info.st_uid != os.getuid():
                 raise ValueError(
-                    f"Checkpoint directory is not owned by the current user: {candidate}"
+                    tr("Checkpoint directory is not owned by the current user: {candidate}").format(
+                        candidate=candidate
+                    )
                 )
 
             # Previous KIMng versions could create their application
@@ -455,7 +472,9 @@ class ConfigurationCheckpoints:
                         != (info.st_dev, info.st_ino)
                     ):
                         raise ValueError(
-                            f"Checkpoint directory changed during inspection: {candidate}"
+                            tr("Checkpoint directory changed during inspection: {candidate}").format(
+                                candidate=candidate
+                            )
                         )
 
                     os.fchmod(
@@ -467,7 +486,9 @@ class ConfigurationCheckpoints:
 
                     if updated.st_mode & prohibited:
                         raise ValueError(
-                            f"Cannot secure checkpoint directory: {candidate}"
+                            tr("Cannot secure checkpoint directory: {candidate}").format(
+                                candidate=candidate
+                            )
                         )
 
                     current = candidate.lstat()
@@ -479,7 +500,9 @@ class ConfigurationCheckpoints:
                         != (updated.st_dev, updated.st_ino)
                     ):
                         raise ValueError(
-                            f"Checkpoint directory changed during permission correction: {candidate}"
+                            tr("Checkpoint directory changed during permission correction: {candidate}").format(
+                                candidate=candidate
+                            )
                         )
 
                 finally:
@@ -493,7 +516,9 @@ class ConfigurationCheckpoints:
             or info.st_mode & 0o077
         ):
             raise ValueError(
-                f"Checkpoint directory must be private to its owner: {self.root}"
+                tr("Checkpoint directory must be private to its owner: {root}").format(
+                    root=self.root
+                )
             )
 
     @staticmethod
@@ -523,7 +548,7 @@ class ConfigurationCheckpoints:
             )
         ):
             raise ValueError(
-                "Invalid configuration checkpoint description."
+                tr("Invalid configuration checkpoint description.")
             )
 
         return description
@@ -535,14 +560,14 @@ class ConfigurationCheckpoints:
             or set(document) != {"payload", "sha256"}
         ):
             raise ValueError(
-                "Invalid configuration checkpoint structure."
+                tr("Invalid configuration checkpoint structure.")
             )
 
         payload = document["payload"]
 
         if not isinstance(payload, dict):
             raise ValueError(
-                "Invalid checkpoint payload."
+                tr("Invalid checkpoint payload.")
             )
 
         checksum = document["sha256"]
@@ -556,7 +581,7 @@ class ConfigurationCheckpoints:
             )
         ):
             raise ValueError(
-                "Configuration checkpoint checksum mismatch."
+                tr("Configuration checkpoint checksum mismatch.")
             )
 
         expected_fields = {
@@ -578,7 +603,7 @@ class ConfigurationCheckpoints:
 
         if not expected_fields <= set(payload) <= allowed_fields:
             raise ValueError(
-                "Unexpected configuration checkpoint fields."
+                tr("Unexpected configuration checkpoint fields.")
             )
 
         if (
@@ -587,7 +612,7 @@ class ConfigurationCheckpoints:
             or payload["project"] != "KIMng"
         ):
             raise ValueError(
-                "Unsupported configuration checkpoint schema."
+                tr("Unsupported configuration checkpoint schema.")
             )
 
         if payload["kind"] not in (
@@ -597,14 +622,14 @@ class ConfigurationCheckpoints:
             "pre-migration",
         ):
             raise ValueError(
-                "Invalid configuration checkpoint type."
+                tr("Invalid configuration checkpoint type.")
             )
 
         cls.validate_description(payload["description"])
 
         if not isinstance(payload["created_utc"], str):
             raise ValueError(
-                "Invalid configuration checkpoint timestamp."
+                tr("Invalid configuration checkpoint timestamp.")
             )
 
         try:
@@ -613,7 +638,7 @@ class ConfigurationCheckpoints:
             )
         except ValueError as error:
             raise ValueError(
-                "Invalid configuration checkpoint timestamp."
+                tr("Invalid configuration checkpoint timestamp.")
             ) from error
 
         if (
@@ -621,7 +646,7 @@ class ConfigurationCheckpoints:
             or timestamp.utcoffset() != timezone.utc.utcoffset(None)
         ):
             raise ValueError(
-                "Checkpoint timestamp must use UTC."
+                tr("Checkpoint timestamp must use UTC.")
             )
 
         if payload["configuration_schema"] not in (
@@ -629,19 +654,19 @@ class ConfigurationCheckpoints:
             SETTINGS_SCHEMA_VERSION,
         ):
             raise ValueError(
-                "Unsupported saved configuration schema."
+                tr("Unsupported saved configuration schema.")
             )
 
         if type(payload["configuration_existed"]) is not bool:
             raise ValueError(
-                "Invalid configuration existence marker."
+                tr("Invalid configuration existence marker.")
             )
 
         general = payload["general"]
 
         if not isinstance(general, dict):
             raise ValueError(
-                "Invalid general preference inventory."
+                tr("Invalid general preference inventory.")
             )
 
         recognized = set(DEFAULTS)
@@ -665,8 +690,10 @@ class ConfigurationCheckpoints:
 
         if not compatible:
             raise ValueError(
-                "Checkpoint preference inventory is incompatible "
-                "with this KIMng version."
+                tr(
+                    "Checkpoint preference inventory is incompatible "
+                    "with this KIMng version."
+                )
             )
 
         for key, value in general.items():
@@ -674,7 +701,7 @@ class ConfigurationCheckpoints:
                 continue
             if validated_setting(key, value) is None:
                 raise ValueError(
-                    f"Invalid checkpoint preference: {key}"
+                    tr("Invalid checkpoint preference: {key}").format(key=key)
                 )
 
         metadata = payload["metadata"]
@@ -690,7 +717,7 @@ class ConfigurationCheckpoints:
             )
         ):
             raise ValueError(
-                "Invalid metadata preference inventory."
+                tr("Invalid metadata preference inventory.")
             )
 
         if metadata:
@@ -707,7 +734,7 @@ class ConfigurationCheckpoints:
                 or type(metadata["sync_default"]) is not bool
             ):
                 raise ValueError(
-                    "Invalid metadata reading preferences."
+                    tr("Invalid metadata reading preferences.")
                 )
 
         if "overview" in payload:
@@ -715,7 +742,7 @@ class ConfigurationCheckpoints:
 
         if not general and not metadata and "overview" not in payload:
             raise ValueError(
-                "The checkpoint contains no preferences."
+                tr("The checkpoint contains no preferences.")
             )
 
         return payload
@@ -769,7 +796,7 @@ class ConfigurationCheckpoints:
 
             if not selected or not selected <= recognized_categories:
                 raise ValueError(
-                    "Invalid checkpoint category selection."
+                    tr("Invalid checkpoint category selection.")
                 )
 
             included_keys = {
@@ -818,7 +845,7 @@ class ConfigurationCheckpoints:
 
         if len(encoded) > CHECKPOINT_LIMIT:
             raise ValueError(
-                "Configuration checkpoint exceeds its size limit."
+                tr("Configuration checkpoint exceeds its size limit.")
             )
 
         timestamp = datetime.fromisoformat(
@@ -883,7 +910,7 @@ class ConfigurationCheckpoints:
                 or before.st_size > CHECKPOINT_LIMIT
             ):
                 raise ValueError(
-                    "Invalid checkpoint file type or size."
+                    tr("Invalid checkpoint file type or size.")
                 )
 
             if private and (
@@ -892,7 +919,7 @@ class ConfigurationCheckpoints:
                 or before.st_mode & 0o077
             ):
                 raise ValueError(
-                    "Unsafe local checkpoint ownership or permissions."
+                    tr("Unsafe local checkpoint ownership or permissions.")
                 )
 
             remaining = CHECKPOINT_LIMIT + 1
@@ -914,7 +941,7 @@ class ConfigurationCheckpoints:
 
             if len(encoded) > CHECKPOINT_LIMIT:
                 raise ValueError(
-                    "Checkpoint exceeds its size limit."
+                    tr("Checkpoint exceeds its size limit.")
                 )
 
             after = os.fstat(fd)
@@ -929,7 +956,7 @@ class ConfigurationCheckpoints:
                 after.st_ctime_ns,
             ):
                 raise ValueError(
-                    "Checkpoint changed while being read."
+                    tr("Checkpoint changed while being read.")
                 )
 
         finally:
@@ -941,7 +968,7 @@ class ConfigurationCheckpoints:
             for key, value in pairs:
                 if key in result:
                     raise ValueError(
-                        "Duplicate checkpoint field."
+                        tr("Duplicate checkpoint field.")
                     )
 
                 result[key] = value
@@ -1009,7 +1036,7 @@ def checkpoint_document(payload):
 
 
 def checkpoint_label(payload):
-    return payload["description"] or "Configuration checkpoint"
+    return payload["description"] or tr("Configuration checkpoint")
 
 
 def checkpoint_local_time(payload):
@@ -1062,7 +1089,7 @@ def _export_json_document(document, destination, limit):
     ).encode("utf-8")
 
     if len(encoded) > limit:
-        raise ValueError("Export exceeds its size limit.")
+        raise ValueError(tr("Export exceeds its size limit."))
 
     fd, temporary = tempfile.mkstemp(
         prefix=".kimng-export-",
@@ -1196,38 +1223,38 @@ def build_privacy_field_catalog():
             )
 
     fallback = (
-        ("EXIF:Artist", "Artist"),
-        ("EXIF:Copyright", "Copyright"),
-        ("EXIF:DateTimeOriginal", "Original capture date"),
-        ("EXIF:ExposureTime", "Exposure time"),
-        ("EXIF:FNumber", "Aperture"),
-        ("EXIF:ISO", "ISO"),
-        ("EXIF:FocalLength", "Focal length"),
-        ("EXIF:BodySerialNumber", "Camera body serial number"),
-        ("EXIF:LensSerialNumber", "Lens serial number"),
-        ("EXIF:ImageUniqueID", "Unique image identifier"),
-        ("EXIF:Software", "Processing software"),
-        ("EXIF:UserComment", "User comment"),
-        ("EXIF:WhiteBalance", "White balance"),
-        ("EXIF:Flash", "Flash"),
-        ("IPTC:By-line", "Creator"),
-        ("IPTC:Credit", "Credit"),
-        ("IPTC:Source", "Source"),
-        ("IPTC:City", "City"),
-        ("IPTC:Country-PrimaryLocationName", "Country"),
-        ("IPTC:Keywords", "Keywords"),
-        ("IPTC:Caption-Abstract", "Caption"),
-        ("XMP-dc:Title", "Image title"),
-        ("XMP-dc:Creator", "Creator"),
-        ("XMP-dc:Rights", "Copyright and rights"),
-        ("XMP-dc:Description", "Description"),
-        ("XMP-dc:Subject", "Keywords"),
-        ("XMP-xmp:Rating", "Image rating"),
-        ("XMP-xmp:CreatorTool", "Creator tool"),
-        ("XMP-photoshop:Instructions", "Special instructions"),
-        ("XMP-iptcCore:CreatorContactInfo", "Creator contact information"),
-        ("XMP-xmpRights:WebStatement", "Rights information URL"),
-        ("XMP-xmpRights:UsageTerms", "Usage terms"),
+        ("EXIF:Artist", tr("Artist")),
+        ("EXIF:Copyright", tr("Copyright")),
+        ("EXIF:DateTimeOriginal", tr("Original capture date")),
+        ("EXIF:ExposureTime", tr("Exposure time")),
+        ("EXIF:FNumber", tr("Aperture")),
+        ("EXIF:ISO", tr("ISO")),
+        ("EXIF:FocalLength", tr("Focal length")),
+        ("EXIF:BodySerialNumber", tr("Camera body serial number")),
+        ("EXIF:LensSerialNumber", tr("Lens serial number")),
+        ("EXIF:ImageUniqueID", tr("Unique image identifier")),
+        ("EXIF:Software", tr("Processing software")),
+        ("EXIF:UserComment", tr("User comment")),
+        ("EXIF:WhiteBalance", tr("White balance")),
+        ("EXIF:Flash", tr("Flash")),
+        ("IPTC:By-line", tr("Creator")),
+        ("IPTC:Credit", tr("Credit")),
+        ("IPTC:Source", tr("Source")),
+        ("IPTC:City", tr("City")),
+        ("IPTC:Country-PrimaryLocationName", tr("Country")),
+        ("IPTC:Keywords", tr("Keywords")),
+        ("IPTC:Caption-Abstract", tr("Caption")),
+        ("XMP-dc:Title", tr("Image title")),
+        ("XMP-dc:Creator", tr("Creator")),
+        ("XMP-dc:Rights", tr("Copyright and rights")),
+        ("XMP-dc:Description", tr("Description")),
+        ("XMP-dc:Subject", tr("Keywords")),
+        ("XMP-xmp:Rating", tr("Image rating")),
+        ("XMP-xmp:CreatorTool", tr("Creator tool")),
+        ("XMP-photoshop:Instructions", tr("Special instructions")),
+        ("XMP-iptcCore:CreatorContactInfo", tr("Creator contact information")),
+        ("XMP-xmpRights:WebStatement", tr("Rights information URL")),
+        ("XMP-xmpRights:UsageTerms", tr("Usage terms")),
     )
 
     entries = {
@@ -1243,7 +1270,7 @@ def build_privacy_field_catalog():
     if executable is None:
         return (
             fallback,
-            ("ExifTool executable not found.",),
+            (tr("ExifTool executable not found."),),
             counts,
         )
 
@@ -1275,14 +1302,14 @@ def build_privacy_field_catalog():
 
                 raise ValueError(
                     reason[:300]
-                    or f"ExifTool exit status {result.returncode}"
+                    or tr("ExifTool exit status {code}").format(code=result.returncode)
                 )
 
             if not result.stdout:
-                raise ValueError("Empty tag inventory.")
+                raise ValueError(tr("Empty tag inventory."))
 
             if len(result.stdout) > 64 * 1024 * 1024:
-                raise ValueError("Tag inventory exceeds size limit.")
+                raise ValueError(tr("Tag inventory exceeds size limit."))
 
             root = ET.fromstring(result.stdout)
 
@@ -1350,7 +1377,7 @@ def build_privacy_field_catalog():
 
             if not discovered:
                 raise ValueError(
-                    "No eligible qualified fields were found."
+                    tr("No eligible qualified fields were found.")
                 )
 
             entries.update(discovered)
@@ -1405,7 +1432,7 @@ class PrivacyCatalogModel(QAbstractTableModel):
             orientation == Qt.Horizontal
             and role == Qt.DisplayRole
         ):
-            return ("Field", "Group", "Tag")[section]
+            return (tr("Field"), tr("Group"), tr("Tag"))[section]
 
         return None
 
@@ -1540,7 +1567,7 @@ class PrivacyFieldPicker(QDialog):
         super().__init__(parent)
 
         self.setWindowTitle(
-            "KIMng - Add metadata fields"
+            tr("KIMng - Add metadata fields")
         )
 
         self.resize(880, 650)
@@ -1568,8 +1595,8 @@ class PrivacyFieldPicker(QDialog):
         layout = QVBoxLayout(self)
 
         layout.addWidget(settings_page_heading(
-            "Add metadata fields",
-            "Choose metadata fields to include in the profile.",
+            tr("Add metadata fields"),
+            tr("Choose metadata fields to include in the profile."),
         ))
 
         filters = QHBoxLayout()
@@ -1577,11 +1604,11 @@ class PrivacyFieldPicker(QDialog):
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText(
-            "Search field names, groups and tags…"
+            tr("Search field names, groups and tags…")
         )
 
         self.group = QComboBox()
-        self.group.addItem("All groups", "")
+        self.group.addItem(tr("All groups"), "")
 
         filters.addWidget(self.search, 1)
         filters.addWidget(self.group)
@@ -1589,7 +1616,7 @@ class PrivacyFieldPicker(QDialog):
         layout.addLayout(filters)
 
         self.catalog_status = QLabel(
-            "Loading metadata field catalog…"
+            tr("Loading metadata field catalog…")
         )
 
         self.catalog_status.setWordWrap(True)
@@ -1597,7 +1624,7 @@ class PrivacyFieldPicker(QDialog):
         layout.addWidget(self.catalog_status)
 
         self.details_button = QToolButton()
-        self.details_button.setText("Catalog details")
+        self.details_button.setText(tr("Catalog details"))
         self.details_button.setToolButtonStyle(
             Qt.ToolButtonTextBesideIcon
         )
@@ -1671,7 +1698,7 @@ class PrivacyFieldPicker(QDialog):
         self.splitter.addWidget(self.results)
 
         selected_group = QGroupBox(
-            "Selected fields"
+            tr("Selected fields")
         )
 
         selected_layout = QVBoxLayout(
@@ -1681,7 +1708,7 @@ class PrivacyFieldPicker(QDialog):
         self.selected_list = QTreeWidget()
 
         self.selected_list.setHeaderLabels(
-            ["Field", "Qualified tag"]
+            [tr("Field"), tr("Qualified tag")]
         )
 
         self.selected_list.setRootIsDecorated(False)
@@ -1707,10 +1734,10 @@ class PrivacyFieldPicker(QDialog):
 
         remove_button = QPushButton(
             QIcon.fromTheme("list-remove"),
-            "Remove selected",
+            tr("Remove selected"),
         )
 
-        clear_button = QPushButton("Clear all")
+        clear_button = QPushButton(tr("Clear all"))
 
         remove_button.clicked.connect(
             self.remove_selected
@@ -1738,7 +1765,7 @@ class PrivacyFieldPicker(QDialog):
         self.advanced_button = QToolButton()
 
         self.advanced_button.setText(
-            "Advanced: enter a qualified tag"
+            tr("Advanced: enter a qualified tag")
         )
 
         self.advanced_button.setCheckable(True)
@@ -1771,14 +1798,14 @@ class PrivacyFieldPicker(QDialog):
         self.manual = QLineEdit()
 
         self.manual.setPlaceholderText(
-            "For example: XMP-xmp:Rating"
+            tr("For example: XMP-xmp:Rating")
         )
 
         self.manual.setMaxLength(192)
 
         manual_add = QPushButton(
             QIcon.fromTheme("list-add"),
-            "Add",
+            trc("metadata field", "Add"),
         )
 
         manual_add.clicked.connect(
@@ -1811,7 +1838,7 @@ class PrivacyFieldPicker(QDialog):
             QDialogButtonBox.Ok
         )
 
-        add_button.setText("Add fields")
+        add_button.setText(tr("Add fields"))
         add_button.setIcon(
             QIcon.fromTheme("dialog-ok")
         )
@@ -1943,9 +1970,9 @@ class PrivacyFieldPicker(QDialog):
 
         try:
             self.group.clear()
-            self.group.addItem("All groups", "")
-            self.group.addItem("EXIF family", "family:exif")
-            self.group.addItem("XMP family", "family:xmp")
+            self.group.addItem(tr("All groups"), "")
+            self.group.addItem(tr("EXIF family"), "family:exif")
+            self.group.addItem(tr("XMP family"), "family:xmp")
 
             for group in groups:
                 self.group.addItem(group, group)
@@ -1955,19 +1982,32 @@ class PrivacyFieldPicker(QDialog):
 
         if errors:
             self.catalog_status.setText(
-                f"{len(self.catalog):,} fields available. "
-                "Some metadata catalogs could not be loaded."
+                trn(
+                    "{count:,} field available. "
+                    "Some metadata catalogs could not be loaded.",
+                    "{count:,} fields available. "
+                    "Some metadata catalogs could not be loaded.",
+                    len(self.catalog),
+                ).format(count=len(self.catalog))
             )
             self.details_button.show()
 
         else:
             self.catalog_status.setText(
-                f"{len(self.catalog):,} metadata fields available."
+                trn(
+                    "{count:,} metadata field available.",
+                    "{count:,} metadata fields available.",
+                    len(self.catalog),
+                ).format(count=len(self.catalog))
             )
 
         self.details_button.setToolTip(
             "\n".join(
-                f"{family}: {count:,} fields"
+                trn(
+                    "{family}: {count:,} field",
+                    "{family}: {count:,} fields",
+                    count,
+                ).format(family=family, count=count)
                 for family, count in counts.items()
             )
         )
@@ -1977,10 +2017,10 @@ class PrivacyFieldPicker(QDialog):
     def show_catalog_details(self):
         QMessageBox.information(
             self,
-            "Metadata catalog details",
+            tr("Metadata catalog details"),
             "\n\n".join(
                 self.catalog_errors
-            ) or "Catalog loaded successfully.",
+            ) or tr("Catalog loaded successfully."),
         )
 
     def update_filter(self, *_unused):
@@ -2018,8 +2058,12 @@ class PrivacyFieldPicker(QDialog):
             ):
                 QMessageBox.information(
                     self,
-                    "Additional field limit",
-                    f"You may add {self.remaining} more fields.",
+                    tr("Additional field limit"),
+                    trn(
+                        "You may add {count} more field.",
+                        "You may add {count} more fields.",
+                        self.remaining,
+                    ).format(count=self.remaining),
                 )
                 return
 
@@ -2064,10 +2108,20 @@ class PrivacyFieldPicker(QDialog):
         self.refresh_selected()
 
     def update_summary(self):
+        matching = self.proxy.rowCount()
+        matching_text = trn(
+            "{count:,} matching field",
+            "{count:,} matching fields",
+            matching,
+        ).format(count=matching)
+        selected_text = tr("{count} selected").format(count=len(self.selected))
+        slots_text = trn(
+            "{count} available slot",
+            "{count} available slots",
+            self.remaining,
+        ).format(count=self.remaining)
         self.summary.setText(
-            f"{self.proxy.rowCount():,} matching fields"
-            f"  ·  {len(self.selected)} selected"
-            f"  ·  {self.remaining} available slots"
+            f"{matching_text}  ·  {selected_text}  ·  {slots_text}"
         )
 
         self.buttons.button(
@@ -2080,9 +2134,11 @@ class PrivacyFieldPicker(QDialog):
         if not privacy_selectable_field(selector):
             QMessageBox.warning(
                 self,
-                "Invalid or protected metadata field",
-                "Enter an individual qualified metadata "
-                "tag that is not a protected image field.",
+                tr("Invalid or protected metadata field"),
+                tr(
+                    "Enter an individual qualified metadata "
+                    "tag that is not a protected image field."
+                ),
             )
             return
 
@@ -2091,8 +2147,8 @@ class PrivacyFieldPicker(QDialog):
         if key in self.existing:
             QMessageBox.information(
                 self,
-                "Field already included",
-                "This field is already in the profile.",
+                tr("Field already included"),
+                tr("This field is already in the profile."),
             )
             return
 
@@ -2145,21 +2201,21 @@ class MetadataProfilesTab(QWidget):
         layout = QVBoxLayout(self)
 
         layout.addWidget(settings_page_heading(
-            "Metadata profiles",
-            "Create reusable collections of metadata fields and values.",
+            tr("Metadata profiles"),
+            tr("Create reusable collections of metadata fields and values."),
         ))
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("Profile:"))
+        row.addWidget(QLabel(tr("Profile:")))
 
         self.selector = QComboBox()
-        self.selector.setAccessibleName("Metadata profile")
+        self.selector.setAccessibleName(tr("Metadata profile"))
         row.addWidget(self.selector, 1)
 
         for label, icon, callback in (
-            ("New…", "document-new", self.new_profile),
-            ("Rename…", "edit-rename", self.rename_profile),
-            ("Delete", "edit-delete", self.delete_profile),
+            (tr("New…"), "document-new", self.new_profile),
+            (tr("Rename…"), "edit-rename", self.rename_profile),
+            (tr("Delete"), "edit-delete", self.delete_profile),
         ):
             button = QPushButton(QIcon.fromTheme(icon), label)
             button.clicked.connect(callback)
@@ -2178,7 +2234,7 @@ class MetadataProfilesTab(QWidget):
             QAbstractItemView.ExtendedSelection
         )
         self.profile_fields.setHeaderLabels([
-            "Metadata field", "Value (optional)",
+            tr("Metadata field"), tr("Value (optional)"),
         ])
         self.profile_fields.header().setSectionResizeMode(
             0, QHeaderView.Stretch
@@ -2191,23 +2247,23 @@ class MetadataProfilesTab(QWidget):
         actions = QHBoxLayout()
 
         self.add_fields_button = QPushButton(
-            QIcon.fromTheme("list-add"), "Add fields…"
+            QIcon.fromTheme("list-add"), tr("Add fields…")
         )
         self.add_fields_button.clicked.connect(self.add_fields)
         actions.addWidget(self.add_fields_button)
 
-        categories = QPushButton("Add field collection…")
+        categories = QPushButton(tr("Add field collection…"))
         categories.clicked.connect(self.add_collection)
         actions.addWidget(categories)
 
         edit = QPushButton(
-            QIcon.fromTheme("document-edit"), "Edit value…"
+            QIcon.fromTheme("document-edit"), tr("Edit value…")
         )
         edit.clicked.connect(self.edit_value)
         actions.addWidget(edit)
 
         remove = QPushButton(
-            QIcon.fromTheme("list-remove"), "Remove fields"
+            QIcon.fromTheme("list-remove"), tr("Remove fields")
         )
         remove.clicked.connect(self.remove_fields)
         actions.addWidget(remove)
@@ -2217,8 +2273,8 @@ class MetadataProfilesTab(QWidget):
 
         transfers = QHBoxLayout()
         for label, icon, callback in (
-            ("Import profiles…", "document-import", self.import_profiles),
-            ("Export profiles…", "document-export", self.export_profiles),
+            (tr("Import profiles…"), "document-import", self.import_profiles),
+            (tr("Export profiles…"), "document-export", self.export_profiles),
         ):
             button = QPushButton(QIcon.fromTheme(icon), label)
             button.clicked.connect(callback)
@@ -2247,8 +2303,8 @@ class MetadataProfilesTab(QWidget):
         from kim_metadata_profiles import PROFILE_DOCUMENT_BYTES
 
         filename, _ = QFileDialog.getOpenFileName(
-            self, "Import metadata profiles", "",
-            "KIMng metadata profiles (*.json);;All files (*)",
+            self, tr("Import metadata profiles"), "",
+            tr("KIMng metadata profiles (*.json);;All files (*)"),
         )
         if not filename:
             return
@@ -2257,10 +2313,10 @@ class MetadataProfilesTab(QWidget):
             with open(filename, "rb") as stream:
                 raw = stream.read(PROFILE_DOCUMENT_BYTES + 1)
             if len(raw) > PROFILE_DOCUMENT_BYTES:
-                raise ValueError("Metadata profile document exceeds its size limit.")
+                raise ValueError(tr("Metadata profile document exceeds its size limit."))
             incoming = decode_metadata_profile_document(raw.decode("utf-8"))
             if not incoming["profiles"]:
-                raise ValueError("This file contains no custom metadata profiles.")
+                raise ValueError(tr("This file contains no custom metadata profiles."))
 
             document = self.candidate()
             names = {
@@ -2271,9 +2327,11 @@ class MetadataProfilesTab(QWidget):
             for profile in incoming["profiles"]:
                 while profile["name"].casefold() in names:
                     name, accepted = QInputDialog.getText(
-                        self, "Rename imported metadata profile",
-                        f'A profile named "{profile["name"]}" already exists.\n'
-                        "Import this profile with another name:",
+                        self, tr("Rename imported metadata profile"),
+                        tr(
+                            'A profile named "{name}" already exists.\n'
+                            "Import this profile with another name:"
+                        ).format(name=profile["name"]),
                         text=profile["name"],
                     )
                     if not accepted:
@@ -2293,12 +2351,12 @@ class MetadataProfilesTab(QWidget):
             self.load_document(document, selected)
         except (OSError, ValueError, TypeError, RecursionError) as error:
             QMessageBox.warning(
-                self, "Unable to import metadata profiles", str(error)
+                self, tr("Unable to import metadata profiles"), str(error)
             )
             return
 
         self.transfer_status.setText(
-            "Profiles imported into pending Settings. Use Apply or OK to save."
+            tr("Profiles imported into pending Settings. Use Apply or OK to save.")
         )
         self.transfer_status.show()
 
@@ -2306,14 +2364,14 @@ class MetadataProfilesTab(QWidget):
         document = self.candidate()
         if not document["profiles"]:
             QMessageBox.information(
-                self, "Export metadata profiles",
-                "There are no custom metadata profiles to export.",
+                self, tr("Export metadata profiles"),
+                tr("There are no custom metadata profiles to export."),
             )
             return
 
         filename, _ = QFileDialog.getSaveFileName(
-            self, "Export metadata profiles", "kimng-metadata-profiles.json",
-            "KIMng metadata profiles (*.json)",
+            self, tr("Export metadata profiles"), "kimng-metadata-profiles.json",
+            tr("KIMng metadata profiles (*.json)"),
         )
         if not filename:
             return
@@ -2326,12 +2384,12 @@ class MetadataProfilesTab(QWidget):
             export_metadata_profiles(document, destination)
         except (OSError, ValueError, TypeError, RecursionError) as error:
             QMessageBox.warning(
-                self, "Unable to export metadata profiles", str(error)
+                self, tr("Unable to export metadata profiles"), str(error)
             )
             return
 
         self.transfer_status.setText(
-            "Custom profiles exported. Pending Settings were not saved."
+            tr("Custom profiles exported. Pending Settings were not saved.")
         )
         self.transfer_status.show()
 
@@ -2358,8 +2416,8 @@ class MetadataProfilesTab(QWidget):
             for item in builtin_metadata_profiles()
         ):
             QMessageBox.information(
-                self, "Built-in metadata profile",
-                "Use New… and Copy another profile to customize this collection."
+                self, tr("Built-in metadata profile"),
+                tr("Use New… and Copy another profile to customize this collection.")
             )
             return None
 
@@ -2385,7 +2443,7 @@ class MetadataProfilesTab(QWidget):
             for profile in available_metadata_profiles(document):
                 name = profile["name"]
                 label = (
-                    name + " (built-in)"
+                    tr("{name} (built-in)").format(name=name)
                     if name in builtin_names else name
                 )
                 self.selector.addItem(label, name)
@@ -2415,7 +2473,7 @@ class MetadataProfilesTab(QWidget):
             self.load_document(document, selected)
         except (ValueError, TypeError) as error:
             QMessageBox.warning(
-                self, "Unable to change metadata profile", str(error)
+                self, tr("Unable to change metadata profile"), str(error)
             )
 
     def show_profile(self, *_):
@@ -2423,16 +2481,23 @@ class MetadataProfilesTab(QWidget):
         profile = self.current_profile()
 
         if profile is None:
-            self.description.setText("Create or restore a profile.")
+            self.description.setText(tr("Create or restore a profile."))
             return
 
         fields = profile["fields"]
         populated = sum(field["value"] is not None for field in fields)
 
-        summary = (
-            f"{len(fields)} fields · "
-            f"{populated} specified values"
-        )
+        fields_text = trn(
+            "{count} field",
+            "{count} fields",
+            len(fields),
+        ).format(count=len(fields))
+        values_text = trn(
+            "{count} specified value",
+            "{count} specified values",
+            populated,
+        ).format(count=populated)
+        summary = f"{fields_text} · {values_text}"
 
         self.description.setText(
             profile["description"] + "\n" + summary
@@ -2456,7 +2521,7 @@ class MetadataProfilesTab(QWidget):
 
     def new_profile(self, copy_from=None):
         editor = QDialog(self)
-        editor.setWindowTitle("KIMng - New metadata profile")
+        editor.setWindowTitle(tr("KIMng - New metadata profile"))
         editor.setMinimumWidth(440)
 
         layout = QVBoxLayout(editor)
@@ -2464,8 +2529,8 @@ class MetadataProfilesTab(QWidget):
 
         mode = QComboBox()
         mode.setObjectName("newProfileMode")
-        mode.addItem("Blank", "blank")
-        mode.addItem("Copy another profile", "copy")
+        mode.addItem(tr("Blank"), "blank")
+        mode.addItem(tr("Copy another profile"), "copy")
 
         source_profile = QComboBox()
         source_profile.setObjectName("newProfileSource")
@@ -2481,12 +2546,12 @@ class MetadataProfilesTab(QWidget):
 
         name = QLineEdit()
         name.setObjectName("newProfileName")
-        name.setPlaceholderText("Enter a profile name")
+        name.setPlaceholderText(tr("Enter a profile name"))
         name.setClearButtonEnabled(True)
 
-        form.addRow("Start with:", mode)
-        form.addRow("Copy from:", source_profile)
-        form.addRow("New profile name:", name)
+        form.addRow(tr("Start with:"), mode)
+        form.addRow(tr("Copy from:"), source_profile)
+        form.addRow(tr("New profile name:"), name)
 
         layout.addLayout(form)
 
@@ -2501,7 +2566,7 @@ class MetadataProfilesTab(QWidget):
         style_button_box(buttons)
 
         create_button = buttons.button(QDialogButtonBox.Ok)
-        create_button.setText("Create profile")
+        create_button.setText(tr("Create profile"))
 
         buttons.accepted.connect(editor.accept)
         buttons.rejected.connect(editor.reject)
@@ -2522,7 +2587,7 @@ class MetadataProfilesTab(QWidget):
                 error = ""
                 valid = False
             elif proposed.casefold() in existing:
-                error = "A profile with this name already exists."
+                error = tr("A profile with this name already exists.")
                 valid = False
             else:
                 try:
@@ -2584,8 +2649,8 @@ class MetadataProfilesTab(QWidget):
         old = profile["name"]
 
         name, ok = QInputDialog.getText(
-            self, "Rename metadata profile",
-            "Profile name:", text=old
+            self, tr("Rename metadata profile"),
+            tr("Profile name:"), text=old
         )
 
         if not ok:
@@ -2605,8 +2670,8 @@ class MetadataProfilesTab(QWidget):
         name = profile["name"]
 
         if QMessageBox.question(
-            self, "Delete metadata profile",
-            f'Delete "{name}"?',
+            self, tr("Delete metadata profile"),
+            tr('Delete "{name}"?').format(name=name),
             QMessageBox.Yes | QMessageBox.Cancel,
             QMessageBox.Cancel,
         ) != QMessageBox.Yes:
@@ -2663,8 +2728,8 @@ class MetadataProfilesTab(QWidget):
     def add_collection(self):
         collections = builtin_metadata_profiles()
         name, ok = QInputDialog.getItem(
-            self, "Add metadata field collection",
-            "Field collection:",
+            self, tr("Add metadata field collection"),
+            tr("Field collection:"),
             [profile["name"] for profile in collections],
             0, False,
         )
@@ -2706,7 +2771,7 @@ class MetadataProfilesTab(QWidget):
         field = target["fields"][index]
 
         editor = QDialog(self)
-        editor.setWindowTitle("KIMng - Edit metadata value")
+        editor.setWindowTitle(tr("KIMng - Edit metadata value"))
         layout = QFormLayout(editor)
 
         label = QLabel(profile_field_label(field["selector"]))
@@ -2721,10 +2786,10 @@ class MetadataProfilesTab(QWidget):
             else field["value"] or ""
         )
 
-        multiple = QCheckBox("Multiple values, one per line")
+        multiple = QCheckBox(tr("Multiple values, one per line"))
         multiple.setChecked(isinstance(field["value"], list))
 
-        layout.addRow("Value (optional):", value)
+        layout.addRow(tr("Value (optional):"), value)
         layout.addRow(multiple)
 
         buttons = QDialogButtonBox(
@@ -2751,8 +2816,8 @@ class MetadataProfilesTab(QWidget):
 
     def restore_defaults(self):
         if QMessageBox.question(
-            self, "Restore metadata profile defaults",
-            "Replace all metadata profiles with the built-in collections?",
+            self, tr("Restore metadata profile defaults"),
+            tr("Replace all metadata profiles with the built-in collections?"),
             QMessageBox.Yes | QMessageBox.Cancel,
             QMessageBox.Cancel,
         ) == QMessageBox.Yes:
@@ -2785,30 +2850,32 @@ class ConfigurationRestorationTab(QWidget):
         layout.setSpacing(10)
 
         layout.addWidget(settings_page_heading(
-            "Configuration Backup/Restore",
-            "Create and restore configuration checkpoints.",
+            tr("Configuration Backup/Restore"),
+            tr("Create and restore configuration checkpoints."),
         ))
 
         actions = QHBoxLayout()
 
         self.reset_button = QPushButton(
             QIcon.fromTheme("edit-undo"),
-            "Reset all…",
+            tr("Reset all…"),
         )
 
         self.reset_button.setToolTip(
-            "Preview restoring all supported preferences "
-            "to their defaults"
+            tr(
+                "Preview restoring all supported preferences "
+                "to their defaults"
+            )
         )
 
         self.create_button = QPushButton(
             QIcon.fromTheme("bookmark-new"),
-            "Save checkpoint…",
+            tr("Save checkpoint…"),
         )
 
         self.import_button = QPushButton(
             QIcon.fromTheme("document-import"),
-            "Import…",
+            tr("Import…"),
         )
 
         self.refresh_button = QPushButton(
@@ -2817,11 +2884,11 @@ class ConfigurationRestorationTab(QWidget):
         )
 
         self.refresh_button.setToolTip(
-            "Refresh checkpoint history"
+            tr("Refresh checkpoint history")
         )
 
         self.refresh_button.setAccessibleName(
-            "Refresh checkpoint history"
+            tr("Refresh checkpoint history")
         )
 
         actions.addWidget(self.create_button)
@@ -2834,11 +2901,11 @@ class ConfigurationRestorationTab(QWidget):
 
         self.history = QTreeWidget()
         self.history.setAccessibleName(
-            "Configuration checkpoint history"
+            tr("Configuration checkpoint history")
         )
         self.history.setHeaderLabels((
-            "Checkpoint",
-            "Created",
+            tr("Checkpoint"),
+            tr("Created"),
         ))
 
         self.history.setRootIsDecorated(False)
@@ -2874,31 +2941,31 @@ class ConfigurationRestorationTab(QWidget):
 
         self.restore_button = QPushButton(
             QIcon.fromTheme("document-revert"),
-            "Restore…",
+            tr("Restore…"),
         )
 
         self.restore_button.setToolTip(
-            "Preview configuration changes before restoration"
+            tr("Preview configuration changes before restoration")
         )
 
         self.details_button = QPushButton(
             QIcon.fromTheme("document-properties"),
-            "Details…",
+            tr("Details…"),
         )
 
         self.rename_button = QPushButton(
             QIcon.fromTheme("edit-rename"),
-            "Rename…",
+            tr("Rename…"),
         )
 
         self.export_button = QPushButton(
             QIcon.fromTheme("document-export"),
-            "Export…",
+            tr("Export…"),
         )
 
         self.delete_button = QPushButton(
             QIcon.fromTheme("edit-delete"),
-            "Delete…",
+            tr("Delete…"),
         )
 
         for button in (
@@ -2916,7 +2983,7 @@ class ConfigurationRestorationTab(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setAccessibleName(
-            "Configuration checkpoint status"
+            tr("Configuration checkpoint status")
         )
         layout.addWidget(self.status)
 
@@ -3014,12 +3081,12 @@ class ConfigurationRestorationTab(QWidget):
         if self.selection() is None:
             reason = item.toolTip(0)
 
-            action = menu.addAction("Show problem…")
+            action = menu.addAction(tr("Show problem…"))
 
             action.triggered.connect(
                 lambda: QMessageBox.warning(
                     self,
-                    "Invalid or incompatible checkpoint",
+                    tr("Invalid or incompatible checkpoint"),
                     reason,
                 )
             )
@@ -3084,7 +3151,7 @@ class ConfigurationRestorationTab(QWidget):
 
         if selected is None:
             raise ValueError(
-                "Select a configuration checkpoint first."
+                tr("Select a configuration checkpoint first.")
             )
 
         path, original = selected
@@ -3093,15 +3160,17 @@ class ConfigurationRestorationTab(QWidget):
 
         if path.parent != self.checkpoints.root:
             raise ValueError(
-                "Unexpected checkpoint location."
+                tr("Unexpected checkpoint location.")
             )
 
         current = self.checkpoints.read(path)
 
         if current != original:
             raise ValueError(
-                "The selected checkpoint changed. "
-                "Refresh the checkpoint history."
+                tr(
+                    "The selected checkpoint changed. "
+                    "Refresh the checkpoint history."
+                )
             )
 
         return path, current
@@ -3111,11 +3180,11 @@ class ConfigurationRestorationTab(QWidget):
         info = path.lstat()
         if stat.S_ISLNK(info.st_mode):
             raise ValueError(
-                "Refusing to delete a symbolic link in the checkpoint directory."
+                tr("Refusing to delete a symbolic link in the checkpoint directory.")
             )
         if not stat.S_ISREG(info.st_mode):
             raise ValueError(
-                "Only regular checkpoint files can be deleted."
+                tr("Only regular checkpoint files can be deleted.")
             )
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 
@@ -3124,7 +3193,7 @@ class ConfigurationRestorationTab(QWidget):
 
         if selected is None:
             raise ValueError(
-                "Select a configuration checkpoint first."
+                tr("Select a configuration checkpoint first.")
             )
 
         path, original_token = selected
@@ -3135,15 +3204,17 @@ class ConfigurationRestorationTab(QWidget):
             or path.parent != self.checkpoints.root
         ):
             raise ValueError(
-                "Unexpected checkpoint location."
+                tr("Unexpected checkpoint location.")
             )
 
         current_token = self._invalid_file_token(path)
 
         if original_token is None or current_token != original_token:
             raise ValueError(
-                "The selected checkpoint changed. "
-                "Refresh the checkpoint history."
+                tr(
+                    "The selected checkpoint changed. "
+                    "Refresh the checkpoint history."
+                )
             )
 
         return path, current_token
@@ -3259,7 +3330,7 @@ class ConfigurationRestorationTab(QWidget):
                 for path, error in invalid:
                     item = QTreeWidgetItem((
                         path.name,
-                        "Unavailable",
+                        tr("Unavailable"),
                     ))
 
                     item.setIcon(
@@ -3277,7 +3348,7 @@ class ConfigurationRestorationTab(QWidget):
 
                     item.setToolTip(
                         1,
-                        "Invalid, incompatible or unreadable checkpoint",
+                        tr("Invalid, incompatible or unreadable checkpoint"),
                     )
 
                     item.setSizeHint(
@@ -3315,39 +3386,47 @@ class ConfigurationRestorationTab(QWidget):
                     continue
 
             if measured_bytes >= 1024 * 1024:
-                storage = (
-                    f"{measured_bytes / (1024 * 1024):.2f} MiB"
+                storage = tr("{size:.2f} MiB").format(
+                    size=measured_bytes / (1024 * 1024)
                 )
 
             elif measured_bytes >= 1024:
-                storage = (
-                    f"{measured_bytes / 1024:.1f} KiB"
+                storage = tr("{size:.1f} KiB").format(
+                    size=measured_bytes / 1024
                 )
 
             else:
-                storage = f"{measured_bytes} bytes"
+                storage = trn(
+                    "{count} byte",
+                    "{count} bytes",
+                    measured_bytes,
+                ).format(count=measured_bytes)
 
             total = len(valid) + len(invalid)
 
             if total:
-                message = (
-                    f"{total} checkpoint"
-                    + ("" if total == 1 else "s")
-                    + (
-                        f" ({len(invalid)} unavailable)"
-                        if invalid
-                        else ""
+                count_text = trn(
+                    "{count} checkpoint",
+                    "{count} checkpoints",
+                    total,
+                ).format(count=total)
+                if invalid:
+                    unavailable_text = tr("({count} unavailable)").format(
+                        count=len(invalid)
                     )
-                    + " · " + storage
-                )
+                    message = f"{count_text} {unavailable_text} · {storage}"
+                else:
+                    message = f"{count_text} · {storage}"
             else:
-                message = "No configuration checkpoints."
+                message = tr("No configuration checkpoints.")
 
             self.status.setText(message)
 
             self.status.setToolTip(
-                "Storage usage includes validated checkpoints only. "
-                "Unavailable checkpoints are not modified."
+                tr(
+                    "Storage usage includes validated checkpoints only. "
+                    "Unavailable checkpoints are not modified."
+                )
             )
 
             self.update_actions()
@@ -3361,8 +3440,9 @@ class ConfigurationRestorationTab(QWidget):
             self.invalid_entries = {}
 
             self.status.setText(
-                "Checkpoint history unavailable: "
-                + str(error)
+                tr("Checkpoint history unavailable: {error}").format(
+                    error=error
+                )
             )
 
             self.update_actions()
@@ -3372,36 +3452,37 @@ class ConfigurationRestorationTab(QWidget):
 
         window = QDialog(self)
         window.setWindowTitle(
-            "KIMng - Save configuration checkpoint"
+            tr("KIMng - Save configuration checkpoint")
         )
         window.resize(490, 460)
 
         layout = QVBoxLayout(window)
 
         layout.addWidget(settings_page_heading(
-            "Save checkpoint",
-            "Choose which saved preferences to include.",
+            tr("Save checkpoint"),
+            tr("Choose which saved preferences to include."),
         ))
 
         form = QFormLayout()
 
         description = QLineEdit(
-            "Configuration checkpoint "
-            + QLocale.system().toString(
-                QDate.currentDate(),
-                QLocale.ShortFormat,
+            tr("Configuration checkpoint {date}").format(
+                date=QLocale.system().toString(
+                    QDate.currentDate(),
+                    QLocale.ShortFormat,
+                )
             )
         )
 
         description.setMaxLength(200)
         description.setAccessibleName(
-            "Checkpoint description"
+            tr("Checkpoint description")
         )
 
-        form.addRow("Description:", description)
+        form.addRow(tr("Description:"), description)
         layout.addLayout(form)
 
-        group = QGroupBox("Configuration categories")
+        group = QGroupBox(tr("Configuration categories"))
         categories_layout = QVBoxLayout(group)
 
         choices = {}
@@ -3411,7 +3492,7 @@ class ConfigurationRestorationTab(QWidget):
             "Metadata reading preferences",
             "Metadata overview fields",
         ):
-            choice = QCheckBox(name)
+            choice = QCheckBox(tr(CHECKPOINT_CATEGORY_LABELS.get(name, name)))
             choice.setChecked(True)
 
             choices[name] = choice
@@ -3419,8 +3500,8 @@ class ConfigurationRestorationTab(QWidget):
 
         selection_row = QHBoxLayout()
 
-        select_all = QPushButton("Select all")
-        select_none = QPushButton("Clear selection")
+        select_all = QPushButton(tr("Select all"))
+        select_none = QPushButton(tr("Clear selection"))
 
         selection_row.addWidget(select_all)
         selection_row.addWidget(select_none)
@@ -3431,9 +3512,11 @@ class ConfigurationRestorationTab(QWidget):
         layout.addWidget(group)
 
         note = QLabel(
-            "Checkpoints contain saved preferences only. "
-            "Unapplied changes, recipes, images and caches "
-            "are not included."
+            tr(
+                "Checkpoints contain saved preferences only. "
+                "Unapplied changes, recipes, images and caches "
+                "are not included."
+            )
         )
 
         note.setWordWrap(True)
@@ -3448,7 +3531,7 @@ class ConfigurationRestorationTab(QWidget):
         style_button_box(buttons)
 
         create = buttons.button(QDialogButtonBox.Ok)
-        create.setText("Save checkpoint")
+        create.setText(tr("Save checkpoint"))
 
         def update_create(*_unused):
             create.setEnabled(
@@ -3521,31 +3604,37 @@ class ConfigurationRestorationTab(QWidget):
                 self.configuration
             ) != general:
                 raise ValueError(
-                    "General preferences changed during "
-                    "checkpoint creation."
+                    tr(
+                        "General preferences changed during "
+                        "checkpoint creation."
+                    )
                 )
 
             if metadata_store_snapshot(
                 self.preferences
             ) != metadata:
                 raise ValueError(
-                    "Metadata preferences changed during "
-                    "checkpoint creation."
+                    tr(
+                        "Metadata preferences changed during "
+                        "checkpoint creation."
+                    )
                 )
 
             if overview_store_snapshot(
                 self.preferences
             ) != overview:
                 raise ValueError(
-                    "Metadata overview fields changed during "
-                    "checkpoint creation."
+                    tr(
+                        "Metadata overview fields changed during "
+                        "checkpoint creation."
+                    )
                 )
 
             self.checkpoints.write(document)
 
         except (OSError, ValueError, RuntimeError, TypeError) as error:
             self.report_error(
-                "Unable to create checkpoint",
+                tr("Unable to create checkpoint"),
                 error,
             )
             return
@@ -3557,15 +3646,15 @@ class ConfigurationRestorationTab(QWidget):
         self.refresh()
 
         self.status.setText(
-            "Checkpoint created from selected saved preferences."
+            tr("Checkpoint created from selected saved preferences.")
         )
 
     def import_checkpoint(self):
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Import configuration checkpoint",
+            tr("Import configuration checkpoint"),
             "",
-            "KIMng configuration checkpoints (*.json);;All files (*)",
+            tr("KIMng configuration checkpoints (*.json);;All files (*)"),
         )
 
         if not filename:
@@ -3599,7 +3688,7 @@ class ConfigurationRestorationTab(QWidget):
             RecursionError,
         ) as error:
             self.report_error(
-                "Unable to import checkpoint",
+                tr("Unable to import checkpoint"),
                 error,
             )
             return
@@ -3611,7 +3700,7 @@ class ConfigurationRestorationTab(QWidget):
         self.refresh()
 
         self.status.setText(
-            "Checkpoint imported. Active preferences are unchanged."
+            tr("Checkpoint imported. Active preferences are unchanged.")
         )
 
     def export_checkpoint(self):
@@ -3620,11 +3709,11 @@ class ConfigurationRestorationTab(QWidget):
 
             filename, _ = QFileDialog.getSaveFileName(
                 self,
-                "Export configuration checkpoint",
+                tr("Export configuration checkpoint"),
                 str(Path.home() / (
                     "kimng-" + path.name
                 )),
-                "KIMng configuration checkpoints (*.json)",
+                tr("KIMng configuration checkpoints (*.json)"),
             )
 
             if not filename:
@@ -3645,7 +3734,7 @@ class ConfigurationRestorationTab(QWidget):
             )
 
             self.status.setText(
-                "Configuration checkpoint exported."
+                tr("Configuration checkpoint exported.")
             )
 
         except (
@@ -3654,7 +3743,7 @@ class ConfigurationRestorationTab(QWidget):
             RuntimeError,
         ) as error:
             self.report_error(
-                "Unable to export checkpoint",
+                tr("Unable to export checkpoint"),
                 error,
             )
 
@@ -3666,8 +3755,8 @@ class ConfigurationRestorationTab(QWidget):
 
             description, accepted = QInputDialog.getText(
                 self,
-                "Rename configuration checkpoint",
-                "Description:",
+                tr("Rename configuration checkpoint"),
+                tr("Description:"),
                 text=checkpoint_label(
                     document["payload"]
                 ),
@@ -3688,7 +3777,7 @@ class ConfigurationRestorationTab(QWidget):
 
             if current != document:
                 raise ValueError(
-                    "Checkpoint changed before renaming."
+                    tr("Checkpoint changed before renaming.")
                 )
 
             payload = dict(current["payload"])
@@ -3710,7 +3799,7 @@ class ConfigurationRestorationTab(QWidget):
 
             if len(encoded) > CHECKPOINT_LIMIT:
                 raise ValueError(
-                    "Renamed checkpoint exceeds its size limit."
+                    tr("Renamed checkpoint exceeds its size limit.")
                 )
 
             fd, temporary = tempfile.mkstemp(
@@ -3727,7 +3816,7 @@ class ConfigurationRestorationTab(QWidget):
 
                 if self.checkpoints.read(path) != current:
                     raise ValueError(
-                        "Checkpoint changed before publication."
+                        tr("Checkpoint changed before publication.")
                     )
 
                 os.replace(temporary, path)
@@ -3737,7 +3826,7 @@ class ConfigurationRestorationTab(QWidget):
 
         except (OSError, ValueError, RuntimeError) as error:
             self.report_error(
-                "Unable to rename checkpoint",
+                tr("Unable to rename checkpoint"),
                 error,
             )
             return
@@ -3756,20 +3845,24 @@ class ConfigurationRestorationTab(QWidget):
         if len(targets) == 1:
             kind, path, state = targets[0]
             prompt = (
-                "Permanently delete this checkpoint?\n\n"
-                + checkpoint_label(state["payload"])
+                tr("Permanently delete this checkpoint?\n\n{name}").format(
+                    name=checkpoint_label(state["payload"])
+                )
                 if kind == "valid"
-                else "Permanently delete this unavailable checkpoint?\n\n"
-                + path.name
+                else tr("Permanently delete this unavailable checkpoint?\n\n{name}").format(
+                    name=path.name
+                )
             )
         else:
-            prompt = (
-                f"Permanently delete {len(targets)} selected checkpoints?"
-            )
+            prompt = trn(
+                "Permanently delete {count} selected checkpoint?",
+                "Permanently delete {count} selected checkpoints?",
+                len(targets),
+            ).format(count=len(targets))
 
         result = QMessageBox.question(
             self,
-            "Delete configuration checkpoint",
+            tr("Delete configuration checkpoint"),
             prompt,
             QMessageBox.Yes | QMessageBox.Cancel,
             QMessageBox.Cancel,
@@ -3791,17 +3884,17 @@ class ConfigurationRestorationTab(QWidget):
                         not CHECKPOINT_NAME.fullmatch(path.name)
                         or path.parent != self.checkpoints.root
                     ):
-                        raise ValueError("Unexpected checkpoint location.")
+                        raise ValueError(tr("Unexpected checkpoint location."))
 
                     if kind == "valid":
                         if self.checkpoints.read(path) != state:
                             raise ValueError(
-                                "Checkpoint changed before deletion."
+                                tr("Checkpoint changed before deletion.")
                             )
                     else:
                         if self._invalid_file_token(path) != state:
                             raise ValueError(
-                                "Checkpoint changed before deletion."
+                                tr("Checkpoint changed before deletion.")
                             )
 
                     path.unlink()
@@ -3810,7 +3903,7 @@ class ConfigurationRestorationTab(QWidget):
 
         except (OSError, ValueError, RuntimeError) as error:
             self.report_error(
-                "Unable to delete checkpoint",
+                tr("Unable to delete checkpoint"),
                 error,
             )
             return
@@ -3823,9 +3916,9 @@ class ConfigurationRestorationTab(QWidget):
 
         if failures:
             self.report_error(
-                "Unable to delete checkpoint"
+                tr("Unable to delete checkpoint")
                 if len(targets) == 1
-                else "Some checkpoints could not be deleted",
+                else tr("Some checkpoints could not be deleted"),
                 "\n".join(failures),
             )
 
@@ -3842,14 +3935,14 @@ class ConfigurationRestorationTab(QWidget):
 
             categories = [
                 (
-                    "General",
+                    tr("General"),
                     any(
                         key in general
                         for key in checkpoint_general_categories()["General"]
                     ),
                 ),
                 (
-                    "After Report and notifications",
+                    tr("After Report and notifications"),
                     any(
                         key.startswith((
                             "KIM_COMPLETION_",
@@ -3859,7 +3952,7 @@ class ConfigurationRestorationTab(QWidget):
                     ),
                 ),
                 (
-                    "Image processing",
+                    tr("Image processing"),
                     any(
                         key.startswith("KIM_WEB_QUALITY_")
                         or key in PROCESSING_DEFAULTS
@@ -3867,7 +3960,7 @@ class ConfigurationRestorationTab(QWidget):
                     ),
                 ),
                 (
-                    "Output filenames",
+                    tr("Output filenames"),
                     any(
                         key in checkpoint_general_categories()[
                             "Output filenames"
@@ -3876,19 +3969,19 @@ class ConfigurationRestorationTab(QWidget):
                     ),
                 ),
                 (
-                    "Metadata profiles",
+                    tr("Metadata profiles"),
                     METADATA_PROFILE_KEY in general,
                 ),
                 (
-                    "Location and maps",
+                    tr("Location and maps"),
                     "KIM_LOCATION_UNITS" in general,
                 ),
                 (
-                    "Metadata reading preferences",
+                    tr("Metadata reading preferences"),
                     bool(metadata),
                 ),
                 (
-                    "Metadata overview fields",
+                    tr("Metadata overview fields"),
                     "overview" in payload,
                 ),
             ]
@@ -3896,59 +3989,67 @@ class ConfigurationRestorationTab(QWidget):
             details = [
                 checkpoint_label(payload),
                 "",
-                "Created: " + checkpoint_local_time(payload),
-                "Checkpoint schema: " + str(payload["schema"]),
-                "Configuration schema: "
-                + str(payload["configuration_schema"]),
-                "Integrity: Checksum verified",
-                "Compatibility: Supported",
+                tr("Created: {time}").format(time=checkpoint_local_time(payload)),
+                tr("Checkpoint schema: {schema}").format(schema=payload["schema"]),
+                tr("Configuration schema: {schema}").format(
+                    schema=payload["configuration_schema"]
+                ),
+                tr("Integrity: Checksum verified"),
+                tr("Compatibility: Supported"),
                 "",
-                "Captured categories",
-                "Only included preferences will be restored.",
-                "Excludes recipes, images, caches and unrelated "
-                "application configuration.",
+                tr("Captured categories"),
+                tr("Only included preferences will be restored."),
+                tr(
+                    "Excludes recipes, images, caches and unrelated "
+                    "application configuration."
+                ),
                 "",
             ]
 
             for name, included in categories:
                 details.append(
-                    ("Included: " if included else "Not included: ")
-                    + name
+                    tr("Included: {name}").format(name=name)
+                    if included
+                    else tr("Not included: {name}").format(name=name)
                 )
 
             details.extend((
                 "",
-                "Recognized preferences: " + str(
-                    sum(
+                tr("Recognized preferences: {count}").format(
+                    count=sum(
                         key not in CHECKPOINT_RETIRED_GENERAL_KEYS
                         for key in general
                     )
                 ),
-                "Metadata reading priority: "
-                + (
-                    " > ".join(metadata["priority"])
-                    if metadata
-                    else "Not included"
+                tr("Metadata reading priority: {value}").format(
+                    value=(
+                        " > ".join(metadata["priority"])
+                        if metadata
+                        else tr("Not included")
+                    )
                 ),
-                "Metadata overview fields: "
-                + (
-                    str(len(payload["overview"]))
-                    if "overview" in payload
-                    else "Not included"
+                tr("Metadata overview fields: {value}").format(
+                    value=(
+                        str(len(payload["overview"]))
+                        if "overview" in payload
+                        else tr("Not included")
+                    )
                 ),
                 "",
-                "SHA-256:",
+                tr("SHA-256:"),
                 document["sha256"],
                 "",
-                "Checksums detect corruption; they do not "
-                "authenticate the origin of a checkpoint.",
+                tr(
+                    "Checksums detect corruption; they do not "
+                    "authenticate the origin of a checkpoint."
+                ),
             ))
 
             report = "\n".join(details) + "\n"
 
             window = QDialog(self)
             window.setWindowTitle(
-                "KIMng - Checkpoint details"
+                tr("KIMng - Checkpoint details")
             )
             window.resize(680, 520)
 
@@ -3958,7 +4059,7 @@ class ConfigurationRestorationTab(QWidget):
             view.setReadOnly(True)
             view.setPlainText(report)
             view.setAccessibleName(
-                "Checkpoint details"
+                tr("Checkpoint details")
             )
 
             layout.addWidget(view, 1)
@@ -3967,7 +4068,7 @@ class ConfigurationRestorationTab(QWidget):
 
             copy = QPushButton(
                 QIcon.fromTheme("edit-copy"),
-                "Copy to Clipboard",
+                tr("Copy to Clipboard"),
             )
 
             copy.clicked.connect(
@@ -3997,7 +4098,7 @@ class ConfigurationRestorationTab(QWidget):
             RuntimeError,
         ) as error:
             self.report_error(
-                "Unable to inspect checkpoint",
+                tr("Unable to inspect checkpoint"),
                 error,
             )
 
@@ -4007,7 +4108,7 @@ class ConfigurationRestorationTab(QWidget):
 
             if self.preview_restore is None:
                 raise RuntimeError(
-                    "Restoration controls are not available."
+                    tr("Restoration controls are not available.")
                 )
 
             self.preview_restore(document)
@@ -4019,7 +4120,7 @@ class ConfigurationRestorationTab(QWidget):
             TypeError,
         ) as error:
             self.report_error(
-                "Unable to restore checkpoint",
+                tr("Unable to restore checkpoint"),
                 error,
             )
 
@@ -4060,16 +4161,16 @@ class MetadataSettingsTab(QWidget):
 
         if not sources_only:
             layout.addWidget(settings_page_heading(
-                "Metadata",
-                "Configure how KIMng reads and handles image metadata.",
+                tr("Metadata"),
+                tr("Configure how KIMng reads and handles image metadata."),
             ))
 
-        reading_group = QGroupBox("Reading priority")
+        reading_group = QGroupBox(tr("Reading priority"))
         reading_layout = QVBoxLayout(reading_group)
         reading_layout.setSpacing(8)
 
         description = QLabel(
-            "Use the first available supported value in this order."
+            tr("Use the first available supported value in this order.")
         )
         description.setWordWrap(True)
 
@@ -4077,12 +4178,14 @@ class MetadataSettingsTab(QWidget):
 
         self.sources = QListWidget()
         self.sources.setAccessibleName(
-            "Metadata reading priority"
+            tr("Metadata reading priority")
         )
 
         self.sources.setAccessibleDescription(
-            "Use Move up, Move down, or drag an item "
-            "to change the reading priority."
+            tr(
+                "Use Move up, Move down, or drag an item "
+                "to change the reading priority."
+            )
         )
 
         self.sources.addItems(preferences.priority)
@@ -4130,12 +4233,12 @@ class MetadataSettingsTab(QWidget):
 
         up = QPushButton(
             QIcon.fromTheme("go-up"),
-            "Move up",
+            tr("Move up"),
         )
 
         down = QPushButton(
             QIcon.fromTheme("go-down"),
-            "Move down",
+            tr("Move down"),
         )
 
         controls.addWidget(up)
@@ -4179,7 +4282,7 @@ class MetadataSettingsTab(QWidget):
         update_moves()
 
         synchronization = QGroupBox(
-            "Synchronization"
+            tr("Synchronization")
         )
 
         synchronization_layout = QVBoxLayout(
@@ -4188,7 +4291,7 @@ class MetadataSettingsTab(QWidget):
         synchronization_layout.setSpacing(6)
 
         self.sync_default = QCheckBox(
-            "Sync IPTC and XMP by default"
+            tr("Sync IPTC and XMP by default")
         )
 
         self.sync_default.setChecked(
@@ -4200,8 +4303,10 @@ class MetadataSettingsTab(QWidget):
         )
 
         note = QLabel(
-            "Applies to metadata edit plans. Metadata "
-            "writing is not yet enabled in the Editor."
+            tr(
+                "Applies to metadata edit plans. Metadata "
+                "writing is not yet enabled in the Editor."
+            )
         )
         note.setWordWrap(True)
 
@@ -4323,13 +4428,15 @@ def cache_tree_size(root):
     return total
 
 
-def inspect_map_cache(root, clear=False):
+def inspect_map_cache(root, clear=False, *, localized=True):
     """Use the same interprocess lock as the existing TileStore."""
+    _msg = tr if localized else (lambda text: text)
+
     if root is None:
-        return "Cache location unavailable.", False
+        return _msg("Cache location unavailable."), False
 
     if not root.exists() and not root.is_symlink():
-        return "No persistent map cache found.", False
+        return _msg("No persistent map cache found."), False
 
     try:
         for parent in (root.parent, root):
@@ -4340,14 +4447,14 @@ def inspect_map_cache(root, clear=False):
                 or info.st_uid != os.getuid()
             ):
                 raise ValueError(
-                    "Cache ownership cannot be verified."
+                    _msg("Cache ownership cannot be verified.")
                 )
 
         lock_path = root / "cache.lock"
 
         if lock_path.is_symlink():
             raise ValueError(
-                "Unexpected cache lock type."
+                _msg("Unexpected cache lock type.")
             )
 
         if lock_path.exists():
@@ -4359,13 +4466,13 @@ def inspect_map_cache(root, clear=False):
                 or info.st_nlink != 1
             ):
                 raise ValueError(
-                    "Unexpected cache lock ownership."
+                    _msg("Unexpected cache lock ownership.")
                 )
 
         lock = QLockFile(str(lock_path))
 
         if not lock.tryLock(0):
-            return "Map cache is in use by another process.", False
+            return _msg("Map cache is in use by another process."), False
 
         try:
             used = cache_tree_size(root)
@@ -4383,13 +4490,17 @@ def inspect_map_cache(root, clear=False):
                 remaining = cache_tree_size(root)
 
                 return (
-                    "Map cache cleanup complete. "
-                    f"{remaining / 1048576:.2f} MiB remains.",
+                    _msg(
+                        "Map cache cleanup complete. "
+                        "{size:.2f} MiB remains."
+                    ).format(size=remaining / 1048576),
                     remaining > 0,
                 )
 
             return (
-                f"Persistent map cache: {used / 1048576:.2f} MiB",
+                _msg("Persistent map cache: {size:.2f} MiB").format(
+                    size=used / 1048576
+                ),
                 used > 0,
             )
 
@@ -4398,7 +4509,7 @@ def inspect_map_cache(root, clear=False):
 
     except (OSError, ValueError, ImportError, RuntimeError):
         return (
-            "Map cache could not be safely inspected or cleared.",
+            _msg("Map cache could not be safely inspected or cleared."),
             False,
         )
 
@@ -5143,7 +5254,7 @@ def runtime_diagnostics(configuration, cache_root):
         "------------------",
     ))
 
-    cache_status, can_clear = inspect_map_cache(cache_root)
+    cache_status, can_clear = inspect_map_cache(cache_root, localized=False)
 
     lines.append(cache_status)
 
@@ -5190,7 +5301,7 @@ class SystemInformationTab(QWidget):
 
         layout = QVBoxLayout(self)
 
-        heading = QLabel("System information")
+        heading = QLabel(tr("System information"))
         heading_font = heading.font()
         heading_font.setBold(True)
 
@@ -5203,7 +5314,7 @@ class SystemInformationTab(QWidget):
         layout.addWidget(heading)
 
         intro = QLabel(
-            'View build information, dependencies and supported capabilities.'
+            tr("View build information, dependencies and supported capabilities.")
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -5213,9 +5324,9 @@ class SystemInformationTab(QWidget):
         self.information.setOpenLinks(False)
         self.information.setOpenExternalLinks(False)
         self.information.setFrameShape(QFrame.NoFrame)
-        self.information.setAccessibleName("System information")
+        self.information.setAccessibleName(tr("System information"))
         self.information.setPlaceholderText(
-            "Open this page to inspect the installation."
+            tr("Open this page to inspect the installation.")
         )
         self.information.setMaximumWidth(900)
 
@@ -5226,7 +5337,7 @@ class SystemInformationTab(QWidget):
 
         layout.addLayout(information_row, 1)
 
-        self.status = QLabel("Information has not been collected.")
+        self.status = QLabel(tr("Information has not been collected."))
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
@@ -5234,25 +5345,25 @@ class SystemInformationTab(QWidget):
 
         self.refresh_button = QPushButton(
             QIcon.fromTheme("view-refresh"),
-            "Refresh",
+            tr("Refresh"),
         )
 
         self.copy_button = QPushButton(
             QIcon.fromTheme("edit-copy"),
-            "Copy to Clipboard",
+            tr("Copy to Clipboard"),
         )
         self.copy_button.setToolTip(
-            "Copy formatted plaintext system information."
+            tr("Copy formatted plaintext system information.")
         )
 
         self.report_button = QPushButton(
             QIcon.fromTheme("document-export"),
-            "Support report…",
+            tr("Support report…"),
         )
 
         self.clear_button = QPushButton(
             QIcon.fromTheme("edit-delete"),
-            "Clear map cache…",
+            tr("Clear map cache…"),
         )
 
         actions.addWidget(self.refresh_button)
@@ -5283,7 +5394,7 @@ class SystemInformationTab(QWidget):
         self.refresh_button.setEnabled(False)
         self.report_button.setEnabled(False)
         self.copy_button.setEnabled(False)
-        self.status.setText("Collecting system information…")
+        self.status.setText(tr("Collecting system information…"))
 
         # Capture values before starting the worker. The worker never
         # reads or modifies GUI widgets.
@@ -5300,8 +5411,8 @@ class SystemInformationTab(QWidget):
                 )
             except Exception:
                 results.put((
-                    "System information could not be collected.",
-                    "Diagnostic collection failed.",
+                    tr("System information could not be collected."),
+                    tr("Diagnostic collection failed."),
                     False,
                 ))
 
@@ -5331,7 +5442,7 @@ class SystemInformationTab(QWidget):
             report,
         )
         self.status.setText(
-            "System information collected."
+            tr("System information collected.")
         )
 
         self.refresh_button.setEnabled(True)
@@ -5349,14 +5460,14 @@ class SystemInformationTab(QWidget):
             self.refresh()
 
     def create_map_cache_group(self):
-        group = QGroupBox("Map cache")
+        group = QGroupBox(tr("Map cache"))
         group.setMaximumWidth(680)
 
         layout = QVBoxLayout(group)
         layout.setSpacing(8)
 
         self.cache_status = QLabel(
-            "Map cache usage has not been checked."
+            tr("Map cache usage has not been checked.")
         )
         self.cache_status.setWordWrap(True)
         self.cache_status.setTextInteractionFlags(
@@ -5367,9 +5478,11 @@ class SystemInformationTab(QWidget):
         layout.addWidget(self.cache_status)
 
         explanation = QLabel(
-            "Clearing cached map tiles frees disk space. "
-            "Images, metadata and location preferences are unaffected. "
-            "Maps may need to download tiles again."
+            tr(
+                "Clearing cached map tiles frees disk space. "
+                "Images, metadata and location preferences are unaffected. "
+                "Maps may need to download tiles again."
+            )
         )
         explanation.setWordWrap(True)
 
@@ -5390,9 +5503,9 @@ class SystemInformationTab(QWidget):
 
         refresh = QPushButton(
             QIcon.fromTheme("view-refresh"),
-            "Refresh",
+            tr("Refresh"),
         )
-        refresh.setToolTip("Refresh map cache usage")
+        refresh.setToolTip(tr("Refresh map cache usage"))
         refresh.clicked.connect(self.refresh_map_cache)
 
         row.addWidget(refresh)
@@ -5404,7 +5517,7 @@ class SystemInformationTab(QWidget):
         return group
 
     def create_health_cache_group(self):
-        group = QGroupBox("Image Health cache")
+        group = QGroupBox(tr("Image Health cache"))
         group.setMaximumWidth(680)
 
         layout = QVBoxLayout(group)
@@ -5415,7 +5528,7 @@ class SystemInformationTab(QWidget):
         )
 
         self.health_cache_enabled = QCheckBox(
-            "Reuse saved inspection results"
+            tr("Reuse saved inspection results")
         )
 
         self.health_cache_enabled.setChecked(
@@ -5431,16 +5544,18 @@ class SystemInformationTab(QWidget):
         layout.addWidget(self.health_cache_enabled)
 
         explanation = QLabel(
-            "Reuse qualified format, structure and decoding "
-            "observations between inspections. Metadata and "
-            "sidecars are still checked separately. Explicit "
-            "Recheck always performs a fresh inspection."
+            tr(
+                "Reuse qualified format, structure and decoding "
+                "observations between inspections. Metadata and "
+                "sidecars are still checked separately. Explicit "
+                "Recheck always performs a fresh inspection."
+            )
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
 
         self.health_cache_status = QLabel(
-            "Image Health cache usage has not been checked."
+            tr("Image Health cache usage has not been checked.")
         )
         self.health_cache_status.setWordWrap(True)
         self.health_cache_status.setTextInteractionFlags(
@@ -5453,12 +5568,12 @@ class SystemInformationTab(QWidget):
         row = QHBoxLayout()
 
         self.health_cache_refresh = QPushButton(
-            QIcon.fromTheme("view-refresh"), "Refresh"
+            QIcon.fromTheme("view-refresh"), tr("Refresh")
         )
 
         self.health_cache_clear = QPushButton(
             QIcon.fromTheme("edit-delete"),
-            "Clear Image Health cache…",
+            tr("Clear Image Health cache…"),
         )
         self.health_cache_clear.setEnabled(False)
 
@@ -5499,8 +5614,8 @@ class SystemInformationTab(QWidget):
         ):
             QMessageBox.warning(
                 self,
-                "Image Health cache",
-                "The cache preference could not be saved.",
+                tr("Image Health cache"),
+                tr("The cache preference could not be saved."),
             )
 
     def refresh_health_cache(self):
@@ -5521,11 +5636,13 @@ class SystemInformationTab(QWidget):
     def clear_health_cache(self):
         answer = QMessageBox.question(
             self,
-            "Clear Image Health cache",
-            "Remove saved Image Health inspection results?\n\n"
-            "Source images, metadata, reports and preferences "
-            "will not be removed. Subsequent inspections may "
-            "take longer.",
+            tr("Clear Image Health cache"),
+            tr(
+                "Remove saved Image Health inspection results?\n\n"
+                "Source images, metadata, reports and preferences "
+                "will not be removed. Subsequent inspections may "
+                "take longer."
+            ),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -5543,8 +5660,8 @@ class SystemInformationTab(QWidget):
         self.health_cache_clear.setEnabled(False)
 
         self.health_cache_status.setText(
-            "Clearing saved inspection results…"
-            if clear else "Checking cache usage…"
+            tr("Clearing saved inspection results…")
+            if clear else tr("Checking cache usage…")
         )
 
         results = self.health_cache_results
@@ -5589,29 +5706,30 @@ class SystemInformationTab(QWidget):
         state = result["state"]
 
         if state == "busy":
-            text = (
+            text = tr(
                 "Image Health cache is in use. "
                 "Close active inspections and refresh."
             )
 
         elif state == "failure":
-            text = (
+            text = tr(
                 "Image Health cache could not be safely "
-                "inspected or cleared. "
-                + result.get("reason", "")
-            )
+                "inspected or cleared. {reason}"
+            ).format(reason=result.get("reason", ""))
 
         elif state == "cleared":
-            text = "Saved inspection results cleared."
+            text = tr("Saved inspection results cleared.")
 
         elif state == "absent":
-            text = "No saved inspection results."
+            text = tr("No saved inspection results.")
 
         else:
-            text = (
-                f'{result["entries"]:,} saved observations · '
-                f'{result["bytes"] / 1048576:.2f} MiB'
-            )
+            count = result["entries"]
+            text = trn(
+                "{count:,} saved observation · {size:.2f} MiB",
+                "{count:,} saved observations · {size:.2f} MiB",
+                count,
+            ).format(count=count, size=result["bytes"] / 1048576)
 
         self.health_cache_status.setText(text)
 
@@ -5634,11 +5752,13 @@ class SystemInformationTab(QWidget):
     def clear_cache(self):
         answer = QMessageBox.question(
             self,
-            "Clear map cache",
-            "Remove cached OpenStreetMap tiles?\n\n"
-            "This does not remove source images, metadata, "
-            "preferences or active processing workspaces.\n\n"
-            "Maps may need to download their tiles again.",
+            tr("Clear map cache"),
+            tr(
+                "Remove cached OpenStreetMap tiles?\n\n"
+                "This does not remove source images, metadata, "
+                "preferences or active processing workspaces.\n\n"
+                "Maps may need to download their tiles again."
+            ),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -5653,7 +5773,7 @@ class SystemInformationTab(QWidget):
 
         QMessageBox.information(
             self,
-            "Map cache",
+            tr("Map cache"),
             status,
         )
 
@@ -5671,27 +5791,29 @@ class SystemInformationTab(QWidget):
                 format_support_report(self.report)
             )
             self.status.setText(
-                "Plaintext system information copied to clipboard."
+                tr("Plaintext system information copied to clipboard.")
             )
 
     def show_report(self):
         from PySide6.QtWidgets import QFileDialog
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("KIMng - Support report")
+        dialog.setWindowTitle(tr("KIMng - Support report"))
         dialog.resize(740, 620)
 
         layout = QVBoxLayout(dialog)
 
         note = QLabel(
-            "Review this report before copying or saving it. "
-            "Nothing is sent automatically."
+            tr(
+                "Review this report before copying or saving it. "
+                "Nothing is sent automatically."
+            )
         )
         note.setWordWrap(True)
         layout.addWidget(note)
 
         include_paths = QCheckBox(
-            "Include absolute installation and configuration paths"
+            tr("Include absolute installation and configuration paths")
         )
         layout.addWidget(include_paths)
 
@@ -5706,12 +5828,16 @@ class SystemInformationTab(QWidget):
             ).rstrip()
 
             if include_paths.isChecked():
-                report += (
+                report += tr(
                     "\n\nExplicitly included paths\n"
                     "-------------------------\n"
-                    f"Runtime: {Path(__file__).resolve()}\n"
-                    f"Configuration: {self.configuration}\n"
-                    f"Map cache: {self.cache_root}"
+                    "Runtime: {runtime}\n"
+                    "Configuration: {configuration}\n"
+                    "Map cache: {cache}"
+                ).format(
+                    runtime=Path(__file__).resolve(),
+                    configuration=self.configuration,
+                    cache=self.cache_root,
                 )
 
             preview.setPlainText(report)
@@ -5724,11 +5850,11 @@ class SystemInformationTab(QWidget):
         )
 
         copy_button = buttons.addButton(
-            "Copy report",
+            tr("Copy report"),
             QDialogButtonBox.ActionRole,
         )
         save_button = buttons.addButton(
-            "Save report…",
+            tr("Save report…"),
             QDialogButtonBox.ActionRole,
         )
 
@@ -5742,9 +5868,9 @@ class SystemInformationTab(QWidget):
         def save_report():
             filename, _ = QFileDialog.getSaveFileName(
                 dialog,
-                "Save support report",
+                tr("Save support report"),
                 str(Path.home() / "kimng-support-report.txt"),
-                "Text files (*.txt)",
+                tr("Text files (*.txt)"),
             )
 
             if not filename:
@@ -5768,9 +5894,11 @@ class SystemInformationTab(QWidget):
             except OSError:
                 QMessageBox.warning(
                     dialog,
-                    "Unable to save support report",
-                    "The destination already exists or is not "
-                    "writable. Choose a new filename.",
+                    tr("Unable to save support report"),
+                    tr(
+                        "The destination already exists or is not "
+                        "writable. Choose a new filename."
+                    ),
                 )
 
         copy_button.clicked.connect(copy_report)
@@ -5833,7 +5961,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     general_defaults_requested = False
 
     dialog = SettingsDialog(parent)
-    dialog.setWindowTitle("KIMng - Settings")
+    dialog.setWindowTitle(tr("KIMng - Settings"))
     dialog.setMinimumWidth(680)
     dialog.resize(880, 640)
 
@@ -5851,15 +5979,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     search = QLineEdit()
     search.setObjectName("settingsSearch")
-    search.setPlaceholderText("Search settings…")
-    search.setAccessibleName("Search settings")
+    search.setPlaceholderText(tr("Search settings…"))
+    search.setAccessibleName(tr("Search settings"))
     search.setAccessibleDescription(
-        "Search preference names and categories. "
-        "Use Tab to reach matching settings and "
-        "Enter to open a selected result."
+        tr(
+            "Search preference names and categories. "
+            "Use Tab to reach matching settings and "
+            "Enter to open a selected result."
+        )
     )
     search.setToolTip(
-        "Search settings (Ctrl+F or Ctrl+K)"
+        tr("Search settings (Ctrl+F or Ctrl+K)")
     )
     search.setClearButtonEnabled(True)
     search.addAction(
@@ -5870,10 +6000,12 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     search_results = QListWidget()
     search_results.setObjectName("settingsSearchResults")
-    search_results.setAccessibleName("Matching settings")
+    search_results.setAccessibleName(tr("Matching settings"))
     search_results.setAccessibleDescription(
-        "Use the arrow keys to select a matching setting "
-        "and Enter to open it."
+        tr(
+            "Use the arrow keys to select a matching setting "
+            "and Enter to open it."
+        )
     )
     search_results.setHorizontalScrollBarPolicy(
         Qt.ScrollBarAlwaysOff
@@ -5886,17 +6018,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     navigation = QListWidget()
     navigation.setObjectName("settingsNavigation")
-    navigation.setAccessibleName("Settings categories")
+    navigation.setAccessibleName(tr("Settings categories"))
     navigation.setAccessibleDescription(
-        "Use the arrow keys to select a category. "
-        "Press Alt+Right to move to its controls."
+        tr(
+            "Use the arrow keys to select a category. "
+            "Press Alt+Right to move to its controls."
+        )
     )
     navigation.setUniformItemSizes(False)
     navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     navigation_layout.addWidget(navigation, 1)
 
     search_status = QLabel()
-    search_status.setAccessibleName("Search status")
+    search_status.setAccessibleName(tr("Search status"))
     search_status.setWordWrap(True)
     search_status.hide()
     navigation_layout.addWidget(search_status)
@@ -5911,8 +6045,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     settings_tab = QWidget()
     settings_layout = QVBoxLayout(settings_tab)
     settings_layout.addWidget(settings_page_heading(
-        "General",
-        "Configure general output behavior for KIMng.",
+        tr("General"),
+        tr("Configure general output behavior for KIMng."),
     ))
     form = QFormLayout()
     settings_layout.addLayout(form)
@@ -5932,37 +6066,39 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     policy = OutputPolicyChoice(values["KIM_POLICY"])
     policy.setObjectName("defaultOutputPolicy")
-    form.addRow("Default output policy:", policy)
+    form.addRow(tr("Default output policy:"), policy)
 
-    policy_locked = QCheckBox("Lock output policy")
+    policy_locked = QCheckBox(tr("Lock output policy"))
     policy_locked.setObjectName("outputPolicyLocked")
     policy_locked.setChecked(values["KIM_POLICY_LOCKED"] == "yes")
     policy_locked.setToolTip(
-        "Prevent compatible operation dialogs from overriding "
-        "the selected default."
+        tr(
+            "Prevent compatible operation dialogs from overriding "
+            "the selected default."
+        )
     )
     form.addRow("", policy_locked)
 
     destination_mode = combo(
-        "Default destination:",
+        tr("Default destination:"),
         [
-            ("Beside each source", "source"),
-            ("Preferred destination folder", "preferred"),
+            (tr("Beside each source"), "source"),
+            (tr("Preferred destination folder"), "preferred"),
         ],
         values[DESTINATION_MODE_KEY],
         form,
     )
 
-    destination_mode.setAccessibleName("Default destination")
+    destination_mode.setAccessibleName(tr("Default destination"))
 
     destination_mode.setToolTip(
-        "Choose the initial destination for derivative images."
+        tr("Choose the initial destination for derivative images.")
     )
 
     destination_folder = QLineEdit(values[DESTINATION_FOLDER_KEY])
     destination_folder.setReadOnly(True)
-    destination_folder.setPlaceholderText("Not configured")
-    destination_folder.setAccessibleName("Preferred destination folder")
+    destination_folder.setPlaceholderText(tr("Not configured"))
+    destination_folder.setAccessibleName(tr("Preferred destination folder"))
 
     destination_row = QWidget()
     destination_row_layout = QHBoxLayout(destination_row)
@@ -5974,19 +6110,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     destination_browse = QPushButton(
         QIcon.fromTheme("document-open-folder"), ""
     )
-    destination_browse.setToolTip("Choose preferred destination folder")
-    destination_browse.setAccessibleName("Choose preferred destination folder")
+    destination_browse.setToolTip(tr("Choose preferred destination folder"))
+    destination_browse.setAccessibleName(tr("Choose preferred destination folder"))
 
     destination_clear = QPushButton(
         QIcon.fromTheme("edit-clear"), ""
     )
-    destination_clear.setToolTip("Clear preferred destination folder")
-    destination_clear.setAccessibleName("Clear preferred destination folder")
+    destination_clear.setToolTip(tr("Clear preferred destination folder"))
+    destination_clear.setAccessibleName(tr("Clear preferred destination folder"))
 
     destination_row_layout.addWidget(destination_browse)
     destination_row_layout.addWidget(destination_clear)
 
-    form.addRow("Preferred destination folder:", destination_row)
+    form.addRow(tr("Preferred destination folder:"), destination_row)
 
     destination_error = QLabel()
     destination_error.setWordWrap(True)
@@ -5996,7 +6132,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         destination_error.sizePolicy().verticalPolicy(),
     )
     destination_error.setAccessibleName(
-        "Preferred destination folder validation"
+        tr("Preferred destination folder validation")
     )
     information_warning(destination_error)
     destination_error.hide()
@@ -6007,7 +6143,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
         folder = QFileDialog.getExistingDirectory(
             dialog,
-            "Choose preferred destination folder",
+            tr("Choose preferred destination folder"),
             destination_folder.text() or str(Path.home()),
         )
 
@@ -6020,7 +6156,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         except ValueError as error:
             QMessageBox.warning(
                 dialog,
-                "Invalid destination folder",
+                tr("Invalid destination folder"),
                 str(error),
             )
             return
@@ -6045,7 +6181,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
         destination_folder.setToolTip(
-            destination_folder.text() or "Not configured"
+            destination_folder.text() or tr("Not configured")
         )
 
     destination_browse.clicked.connect(choose_preferred_destination)
@@ -6057,26 +6193,28 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     update_destination_controls()
 
-    subfolder_group = QGroupBox("Destination subfolders")
+    subfolder_group = QGroupBox(tr("Destination subfolders"))
     subfolder_layout = QVBoxLayout(subfolder_group)
 
     subfolder_form = QFormLayout()
     subfolder_layout.addLayout(subfolder_form)
 
     subfolder_mode = combo(
-        "Destination subfolder:",
+        tr("Destination subfolder:"),
         [
-            ("None", "none"),
-            ("Named subfolder", "named"),
-            ("Operation-specific subfolder", "operation"),
+            (trc("destination subfolder", "None"), "none"),
+            (tr("Named subfolder"), "named"),
+            (tr("Operation-specific subfolder"), "operation"),
         ],
         values["KIM_DESTINATION_SUBFOLDER_MODE"],
         subfolder_form,
     )
 
     subfolder_mode.setToolTip(
-        "Choose whether future derivative plans use a subfolder "
-        "within the selected destination."
+        tr(
+            "Choose whether future derivative plans use a subfolder "
+            "within the selected destination."
+        )
     )
 
     subfolder_name = QLineEdit(
@@ -6087,11 +6225,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     subfolder_name.setMaximumWidth(320)
 
     subfolder_name.setToolTip(
-        "Enter a single folder name, not a directory path."
+        tr("Enter a single folder name, not a directory path.")
     )
 
     subfolder_form.addRow(
-        "Subfolder name:",
+        tr("Subfolder name:"),
         subfolder_name,
     )
 
@@ -6118,7 +6256,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             if valid is None:
                 subfolder_preview.setText(
-                    "Enter a valid subfolder name."
+                    tr("Enter a valid subfolder name.")
                 )
                 return
 
@@ -6131,7 +6269,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             relative = "image_resized.jpg"
 
         subfolder_preview.setText(
-            "Example: " + relative
+            tr("Example: {path}").format(path=relative)
         )
 
     subfolder_mode.currentIndexChanged.connect(
@@ -6145,8 +6283,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     update_subfolder_preview()
 
     subfolder_note = QLabel(
-        "Subfolder preferences are saved but not yet "
-        "applied to operations."
+        tr(
+            "Subfolder preferences are saved but not yet "
+            "applied to operations."
+        )
     )
     subfolder_note.setWordWrap(True)
 
@@ -6156,15 +6296,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     location_tab = QWidget()
     location_layout = QVBoxLayout(location_tab)
     location_layout.addWidget(settings_page_heading(
-        "Location and maps",
-        "Configure geographic measurements and online map behavior.",
+        tr("Location and maps"),
+        tr("Configure geographic measurements and online map behavior."),
     ))
 
     location_form = QFormLayout()
     location_layout.addLayout(location_form)
 
     location_units = combo(
-        "Image location units:",
+        tr("Image location units:"),
         location_unit_choices(),
         location_unit_selection(values["KIM_LOCATION_UNITS"]),
         location_form,
@@ -6172,24 +6312,28 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     original_location_selection = location_units.currentData()
 
     explanation = QLabel(
-        "Create-only workflows remain protected regardless of this "
-        "setting. Review Changes and explicit overwrite confirmation "
-        "remain required."
+        tr(
+            "Create-only workflows remain protected regardless of this "
+            "setting. Review Changes and explicit overwrite confirmation "
+            "remain required."
+        )
     )
     explanation.setWordWrap(True)
     settings_layout.addWidget(explanation)
 
-    maps = QGroupBox("Maps")
+    maps = QGroupBox(tr("Maps"))
     maps_layout = QVBoxLayout(maps)
-    online_maps = QCheckBox("Load maps automatically")
+    online_maps = QCheckBox(tr("Load maps automatically"))
     online_maps.setChecked(values["KIM_LOCATION_ONLINE_MAPS"] == "yes")
     maps_layout.addWidget(online_maps)
     online_maps.setToolTip(
-        "Load OpenStreetMap tiles automatically when displaying maps."
+        tr("Load OpenStreetMap tiles automatically when displaying maps.")
     )
     map_privacy = QLabel(
-        "Online map tiles are requested from an external map service. "
-        "Leave automatic loading disabled to avoid automatic tile requests."
+        tr(
+            "Online map tiles are requested from an external map service. "
+            "Leave automatic loading disabled to avoid automatic tile requests."
+        )
     )
     map_privacy.setWordWrap(True)
     maps_layout.addWidget(map_privacy)
@@ -6201,14 +6345,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     processing_layout = QVBoxLayout(processing_tab)
 
     processing_layout.addWidget(settings_page_heading(
-        "Image processing",
-        "Configure default settings for image processing.",
+        tr("Image processing"),
+        tr("Configure default settings for image processing."),
     ))
 
     processing_widgets = {}
 
     # Existing operational web quality preferences.
-    quality_group = QGroupBox("Web export quality")
+    quality_group = QGroupBox(tr("Web export quality"))
     quality_layout = QVBoxLayout(quality_group)
 
     processing_form = QFormLayout()
@@ -6217,9 +6361,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     quality = {}
 
     for key, label in (
-        ("KIM_WEB_QUALITY_JPEG", "JPEG quality:"),
-        ("KIM_WEB_QUALITY_WEBP", "WebP quality:"),
-        ("KIM_WEB_QUALITY_AVIF", "AVIF quality:"),
+        ("KIM_WEB_QUALITY_JPEG", tr("JPEG quality:")),
+        ("KIM_WEB_QUALITY_WEBP", tr("WebP quality:")),
+        ("KIM_WEB_QUALITY_AVIF", tr("AVIF quality:")),
     ):
         widget = QSpinBox()
         widget.setRange(1, 100)
@@ -6228,8 +6372,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         quality[key] = widget
 
     quality_note = QLabel(
-        "Quality values are format-specific and are not "
-        "directly comparable between formats."
+        tr(
+            "Quality values are format-specific and are not "
+            "directly comparable between formats."
+        )
     )
     quality_note.setWordWrap(True)
     quality_layout.addWidget(quality_note)
@@ -6238,38 +6384,42 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     # Additional defaults are stored but not consumed by
     # processing workflows in this development increment.
-    format_group = QGroupBox("Format-specific defaults")
+    format_group = QGroupBox(tr("Format-specific defaults"))
     format_form = QFormLayout(format_group)
 
     jpeg_scan = combo(
-        "JPEG encoding mode:",
+        tr("JPEG encoding mode:"),
         [
-            ("Automatic (encoder default)", "auto"),
-            ("Baseline", "baseline"),
-            ("Progressive", "progressive"),
+            (tr("Automatic (encoder default)"), "auto"),
+            (tr("Baseline"), "baseline"),
+            (tr("Progressive"), "progressive"),
         ],
         values["KIM_PROCESSING_JPEG_SCAN"],
         format_form,
     )
 
     jpeg_scan.setToolTip(
-        "Automatic uses the encoder default. "
-        "Baseline uses conventional JPEG encoding. "
-        "Progressive allows an image to appear at low detail "
-        "and become sharper as it loads."
+        tr(
+            "Automatic uses the encoder default. "
+            "Baseline uses conventional JPEG encoding. "
+            "Progressive allows an image to appear at low detail "
+            "and become sharper as it loads."
+        )
     )
 
     processing_widgets["KIM_PROCESSING_JPEG_SCAN"] = jpeg_scan
 
-    jpeg_optimize = QCheckBox("Optimize JPEG encoding")
+    jpeg_optimize = QCheckBox(tr("Optimize JPEG encoding"))
 
     jpeg_optimize.setChecked(
         values["KIM_PROCESSING_JPEG_OPTIMIZE"] == "yes"
     )
 
     jpeg_optimize.setToolTip(
-        "Optimize JPEG entropy coding without changing "
-        "the selected quality setting."
+        tr(
+            "Optimize JPEG entropy coding without changing "
+            "the selected quality setting."
+        )
     )
 
     format_form.addRow("", jpeg_optimize)
@@ -6279,10 +6429,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     ] = jpeg_optimize
 
     jp2_mode = combo(
-        "JPEG 2000 encoding mode:",
+        tr("JPEG 2000 encoding mode:"),
         [
-            ("Lossy", "lossy"),
-            ("Lossless", "lossless"),
+            (tr("Lossy"), "lossy"),
+            (tr("Lossless"), "lossless"),
         ],
         values["KIM_PROCESSING_JP2_MODE"],
         format_form,
@@ -6298,11 +6448,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     jp2_quality.setToolTip(
-        "Quality used for lossy JPEG 2000 encoding."
+        tr("Quality used for lossy JPEG 2000 encoding.")
     )
 
     format_form.addRow(
-        "JPEG 2000 lossy quality:",
+        tr("JPEG 2000 lossy quality:"),
         jp2_quality,
     )
 
@@ -6323,23 +6473,23 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     processing_layout.addWidget(format_group)
 
-    resize_group = QGroupBox("Resize defaults")
+    resize_group = QGroupBox(tr("Resize defaults"))
     resize_form = QFormLayout(resize_group)
 
     resize_filter = combo(
-        "Resampling algorithm:",
+        tr("Resampling algorithm:"),
         [
-            ("Automatic (ImageMagick default)", "auto"),
-            ("Lanczos", "Lanczos"),
-            ("Bicubic", "Cubic"),
-            ("Nearest-neighbor", "Point"),
+            (tr("Automatic (ImageMagick default)"), "auto"),
+            (tr("Lanczos"), "Lanczos"),
+            (tr("Bicubic"), "Cubic"),
+            (tr("Nearest-neighbor"), "Point"),
         ],
         values["KIM_PROCESSING_RESIZE_FILTER"],
         resize_form,
     )
 
     resize_filter.setToolTip(
-        "Initial resampling algorithm for new resize operations."
+        tr("Initial resampling algorithm for new resize operations.")
     )
 
     processing_widgets[
@@ -6348,7 +6498,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     processing_layout.addWidget(resize_group)
 
-    transparency_group = QGroupBox("Transparency handling")
+    transparency_group = QGroupBox(tr("Transparency handling"))
     transparency_layout = QVBoxLayout(transparency_group)
     transparency_form = QFormLayout()
     transparency_layout.addLayout(transparency_form)
@@ -6370,11 +6520,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     background_color.setAccessibleName(
-        "Transparency background color"
+        tr("Transparency background color")
     )
 
     background_color.setToolTip(
-        "Background used when an output cannot retain transparency."
+        tr("Background used when an output cannot retain transparency.")
     )
 
     background_row = QWidget()
@@ -6391,14 +6541,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     background_swatch.setFixedSize(swatch_size, swatch_size)
     background_swatch.setFrameShape(QFrame.StyledPanel)
 
-    background_choose = QPushButton("Choose color…")
+    background_choose = QPushButton(tr("Choose color…"))
 
     background_choose.setIcon(
         QIcon.fromTheme("color-management")
     )
 
     background_choose.setAccessibleName(
-        "Choose transparency background color"
+        tr("Choose transparency background color")
     )
 
     background_layout.addWidget(background_swatch)
@@ -6407,7 +6557,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     background_layout.addStretch(1)
 
     transparency_form.addRow(
-        "Background color:",
+        tr("Background color:"),
         background_row,
     )
 
@@ -6438,7 +6588,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         selected = QColorDialog.getColor(
             initial,
             dialog,
-            "Choose transparency background color",
+            tr("Choose transparency background color"),
         )
 
         if selected.isValid():
@@ -6461,7 +6611,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     ] = background_color
 
     transparency_note = QLabel(
-        "Used when converting transparent images to opaque formats."
+        tr("Used when converting transparent images to opaque formats.")
     )
     transparency_note.setWordWrap(True)
 
@@ -6543,8 +6693,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     align_processing_forms()
 
     processing_pending_note = QLabel(
-        "New processing defaults are saved but not yet "
-        "applied to operations."
+        tr(
+            "New processing defaults are saved but not yet "
+            "applied to operations."
+        )
     )
 
     processing_pending_note.setWordWrap(True)
@@ -6554,17 +6706,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
 
     settings_layout.addStretch()
-    tabs.addTab(settings_tab, "Settings")
+    tabs.addTab(settings_tab, tr("Settings"))
 
     completion_tab = QWidget()
     completion_layout = QVBoxLayout(completion_tab)
 
     completion_layout.addWidget(settings_page_heading(
-        "After Report and notifications",
-        "Choose how KIMng reports the results of completed operations.",
+        tr("After Report and notifications"),
+        tr("Choose how KIMng reports the results of completed operations."),
     ))
 
-    report_group = QGroupBox("After Report")
+    report_group = QGroupBox(tr("After Report"))
     report_layout = QVBoxLayout(report_group)
     report_layout.setSpacing(8)
 
@@ -6572,27 +6724,29 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     report_layout.addLayout(report_form)
 
     after_report_mode = combo(
-        "Open After Report:",
+        tr("Open After Report:"),
         [
-            ("Always", "always"),
-            ("Only when warnings or errors occur", "issues"),
-            ("Never automatically", "never"),
+            (tr("Always"), "always"),
+            (tr("Only when warnings or errors occur"), "issues"),
+            (tr("Never automatically"), "never"),
         ],
         values["KIM_AFTER_REPORT_MODE"],
         report_form,
     )
 
     after_report_mode.setAccessibleName(
-        "Automatically open After Report"
+        tr("Automatically open After Report")
     )
 
     after_report_mode.setToolTip(
-        "Choose when the detailed processing results "
-        "window opens automatically."
+        tr(
+            "Choose when the detailed processing results "
+            "window opens automatically."
+        )
     )
 
     completion_open = QCheckBox(
-        "Offer to open destination folders"
+        tr("Offer to open destination folders")
     )
 
     completion_open.setChecked(
@@ -6600,14 +6754,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     completion_open.setToolTip(
-        "Include destination-opening controls in the "
-        "After Report. Folders are not opened automatically."
+        tr(
+            "Include destination-opening controls in the "
+            "After Report. Folders are not opened automatically."
+        )
     )
 
     report_layout.addWidget(completion_open)
 
     after_report_details = QCheckBox(
-        "Expand execution details automatically"
+        tr("Expand execution details automatically")
     )
 
     after_report_details.setChecked(
@@ -6615,15 +6771,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     after_report_details.setToolTip(
-        "Show individual processing results when "
-        "the After Report opens."
+        tr(
+            "Show individual processing results when "
+            "the After Report opens."
+        )
     )
 
     report_layout.addWidget(after_report_details)
     completion_layout.addWidget(report_group)
 
     notification_group = QGroupBox(
-        "Desktop notifications"
+        tr("Desktop notifications")
     )
 
     notification_layout = QVBoxLayout(
@@ -6638,27 +6796,29 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     completion_notify = combo(
-        "Show notifications:",
+        tr("Show notifications:"),
         [
-            ("Always", "always"),
-            ("Only when KIMng is inactive", "inactive"),
-            ("Never", "never"),
+            (tr("Always"), "always"),
+            (tr("Only when KIMng is inactive"), "inactive"),
+            (tr("Never"), "never"),
         ],
         values["KIM_COMPLETION_NOTIFY"],
         completion_form,
     )
 
     completion_notify.setAccessibleName(
-        "Desktop completion notifications"
+        tr("Desktop completion notifications")
     )
 
     completion_notify.setToolTip(
-        "Use the native desktop notification system "
-        "to report processing results."
+        tr(
+            "Use the native desktop notification system "
+            "to report processing results."
+        )
     )
 
     completion_sound = QCheckBox(
-        "Play completion sound"
+        tr("Play completion sound")
     )
 
     completion_sound.setChecked(
@@ -6666,8 +6826,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
 
     completion_sound.setToolTip(
-        "Play the desktop notification sound "
-        "when reporting a completed operation."
+        tr(
+            "Play the desktop notification sound "
+            "when reporting a completed operation."
+        )
     )
 
     notification_layout.addWidget(completion_sound)
@@ -6676,40 +6838,42 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     completion_layout.addStretch()
 
-    tabs.addTab(completion_tab, "After Report")
-    tabs.addTab(processing_tab, "Image processing")
+    tabs.addTab(completion_tab, tr("After Report"))
+    tabs.addTab(processing_tab, tr("Image processing"))
 
     # Keep general preferences separate from output filename customization.
     names_tab = QWidget()
     names_layout = QVBoxLayout(names_tab)
     names_layout.addWidget(settings_page_heading(
-        "Output filenames",
-        "Customize the labels KIMng adds to filenames automatically. "
-        "Filenames you choose yourself are not changed.",
+        tr("Output filenames"),
+        tr(
+            "Customize the labels KIMng adds to filenames automatically. "
+            "Filenames you choose yourself are not changed."
+        ),
     ))
 
     affix = QComboBox()
-    affix.addItem("Suffix (image_web.jpg)", "suffix")
-    affix.addItem("Prefix (web_image.jpg)", "prefix")
+    affix.addItem(tr("Suffix (image_web.jpg)"), "suffix")
+    affix.addItem(tr("Prefix (web_image.jpg)"), "prefix")
     affix.setCurrentIndex(
         max(0, affix.findData(values["KIM_NAME_AFFIX_POSITION"]))
     )
-    names_layout.addWidget(QLabel("Label position:"))
+    names_layout.addWidget(QLabel(tr("Label position:")))
     affix.setMaximumWidth(360)
     names_layout.addWidget(affix, 0, Qt.AlignLeft)
 
-    collision_group = QGroupBox("Filename collisions")
+    collision_group = QGroupBox(tr("Filename collisions"))
     collision_layout = QVBoxLayout(collision_group)
 
     collision_form = QFormLayout()
     collision_layout.addLayout(collision_form)
 
     collision_policy = combo(
-        "If a planned filename already exists:",
+        tr("If a planned filename already exists:"),
         [
-            ("Append a sequence number", "number"),
-            ("Skip the image", "skip"),
-            ("Require conflict resolution", "block"),
+            (tr("Append a sequence number"), "number"),
+            (tr("Skip the image"), "skip"),
+            (tr("Require conflict resolution"), "block"),
         ],
         values["KIM_FILENAME_COLLISION_POLICY"],
         collision_form,
@@ -6723,15 +6887,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     def update_collision_preview(*_unused):
         descriptions = {
-            "number": (
-                "Example: image_resized_2.jpg"
-            ),
-            "skip": (
-                "The conflicting image is skipped."
-            ),
-            "block": (
-                "Resolve the filename conflict before applying."
-            ),
+            "number": tr("Example: image_resized_2.jpg"),
+            "skip": tr("The conflicting image is skipped."),
+            "block": tr("Resolve the filename conflict before applying."),
         }
 
         collision_preview.setText(
@@ -6745,9 +6903,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     update_collision_preview()
 
     collision_note = QLabel(
-        "This preference applies to planning only and is "
-        "not yet active. Existing collision protection "
-        "remains unchanged."
+        tr(
+            "This preference applies to planning only and is "
+            "not yet active. Existing collision protection "
+            "remains unchanged."
+        )
     )
 
     collision_note.setWordWrap(True)
@@ -6799,15 +6959,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
         names_form.addRow(section)
 
-    filename_group("Image operations")
+    filename_group(tr("Image operations"))
 
     for tag, description, extension, separator in AFFIX_ITEMS:
         if tag == "transcoded":
-            filename_group("Video and slideshow operations")
+            filename_group(tr("Video and slideshow operations"))
         key = "KIM_AFFIX_" + tag.upper().replace("-", "_")
         label_widget = QLineEdit(values[key])
         label_widget.setMaxLength(32)
-        label_widget.setAccessibleName(description + " filename label")
+        label_widget.setAccessibleName(
+            tr("{description} filename label").format(description=description)
+        )
 
         # Size the editor for its actual maximum value.
         metrics = label_widget.fontMetrics()
@@ -6818,7 +6980,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
         label_widget.setMinimumWidth(100)
         label_widget.setToolTip(
-            "1–32 characters: letters, numbers, _ and -"
+            tr("1–32 characters: letters, numbers, _ and -")
         )
 
         preview = QLabel()
@@ -6836,7 +6998,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         row_layout.addWidget(label_widget, 1)
         row_layout.addWidget(preview, 2)
 
-        names_form.addRow(description + ":", row)
+        names_form.addRow(
+            tr("{description}:").format(description=description),
+            row,
+        )
         affix_widgets[key] = label_widget
         affix_previews[key] = (preview, extension, separator, tag)
 
@@ -6852,7 +7017,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             if not AFFIX_PATTERN.fullmatch(value):
                 preview.setText(
-                    "Invalid label: use 1–32 letters, digits, _ or -"
+                    tr("Invalid label: use 1–32 letters, digits, _ or -")
                 )
                 continue
 
@@ -6876,14 +7041,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         widget.textChanged.connect(update_filename_previews)
 
     update_filename_previews()
-    tabs.addTab(names_tab, "Output filenames")
+    tabs.addTab(names_tab, tr("Output filenames"))
 
     metadata_page = QWidget()
     metadata_page_layout = QVBoxLayout(metadata_page)
 
     metadata_page_layout.addWidget(settings_page_heading(
-        "Metadata",
-        "Configure metadata reading, synchronization and reusable profiles.",
+        tr("Metadata"),
+        tr("Configure metadata reading, synchronization and reusable profiles."),
     ))
 
     metadata_sections = QTabWidget()
@@ -6905,18 +7070,18 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     metadata_sections.addTab(
         metadata_tab,
-        "Reading and synchronization",
+        tr("Reading and synchronization"),
     )
 
     metadata_sections.addTab(
         profiles_tab,
-        "Profiles",
+        tr("Profiles"),
     )
 
     metadata_page_layout.addWidget(metadata_sections, 1)
 
-    tabs.addTab(metadata_page, "Metadata")
-    tabs.addTab(location_tab, "Location and maps")
+    tabs.addTab(metadata_page, tr("Metadata"))
+    tabs.addTab(location_tab, tr("Location and maps"))
 
     restoration_tab = ConfigurationRestorationTab(
         path,
@@ -6926,27 +7091,29 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     tabs.addTab(
         restoration_tab,
-        "Configuration Backup/Restore",
+        tr("Configuration Backup/Restore"),
     )
 
     system_tab = SystemInformationTab(path)
 
-    trace_group = QGroupBox("Performance diagnostics")
+    trace_group = QGroupBox(tr("Performance diagnostics"))
     trace_layout = QVBoxLayout(trace_group)
 
-    trace_enabled = QCheckBox("Enable execution tracing")
+    trace_enabled = QCheckBox(tr("Enable execution tracing"))
     trace_enabled.setChecked(
         values["KIM_EXECUTION_TRACE"] == "yes"
     )
     trace_enabled.setAccessibleName(
-        "Enable execution tracing"
+        tr("Enable execution tracing")
     )
 
     trace_description = QLabel(
-        "Collect subprocess timings, execution stages, worker activity, "
-        "cache statistics and resource usage. Reports exclude image "
-        "filenames, command arguments and private metadata. "
-        "Changes apply to newly opened KIMng operations."
+        tr(
+            "Collect subprocess timings, execution stages, worker activity, "
+            "cache statistics and resource usage. Reports exclude image "
+            "filenames, command arguments and private metadata. "
+            "Changes apply to newly opened KIMng operations."
+        )
     )
     trace_description.setWordWrap(True)
 
@@ -6957,16 +7124,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     if trace_override is not None:
         override_label = QLabel(
-            "Environment override: tracing "
-            + ("enabled" if trace_override == "1" else "disabled")
-            + " for this process."
+            tr("Environment override: tracing enabled for this process.")
+            if trace_override == "1"
+            else tr("Environment override: tracing disabled for this process.")
         )
         override_label.setWordWrap(True)
         trace_layout.addWidget(override_label)
 
     trace_buttons = QHBoxLayout()
 
-    trace_open = QPushButton("Open trace directory")
+    trace_open = QPushButton(tr("Open trace directory"))
     trace_open.setIcon(
         QIcon.fromTheme("folder-open")
     )
@@ -6980,18 +7147,18 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if not QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(directory))
             ):
-                raise OSError("Cannot open trace directory")
+                raise OSError(tr("Cannot open trace directory"))
 
         except (OSError, ValueError):
             QMessageBox.warning(
                 dialog,
-                "Performance diagnostics",
-                "The private trace directory could not be opened.",
+                tr("Performance diagnostics"),
+                tr("The private trace directory could not be opened."),
             )
 
     trace_open.clicked.connect(open_trace_directory)
 
-    trace_latest = QPushButton("Open latest report")
+    trace_latest = QPushButton(tr("Open latest report"))
     trace_latest.setIcon(
         QIcon.fromTheme("document-open")
     )
@@ -7005,26 +7172,26 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if report is None:
                 QMessageBox.information(
                     dialog,
-                    "Performance diagnostics",
-                    "No completed performance reports are available.",
+                    tr("Performance diagnostics"),
+                    tr("No completed performance reports are available."),
                 )
                 return
 
             if not QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(report))
             ):
-                raise OSError("Cannot open performance report")
+                raise OSError(tr("Cannot open performance report"))
 
         except (OSError, ValueError):
             QMessageBox.warning(
                 dialog,
-                "Performance diagnostics",
-                "The performance report could not be opened.",
+                tr("Performance diagnostics"),
+                tr("The performance report could not be opened."),
             )
 
     trace_latest.clicked.connect(open_latest_trace)
 
-    trace_clear = QPushButton("Clear completed reports")
+    trace_clear = QPushButton(tr("Clear completed reports"))
     trace_clear.setIcon(
         QIcon.fromTheme("edit-delete")
     )
@@ -7032,9 +7199,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     def clear_completed_traces():
         answer = QMessageBox.question(
             dialog,
-            "Clear performance reports",
-            "Delete all completed KIMng performance reports? "
-            "Incomplete reports and unrelated files will remain untouched.",
+            tr("Clear performance reports"),
+            tr(
+                "Delete all completed KIMng performance reports? "
+                "Incomplete reports and unrelated files will remain untouched."
+            ),
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -7050,15 +7219,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             QMessageBox.information(
                 dialog,
-                "Performance diagnostics",
-                f"Removed {removed} completed performance reports.",
+                tr("Performance diagnostics"),
+                trn(
+                    "Removed {count} completed performance report.",
+                    "Removed {count} completed performance reports.",
+                    removed,
+                ).format(count=removed),
             )
 
         except (OSError, ValueError):
             QMessageBox.warning(
                 dialog,
-                "Performance diagnostics",
-                "Performance reports could not be safely cleared.",
+                tr("Performance diagnostics"),
+                tr("Performance reports could not be safely cleared."),
             )
 
     trace_clear.clicked.connect(clear_completed_traces)
@@ -7074,7 +7247,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     health_cache_group = system_tab.create_health_cache_group()
     system_tab.layout().addWidget(health_cache_group)
 
-    tabs.addTab(system_tab, "System information")
+    tabs.addTab(system_tab, tr("System information"))
 
     def refresh_health_cache_page(index):
         if tabs.widget(index) is system_tab:
@@ -7157,30 +7330,32 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     name.setFont(font)
     identity.addWidget(name)
 
-    tagline = QLabel("Image tools, right where you need them.")
+    tagline = QLabel(tr("Image tools, right where you need them."))
     tagline.setWordWrap(True)
     identity.addWidget(tagline)
-    identity.addWidget(QLabel("For KDE Plasma 6 and Dolphin"))
+    identity.addWidget(QLabel(tr("For KDE Plasma 6 and Dolphin")))
 
     header.addLayout(identity, 1)
     content_layout.addLayout(header)
 
     description = QLabel(
-        "Image processing, conversion, organization, metadata "
-        "and reusable workflows integrated directly into Dolphin."
+        tr(
+            "Image processing, conversion, organization, metadata "
+            "and reusable workflows integrated directly into Dolphin."
+        )
     )
     description.setWordWrap(True)
     content_layout.addWidget(description)
 
-    build_group = QGroupBox("Build information")
+    build_group = QGroupBox(tr("Build information"))
     build_form = QFormLayout(build_group)
     build = build_information()
 
     for label, key in (
-        ("Release status:", "release"),
-        ("Git revision:", "revision"),
-        ("Source status:", "checkout"),
-        ("Build ID:", "build"),
+        (tr("Release status:"), "release"),
+        (tr("Git revision:"), "revision"),
+        (tr("Source status:"), "checkout"),
+        (tr("Build ID:"), "build"),
     ):
         value = QLabel(build[key])
         value.setTextFormat(Qt.PlainText)
@@ -7190,17 +7365,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     content_layout.addWidget(build_group)
 
-    project_group = QGroupBox("Project")
+    project_group = QGroupBox(tr("Project"))
     project_layout = QVBoxLayout(project_group)
 
     for url, label in (
         (
             "https://github.com/codesterribly/kim6",
-            "KIMng source code and project updates",
+            tr("KIMng source code and project updates"),
         ),
         (
             "https://github.com/KIM-6/kim6",
-            "Original KIM6 project",
+            tr("Original KIM6 project"),
         ),
     ):
         link = QLabel(f'<a href="{url}">{label}</a>')
@@ -7208,11 +7383,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         project_layout.addWidget(link)
 
     project_layout.addWidget(
-        QLabel("Free and open-source software.")
+        QLabel(tr("Free and open-source software."))
     )
     content_layout.addWidget(project_group)
 
-    credits_group = QGroupBox("Contributors and acknowledgments")
+    credits_group = QGroupBox(tr("Contributors and acknowledgments"))
     credits_layout = QVBoxLayout(credits_group)
 
     credits = Path(about_path).read_text(
@@ -7230,14 +7405,14 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
     about_scroll.setWidget(about_content)
     about_layout.addWidget(about_scroll, 1)
-    tabs.addTab(about_tab, "About")
+    tabs.addTab(about_tab, tr("About"))
 
     news_tab = QWidget()
     news_layout = QVBoxLayout(news_tab)
 
     news_layout.addWidget(settings_page_heading(
-        "What's new",
-        "Changes documented for this KIMng development build.",
+        tr("What's new"),
+        tr("Changes documented for this KIMng development build."),
     ))
 
     news_view = QTextBrowser()
@@ -7255,13 +7430,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             )
         except OSError as error:
             news_view.setPlainText(
-                f"Installed release notes could not be read: {error}"
+                tr("Installed release notes could not be read: {error}").format(
+                    error=error
+                )
             )
     else:
-        news_view.setPlainText("Installed release notes are unavailable.")
+        news_view.setPlainText(tr("Installed release notes are unavailable."))
 
     news_layout.addWidget(news_view, 1)
-    tabs.addTab(news_tab, "What's new")
+    tabs.addTab(news_tab, tr("What's new"))
 
 
     # License and manual tabs supplement the existing menu actions.
@@ -7281,30 +7458,32 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             )
         except OSError as error:
             license_view.setPlainText(
-                f"Installed license could not be read: {error}"
+                tr("Installed license could not be read: {error}").format(
+                    error=error
+                )
             )
     else:
-        license_view.setPlainText("Installed license not found.")
+        license_view.setPlainText(tr("Installed license not found."))
 
     license_layout.addWidget(license_view)
-    tabs.addTab(license_tab, "License")
+    tabs.addTab(license_tab, tr("License"))
 
     manual_tab = QWidget()
     manual_layout = QVBoxLayout(manual_tab)
     manual_layout.addWidget(settings_page_heading(
-        "User guide",
-        "Open the installed KIMng User Guide in your default web browser.",
+        tr("User guide"),
+        tr("Open the installed KIMng User Guide in your default web browser."),
     ))
 
     manual_exists = manual_path.is_file()
     manual_readable = manual_exists and os.access(manual_path, os.R_OK)
 
     manual_status = QLabel(
-        "The illustrated HTML User Guide opens in your default browser."
+        tr("The illustrated HTML User Guide opens in your default browser.")
         if manual_readable
-        else "Installed HTML User Guide not found."
+        else tr("Installed HTML User Guide not found.")
         if not manual_exists
-        else "Installed HTML User Guide cannot be read."
+        else tr("Installed HTML User Guide cannot be read.")
     )
     manual_status.setWordWrap(True)
     manual_layout.addWidget(manual_status)
@@ -7317,7 +7496,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     )
     open_guide_button.setObjectName("manualOpenGuide")
     open_guide_button.setIcon(QIcon.fromTheme("help-contents"))
-    open_guide_button.setText("Open User Guide…")
+    open_guide_button.setText(tr("Open User Guide…"))
 
     manual_controls = QHBoxLayout()
     manual_controls.addWidget(open_guide_button)
@@ -7325,7 +7504,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     manual_layout.addLayout(manual_controls)
     manual_layout.addStretch()
 
-    tabs.addTab(manual_tab, "User guide")
+    tabs.addTab(manual_tab, tr("User guide"))
 
     searchable_controls = []
 
@@ -7361,17 +7540,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
     for register, args in (
-        (register_form_setting, (settings_tab, form, policy, 'Default output policy', 'create overwrite original safety derivative')),
-        (register_setting, (settings_tab, policy_locked, 'Lock output policy', 'prevent override original safety')),
-        (register_form_setting, (settings_tab, form, destination_mode, 'Default destination', 'output directory folder location derivative shared source')),
-        (register_setting, (settings_tab, destination_browse, 'Preferred destination folder', 'output browse shared folder directory path', form.labelForField(destination_row))),
-        (register_form_setting, (settings_tab, subfolder_form, subfolder_mode, 'Destination subfolder', 'output directory operation named subfolder destination')),
-        (register_form_setting, (settings_tab, subfolder_form, subfolder_name, 'Subfolder name', 'custom destination directory folder name')),
-        (register_form_setting, (names_tab, collision_form, collision_policy, 'Filename collision handling', 'duplicate existing file conflict numbering skip block')),
-        (register_form_setting, (completion_tab, report_form, after_report_mode, 'Automatically open After Report', 'after action report results warnings errors success processing popup completion')),
+        (register_form_setting, (settings_tab, form, policy, tr('Default output policy'), 'create overwrite original safety derivative')),
+        (register_setting, (settings_tab, policy_locked, tr('Lock output policy'), 'prevent override original safety')),
+        (register_form_setting, (settings_tab, form, destination_mode, tr('Default destination'), 'output directory folder location derivative shared source')),
+        (register_setting, (settings_tab, destination_browse, tr('Preferred destination folder'), 'output browse shared folder directory path', form.labelForField(destination_row))),
+        (register_form_setting, (settings_tab, subfolder_form, subfolder_mode, tr('Destination subfolder'), 'output directory operation named subfolder destination')),
+        (register_form_setting, (settings_tab, subfolder_form, subfolder_name, tr('Subfolder name'), 'custom destination directory folder name')),
+        (register_form_setting, (names_tab, collision_form, collision_policy, tr('Filename collision handling'), 'duplicate existing file conflict numbering skip block')),
+        (register_form_setting, (completion_tab, report_form, after_report_mode, tr('Automatically open After Report'), 'after action report results warnings errors success processing popup completion')),
         (register_setting, (completion_tab, completion_open, completion_open.text(), 'dolphin folder destination output report browse')),
         (register_setting, (completion_tab, after_report_details, after_report_details.text(), 'execution details per image results expand processing report log')),
-        (register_form_setting, (completion_tab, completion_form, completion_notify, 'Desktop notifications', 'alert finished desktop inactive batch kde')),
+        (register_form_setting, (completion_tab, completion_form, completion_notify, tr('Desktop notifications'), 'alert finished desktop inactive batch kde')),
         (register_setting, (completion_tab, completion_sound, completion_sound.text(), 'audio notification alert finished sound')),
     ):
         register(*args)
@@ -7382,7 +7561,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             processing_tab,
             processing_form,
             widget,
-            f"{format_name} export quality",
+            tr("{format} export quality").format(format=format_name),
             f"{format_name} encoder compression web quality "
             + ("jpg" if format_name == "JPEG" else ""),
         )
@@ -7391,7 +7570,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         register_setting(
             processing_tab,
             widget,
-            PROCESSING_LABELS[key],
+            tr(PROCESSING_LABELS[key]),
             "image processing encoding conversion resize "
             "resampling quality transparency background color",
         )
@@ -7399,7 +7578,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     register_setting(
         names_tab,
         affix,
-        "Filename label position",
+        tr("Filename label position"),
         "prefix suffix naming output",
     )
 
@@ -7413,7 +7592,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         register_setting(
             names_tab,
             widget,
-            description + " filename label",
+            tr("{description} filename label").format(description=description),
             f"{tag} {extension} prefix suffix naming output "
             + (
                 "flop horizontal flip"
@@ -7424,30 +7603,30 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
     for register, args in (
-        (register_setting, (metadata_page, metadata_tab.sources, 'Metadata reading priority', 'embedded exif xmp iptc iim sidecar order source')),
+        (register_setting, (metadata_page, metadata_tab.sources, tr('Metadata reading priority'), 'embedded exif xmp iptc iim sidecar order source')),
         (register_setting, (metadata_page, metadata_tab.sync_default, metadata_tab.sync_default.text(), 'metadata synchronization iptc xmp edit planner')),
         (register_setting, (metadata_page, profiles_tab.selector,
-                            "Metadata profiles",
+                            tr("Metadata profiles"),
                             "copyright privacy audit compliance fields")),
         (register_setting, (metadata_page, profiles_tab.add_fields_button,
-                            "Add metadata fields",
+                            tr("Add metadata fields"),
                             "exif iptc xmp metadata tags")),
     ):
         register(*args)
 
     for register, args in (
-        (register_form_setting, (location_tab, location_form, location_units, 'Image location units', 'gps coordinates geographic metric imperial distance')),
+        (register_form_setting, (location_tab, location_form, location_units, tr('Image location units'), 'gps coordinates geographic metric imperial distance')),
         (register_setting, (location_tab, online_maps, online_maps.text(), 'gps maps online offline openstreetmap privacy tiles')),
-        (register_setting, (system_tab, trace_enabled, 'Enable execution tracing', 'performance profiling diagnostics timing subprocess worker cache bottleneck')),
-        (register_setting, (system_tab, trace_open, 'Open trace directory', 'performance report JSON timeline diagnostics')),
-        (register_setting, (system_tab, trace_latest, 'Open latest report', 'performance profiling diagnostics timings')),
-        (register_setting, (system_tab, trace_clear, 'Clear completed reports', 'performance diagnostics cleanup retention')),
-        (register_setting, (system_tab, system_tab.information, 'System information', 'installation dependency version codec format capability python qt pyside imagemagick exiftool ffmpeg jpeg xl dolphin registration diagnostics disk space')),
-        (register_setting, (system_tab, system_tab.copy_button, 'Copy to Clipboard', 'plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf')),
-        (register_setting, (system_tab, system_tab.report_button, 'Support report', 'diagnostics copy save export report troubleshooting privacy')),
-        (register_setting, (location_tab, system_tab.clear_button, 'Clear map cache', 'storage cache cleanup openstreetmap tiles disk')),
-        (register_setting, (system_tab, system_tab.health_cache_enabled, 'Reuse saved inspection results', 'image health integrity validation persistent cache performance')),
-        (register_setting, (system_tab, system_tab.health_cache_clear, 'Clear Image Health cache', 'storage cache cleanup inspection results')),
+        (register_setting, (system_tab, trace_enabled, tr('Enable execution tracing'), 'performance profiling diagnostics timing subprocess worker cache bottleneck')),
+        (register_setting, (system_tab, trace_open, tr('Open trace directory'), 'performance report JSON timeline diagnostics')),
+        (register_setting, (system_tab, trace_latest, tr('Open latest report'), 'performance profiling diagnostics timings')),
+        (register_setting, (system_tab, trace_clear, tr('Clear completed reports'), 'performance diagnostics cleanup retention')),
+        (register_setting, (system_tab, system_tab.information, tr('System information'), 'installation dependency version codec format capability python qt pyside imagemagick exiftool ffmpeg jpeg xl dolphin registration diagnostics disk space')),
+        (register_setting, (system_tab, system_tab.copy_button, tr('Copy to Clipboard'), 'plaintext text copy clipboard system diagnostics hdr gain map motion photo jpeg xl heic specialized capabilities preservation gif apng svg pdf')),
+        (register_setting, (system_tab, system_tab.report_button, tr('Support report'), 'diagnostics copy save export report troubleshooting privacy')),
+        (register_setting, (location_tab, system_tab.clear_button, tr('Clear map cache'), 'storage cache cleanup openstreetmap tiles disk')),
+        (register_setting, (system_tab, system_tab.health_cache_enabled, tr('Reuse saved inspection results'), 'image health integrity validation persistent cache performance')),
+        (register_setting, (system_tab, system_tab.health_cache_clear, tr('Clear Image Health cache'), 'storage cache cleanup inspection results')),
     ):
         register(*args)
 
@@ -7459,15 +7638,15 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     }
 
     override_labels = {
-        "KIM_POLICY": "Output policy",
-        "KIM_NAME_AFFIX_POSITION": "Filename label position",
+        "KIM_POLICY": tr("Output policy"),
+        "KIM_NAME_AFFIX_POSITION": tr("Filename label position"),
     }
 
     override_labels.update(affix_preference_labels())
 
     for key in quality:
-        override_labels[key] = (
-            key.rsplit("_", 1)[-1] + " export quality"
+        override_labels[key] = tr("{format} export quality").format(
+            format=key.rsplit("_", 1)[-1]
         )
 
     active_overrides = {
@@ -7477,15 +7656,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     }
 
     if active_overrides:
-        overrides_group = QGroupBox("Environment overrides")
+        overrides_group = QGroupBox(tr("Environment overrides"))
         overrides_group.setMaximumWidth(680)
 
         overrides_layout = QVBoxLayout(overrides_group)
 
         override_note = QLabel(
-            "These environment variables are present in the current "
-            "session. Applicable workflows may use their values "
-            "instead of saved preferences."
+            tr(
+                "These environment variables are present in the current "
+                "session. Applicable workflows may use their values "
+                "instead of saved preferences."
+            )
         )
         override_note.setWordWrap(True)
         overrides_layout.addWidget(override_note)
@@ -7500,12 +7681,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             display = value if len(value) <= 200 else value[:200] + "..."
 
             if normalized is None:
-                display += " (invalid preference value)"
+                display = tr("{value} (invalid preference value)").format(
+                    value=display
+                )
             elif (
                 key == "KIM_POLICY"
                 and values["KIM_POLICY_LOCKED"] == "yes"
             ):
-                display += " (ignored while output policy is locked)"
+                display = tr(
+                    "{value} (ignored while output policy is locked)"
+                ).format(value=display)
 
             value_label = QLabel(display)
             value_label.setTextFormat(Qt.PlainText)
@@ -7516,7 +7701,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             value_label.setToolTip(key)
 
             override_form.addRow(
-                override_labels.get(key, key) + ":",
+                tr("{label}:").format(label=override_labels.get(key, key)),
                 value_label,
             )
 
@@ -7530,88 +7715,100 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         register_setting(
             settings_tab,
             overrides_group,
-            "Environment overrides",
+            tr("Environment overrides"),
             "environment variable effective value override configuration",
         )
 
     for register, args in (
-        (register_setting, (restoration_tab, restoration_tab.reset_button, 'Reset all preferences', 'restore factory defaults reset configuration recovery')),
-        (register_setting, (restoration_tab, restoration_tab.create_button, 'Save configuration checkpoint', 'backup snapshot recovery save configuration preferences')),
-        (register_setting, (restoration_tab, restoration_tab.restore_button, 'Restore configuration checkpoint', 'restore recovery previous settings rollback undo')),
-        (register_setting, (restoration_tab, restoration_tab.import_button, 'Import configuration checkpoint', 'configuration import settings recovery')),
-        (register_setting, (restoration_tab, restoration_tab.export_button, 'Export configuration checkpoint', 'configuration export portable preferences backup')),
+        (register_setting, (restoration_tab, restoration_tab.reset_button, tr('Reset all preferences'), 'restore factory defaults reset configuration recovery')),
+        (register_setting, (restoration_tab, restoration_tab.create_button, tr('Save configuration checkpoint'), 'backup snapshot recovery save configuration preferences')),
+        (register_setting, (restoration_tab, restoration_tab.restore_button, tr('Restore configuration checkpoint'), 'restore recovery previous settings rollback undo')),
+        (register_setting, (restoration_tab, restoration_tab.import_button, tr('Import configuration checkpoint'), 'configuration import settings recovery')),
+        (register_setting, (restoration_tab, restoration_tab.export_button, tr('Export configuration checkpoint'), 'configuration export portable preferences backup')),
     ):
         register(*args)
 
     category_information = {
-        "Configuration Backup/Restore": (
-            "Configuration Backup/Restore",
+        restoration_tab: (
+            tr("Configuration Backup/Restore"),
             "document-revert",
             "configuration checkpoints backup restore recovery "
             "snapshot history import export previous settings",
+            False,
         ),
-        "Settings": (
-            "General",
+        settings_tab: (
+            tr("General"),
             "configure",
             "output policy create overwrite original files prompt safety",
+            False,
         ),
-        "After Report": (
-            "After Report",
+        completion_tab: (
+            tr("After Report"),
             "preferences-desktop-notification",
             "after action report completion notification "
             "finished batch sound alert dolphin destination "
             "results warnings errors execution details",
+            False,
         ),
-        "Image processing": (
-            "Image processing",
+        processing_tab: (
+            tr("Image processing"),
             "image-x-generic",
             "jpeg jpg webp avif export quality compression encoder",
+            False,
         ),
-        "Output filenames": (
-            "Output filenames",
+        names_tab: (
+            tr("Output filenames"),
             "document-edit",
             "filename naming prefix suffix affix labels "
             "resize crop rotate flip flop compress convert "
             "rename metadata video audio slideshow",
+            False,
         ),
-        "Metadata": (
-            "Metadata",
+        metadata_page: (
+            tr("Metadata"),
             "document-properties",
             "exif iptc xmp sidecar reading priority "
             "synchronization browser editor privacy profiles "
             "remove preserve copyright attribution gps equipment",
+            False,
         ),
-        "Location and maps": (
-            "Location and maps",
+        location_tab: (
+            tr("Location and maps"),
             "mark-location",
             "gps geographic coordinates maps openstreetmap "
             "online offline privacy imperial metric units",
+            False,
         ),
-        "System information": (
-            "System information",
+        system_tab: (
+            tr("System information"),
             "computer",
             "diagnostics system installation version dependency "
             "capabilities formats cache storage support report",
+            True,
         ),
-        "About": (
-            "About",
+        about_tab: (
+            tr("About"),
             "help-about",
             "version contributors credits project information",
+            True,
         ),
-        "What's new": (
-            "What's new",
+        news_tab: (
+            tr("What's new"),
             "document-new",
             "release notes changelog changes updates features history",
+            True,
         ),
-        "License": (
-            "License",
+        license_tab: (
+            tr("License"),
             "text-x-generic",
             "license gpl free software legal",
+            True,
         ),
-        "User guide": (
-            "User guide",
+        manual_tab: (
+            tr("User guide"),
             "help-contents",
             "manual guide documentation help instructions",
+            True,
         ),
     }
 
@@ -7628,9 +7825,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     separator_frame.setContentsMargins(8, 4, 8, 4)
 
     for index in range(tabs.count()):
-        tab_name = tabs.tabText(index)
+        page_widget = tabs.widget(index)
 
-        if tab_name == "System information":
+        if page_widget is system_tab:
             navigation.addItem(separator_item)
             separator_item.setSizeHint(
                 separator_frame.sizeHint()
@@ -7640,7 +7837,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                 separator_frame,
             )
 
-        label, icon_name, keywords = category_information[tab_name]
+        label, icon_name, keywords, is_reference = category_information[page_widget]
 
         item = QListWidgetItem(
             QIcon.fromTheme(icon_name),
@@ -7658,10 +7855,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         navigation.addItem(item)
         navigation_items.append(item)
 
-        if tab_name in (
-            "System information", "About", "What's new",
-            "License", "User guide"
-        ):
+        if is_reference:
             reference_items.append(item)
         else:
             preference_items.append(item)
@@ -7925,13 +8119,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             ):
                 page, control, label, keywords, marker = entry
 
-                page_name = tabs.tabText(
-                    tabs.indexOf(page)
-                )
-
-                category_label = category_information[
-                    page_name
-                ][0]
+                category_label = category_information[page][0]
 
                 haystack = (
                     f"{label} {category_label} {keywords}"
@@ -7996,7 +8184,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         current = navigation.currentItem()
 
         if first_match is None:
-            search_status.setText("No matching settings.")
+            search_status.setText(tr("No matching settings."))
             search_status.show()
             return
 
@@ -8017,11 +8205,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     footer = QHBoxLayout()
     restore = QPushButton(
         QIcon.fromTheme("edit-undo"),
-        "Restore defaults",
+        tr("Restore defaults"),
     )
     restore.setToolTip(
-        "Restore defaults for the selected category. "
-        "Changes are not saved until you select Apply or OK."
+        tr(
+            "Restore defaults for the selected category. "
+            "Changes are not saved until you select Apply or OK."
+        )
     )
     footer.addWidget(restore)
     footer.addStretch()
@@ -8035,7 +8225,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard
     )
     dirty_status.setOpenExternalLinks(False)
-    dirty_status.setAccessibleName("Settings validation errors")
+    dirty_status.setAccessibleName(tr("Settings validation errors"))
     # Validation feedback belongs on the affected page,
     # not in the Settings button row.
     dirty_status.hide()
@@ -8161,7 +8351,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             or not isinstance(sync, bool)
         ):
             raise ValueError(
-                "Metadata reading priority is invalid."
+                tr("Metadata reading priority is invalid.")
             )
 
         return priority, sync
@@ -8249,7 +8439,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                 add(
                     "General",
                     None,
-                    "The pending Settings inventory is incomplete.",
+                    tr("The pending Settings inventory is incomplete."),
                     settings_tab,
                 )
 
@@ -8264,19 +8454,19 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                     control = profiles_tab
 
                 if key.startswith("KIM_AFFIX_"):
-                    reason = (
+                    reason = tr(
                         "Use 1 to 32 letters, digits, underscores "
                         "or hyphens. Start with a letter or digit."
                     )
                 elif key == DESTINATION_FOLDER_KEY:
-                    reason = "Choose an absolute destination folder."
+                    reason = tr("Choose an absolute destination folder.")
                 elif key == "KIM_DESTINATION_SUBFOLDER_NAME":
-                    reason = (
+                    reason = tr(
                         "Enter a single folder name of 1 to 64 "
                         "characters, without directory separators."
                     )
                 else:
-                    reason = "Enter a valid value for this preference."
+                    reason = tr("Enter a valid value for this preference.")
 
                 add(category, key, reason, control)
 
@@ -8287,7 +8477,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                     add(
                         "General",
                         DESTINATION_FOLDER_KEY,
-                        "Choose a preferred destination folder.",
+                        tr("Choose a preferred destination folder."),
                         destination_folder,
                     )
                 elif valid_destination_preference(folder):
@@ -8440,7 +8630,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             item.setData(
                 Qt.AccessibleTextRole,
-                label + ", invalid settings" if invalid else label,
+                tr("{label}, invalid settings").format(label=label)
+                if invalid else label,
             )
 
         dirty_status.clear()
@@ -8486,24 +8677,30 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
 
     preference_names = {
-        **WORKFLOW_PLANNING_LABELS,
-        **PROCESSING_LABELS,
-        DESTINATION_MODE_KEY: "Default destination",
-        DESTINATION_FOLDER_KEY: "Preferred destination folder",
-        METADATA_PROFILE_KEY: "Metadata profiles",
-        "KIM_EXECUTION_TRACE": "Enable execution tracing",
-        "KIM_POLICY": "Output policy",
-        "KIM_POLICY_LOCKED": "Lock output policy",
-        "KIM_NAME_AFFIX_POSITION": "Filename label position",
-        "KIM_LOCATION_UNITS": "Location units",
-        "KIM_LOCATION_ONLINE_MAPS": "Automatic map loading",
-        "KIM_COMPLETION_NOTIFY": "Desktop notifications",
-        "KIM_COMPLETION_SOUND": "Completion sound",
-        "KIM_AFTER_REPORT_MODE": "Open After Report",
-        "KIM_AFTER_REPORT_DESTINATIONS": (
+        **{
+            key: tr(value)
+            for key, value in WORKFLOW_PLANNING_LABELS.items()
+        },
+        **{
+            key: tr(value)
+            for key, value in PROCESSING_LABELS.items()
+        },
+        DESTINATION_MODE_KEY: tr("Default destination"),
+        DESTINATION_FOLDER_KEY: tr("Preferred destination folder"),
+        METADATA_PROFILE_KEY: tr("Metadata profiles"),
+        "KIM_EXECUTION_TRACE": tr("Enable execution tracing"),
+        "KIM_POLICY": tr("Output policy"),
+        "KIM_POLICY_LOCKED": tr("Lock output policy"),
+        "KIM_NAME_AFFIX_POSITION": tr("Filename label position"),
+        "KIM_LOCATION_UNITS": tr("Location units"),
+        "KIM_LOCATION_ONLINE_MAPS": tr("Automatic map loading"),
+        "KIM_COMPLETION_NOTIFY": tr("Desktop notifications"),
+        "KIM_COMPLETION_SOUND": tr("Completion sound"),
+        "KIM_AFTER_REPORT_MODE": tr("Open After Report"),
+        "KIM_AFTER_REPORT_DESTINATIONS": tr(
             "Offer to open destination folders"
         ),
-        "KIM_AFTER_REPORT_DETAILS": (
+        "KIM_AFTER_REPORT_DETAILS": tr(
             "Expand execution details automatically"
         ),
     }
@@ -8511,9 +8708,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
     preference_names.update(affix_preference_labels())
 
     for key in quality:
-        preference_names[key] = (
-            key.rsplit("_", 1)[-1]
-            + " quality"
+        preference_names[key] = tr("{format} quality").format(
+            format=key.rsplit("_", 1)[-1]
         )
 
 
@@ -8521,7 +8717,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         if key == METADATA_PROFILE_KEY:
             document = decode_metadata_profile_document(value)
             return "\n".join(
-                f"{profile['name']}: {len(profile['fields'])} fields"
+                trn(
+                    "{name}: {count} field",
+                    "{name}: {count} fields",
+                    len(profile["fields"]),
+                ).format(name=profile["name"], count=len(profile["fields"]))
                 for profile in document["profiles"]
             )
 
@@ -8541,10 +8741,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                 return control.itemText(index)
 
         if isinstance(control, QCheckBox):
-            return "On" if value == "yes" else "Off"
+            return tr("On") if value == "yes" else tr("Off")
 
         if value == "":
-            return "(empty)"
+            return tr("(empty)")
 
         return str(value)
 
@@ -8575,9 +8775,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         if is_dirty():
             QMessageBox.information(
                 dialog,
-                "Pending settings changes",
-                "Save or discard your existing preference "
-                "changes before starting a restoration.",
+                tr("Pending settings changes"),
+                tr(
+                    "Save or discard your existing preference "
+                    "changes before starting a restoration."
+                ),
             )
             return
 
@@ -8656,16 +8858,16 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if category == "Metadata":
                 if current_priority != proposed_priority:
                     differences.append((
-                        "Metadata reading priority",
+                        tr("Metadata reading priority"),
                         " > ".join(current_priority),
                         " > ".join(proposed_priority),
                     ))
 
                 if current_sync != proposed_sync:
                     differences.append((
-                        "Sync IPTC and XMP by default",
-                        "On" if current_sync else "Off",
-                        "On" if proposed_sync else "Off",
+                        tr("Sync IPTC and XMP by default"),
+                        tr("On") if current_sync else tr("Off"),
+                        tr("On") if proposed_sync else tr("Off"),
                     ))
 
             if (
@@ -8703,13 +8905,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                     before = (
                         describe_field(current_fields[index])
                         if index < len(current_fields)
-                        else "(not present)"
+                        else tr("(not present)")
                     )
 
                     after = (
                         describe_field(restored_fields[index])
                         if index < len(restored_fields)
-                        else "(not present)"
+                        else tr("(not present)")
                     )
 
                     if (
@@ -8720,7 +8922,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                         continue
 
                     differences.append((
-                        f"Overview field {index + 1}",
+                        tr("Overview field {index}").format(index=index + 1),
                         before,
                         after,
                     ))
@@ -8731,15 +8933,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         if not groups:
             QMessageBox.information(
                 dialog,
-                "Configuration is unchanged",
-                "This checkpoint contains the same "
-                "supported preferences as the current configuration.",
+                tr("Configuration is unchanged"),
+                tr(
+                    "This checkpoint contains the same "
+                    "supported preferences as the current configuration."
+                ),
             )
             return
 
         review = QDialog(dialog)
         review.setWindowTitle(
-            "KIMng - Review configuration changes"
+            tr("KIMng - Review configuration changes")
         )
         review.resize(860, 580)
 
@@ -8758,22 +8962,24 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         layout.addWidget(heading)
 
         description = QLabel(
-            "Select the categories to restore. "
-            "Your saved preferences will not change until "
-            "you click Apply or OK in Settings."
+            tr(
+                "Select the categories to restore. "
+                "Your saved preferences will not change until "
+                "you click Apply or OK in Settings."
+            )
         )
         description.setWordWrap(True)
         layout.addWidget(description)
 
         tree = QTreeWidget()
         tree.setHeaderLabels((
-            "Preference",
-            "Current",
-            "Restored",
+            tr("Preference"),
+            tr("Current"),
+            tr("Restored"),
         ))
         tree.setAlternatingRowColors(True)
         tree.setAccessibleName(
-            "Configuration Backup/Restore differences"
+            tr("Configuration Backup/Restore differences")
         )
 
         tree.header().setSectionResizeMode(
@@ -8789,8 +8995,13 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         categories = []
 
         for category, differences in groups.items():
+            category_display = (
+                tr("Metadata")
+                if category == "Metadata"
+                else tr(CHECKPOINT_CATEGORY_LABELS.get(category, category))
+            )
             item = QTreeWidgetItem((
-                category,
+                category_display,
                 "",
                 "",
             ))
@@ -8831,11 +9042,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         )
 
         apply_button.setText(
-            "Load selected preferences"
+            tr("Load selected preferences")
         )
 
         apply_button.setAccessibleName(
-            "Load selected configuration preferences"
+            tr("Load selected configuration preferences")
         )
 
         selected_categories = []
@@ -8875,7 +9086,9 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                     if control.findData(value) < 0:
                         raise ValueError(
-                            f"Unsupported restoration value: {key}"
+                            tr("Unsupported restoration value: {key}").format(
+                                key=key
+                            )
                         )
 
         # No persistence occurs in this operation.
@@ -8912,21 +9125,25 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
         if has_changes:
             restoration_tab.status.setText(
-                "Restored preferences are pending. "
-                "Click Apply or OK to save them, or Cancel to discard."
+                tr(
+                    "Restored preferences are pending. "
+                    "Click Apply or OK to save them, or Cancel to discard."
+                )
             )
 
             QMessageBox.information(
                 dialog,
-                "Configuration ready to restore",
-                "The selected preferences have been loaded. "
-                "Review them in Settings and click Apply or OK to save "
-                "the restoration.",
+                tr("Configuration ready to restore"),
+                tr(
+                    "The selected preferences have been loaded. "
+                    "Review them in Settings and click Apply or OK to save "
+                    "the restoration."
+                ),
             )
 
         else:
             restoration_tab.status.setText(
-                "No configuration changes are required."
+                tr("No configuration changes are required.")
             )
 
     restoration_tab.preview_restore = (
@@ -8984,7 +9201,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         except ValueError as error:
             QMessageBox.warning(
                 dialog,
-                "Invalid settings",
+                tr("Invalid settings"),
                 str(error),
             )
             update_dirty_state()
@@ -9010,18 +9227,22 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             # editors. Never silently merge an overlapping edit.
             if settings_snapshot(path) != original_file:
                 raise ValueError(
-                    "General preferences changed after this dialog "
-                    "was opened. Close and reopen Settings to load "
-                    "the current configuration."
+                    tr(
+                        "General preferences changed after this dialog "
+                        "was opened. Close and reopen Settings to load "
+                        "the current configuration."
+                    )
                 )
 
             fresh_metadata = metadata_store_snapshot(preferences)
 
             if fresh_metadata != original_metadata_store:
                 raise ValueError(
-                    "Metadata reading preferences changed after this "
-                    "dialog was opened. Close and reopen Settings "
-                    "before saving."
+                    tr(
+                        "Metadata reading preferences changed after this "
+                        "dialog was opened. Close and reopen Settings "
+                        "before saving."
+                    )
                 )
 
             fresh_overview = overview_store_snapshot(
@@ -9030,8 +9251,10 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             if fresh_overview != original_overview_store:
                 raise ValueError(
-                    "Metadata overview fields changed after Settings "
-                    "was opened. Reopen Settings before saving."
+                    tr(
+                        "Metadata overview fields changed after Settings "
+                        "was opened. Reopen Settings before saving."
+                    )
                 )
 
             # Prepare and fsync the general file before modifying
@@ -9046,7 +9269,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
             if settings_snapshot(path) != original_file:
                 raise ValueError(
-                    "General preferences changed during preparation."
+                    tr("General preferences changed during preparation.")
                 )
 
             if metadata_changed:
@@ -9056,7 +9279,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if preferences.settings.status() != QSettings.NoError:
                     raise OSError(
-                        "QSettings reported a metadata storage failure."
+                        tr("QSettings reported a metadata storage failure.")
                     )
 
                 # Update only the two settings owned by this dialog.
@@ -9066,7 +9289,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if confirmed[0] != metadata:
                     raise OSError(
-                        "Saved metadata preferences could not be verified."
+                        tr("Saved metadata preferences could not be verified.")
                     )
 
                 metadata_written = True
@@ -9079,7 +9302,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if overview_store_snapshot(preferences) != fresh_overview:
                     raise ValueError(
-                        "Metadata overview fields changed before publication."
+                        tr("Metadata overview fields changed before publication.")
                     )
 
                 overview_preferences = OverviewPreferences(
@@ -9090,7 +9313,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if preferences.settings.status() != QSettings.NoError:
                     raise OSError(
-                        "Metadata overview storage reported a failure."
+                        tr("Metadata overview storage reported a failure.")
                     )
 
                 confirmed_overview = overview_store_snapshot(
@@ -9099,7 +9322,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if confirmed_overview[0] != pending_overview:
                     raise OSError(
-                        "Saved metadata overview fields could not be verified."
+                        tr("Saved metadata overview fields could not be verified.")
                     )
 
                 original_overview_store = confirmed_overview
@@ -9111,7 +9334,7 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
                 if settings_snapshot(path) != original_file:
                     raise ValueError(
-                        "General preferences changed before publication."
+                        tr("General preferences changed before publication.")
                     )
 
                 os.replace(temporary, path)
@@ -9127,8 +9350,17 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
                 general_defaults_requested = False
 
         except (OSError, ValueError, RuntimeError) as error:
+            stage_labels = {
+                "configuration preflight": tr("configuration preflight"),
+                "prepare general preferences": tr("prepare general preferences"),
+                "save metadata preferences": tr("save metadata preferences"),
+                "save metadata overview fields": tr("save metadata overview fields"),
+                "publish general preferences": tr("publish general preferences"),
+            }
             details = [
-                f"Failed during: {stage}.",
+                tr("Failed during: {stage}.").format(
+                    stage=stage_labels.get(stage, stage)
+                ),
                 "",
                 str(error),
             ]
@@ -9136,52 +9368,58 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if stage == "save metadata overview fields":
                 details.extend((
                     "",
-                    "Metadata overview storage may have changed partially.",
-                    "General preferences were not published.",
-                    "Reopen Settings before retrying.",
+                    tr("Metadata overview storage may have changed partially."),
+                    tr("General preferences were not published."),
+                    tr("Reopen Settings before retrying."),
                 ))
 
             elif metadata_written and not general_written:
                 details.extend((
                     "",
-                    "Metadata preferences were saved and verified.",
-                    "General preferences were not published.",
-                    "Pending general changes remain in this dialog.",
-                    "No rollback of unrelated metadata keys was attempted.",
+                    tr("Metadata preferences were saved and verified."),
+                    tr("General preferences were not published."),
+                    tr("Pending general changes remain in this dialog."),
+                    tr("No rollback of unrelated metadata keys was attempted."),
                 ))
 
             elif stage == "save metadata preferences":
                 details.extend((
                     "",
-                    f"Metadata preferences: {preferences.settings.fileName()}",
-                    "Metadata storage may have changed partially.",
-                    "General preferences were not published.",
-                    "Reopen Settings before retrying.",
+                    tr("Metadata preferences: {path}").format(
+                        path=preferences.settings.fileName()
+                    ),
+                    tr("Metadata storage may have changed partially."),
+                    tr("General preferences were not published."),
+                    tr("Reopen Settings before retrying."),
                 ))
 
             elif general_written:
                 details.extend((
                     "",
-                    "General preferences were published, but their "
-                    "final verification failed.",
-                    "Reopen Settings before retrying.",
+                    tr(
+                        "General preferences were published, but their "
+                        "final verification failed."
+                    ),
+                    tr("Reopen Settings before retrying."),
                 ))
 
             else:
                 details.extend((
                     "",
-                    "No general configuration was published.",
+                    tr("No general configuration was published."),
                 ))
 
             details.extend((
                 "",
-                "Check storage permissions, available disk space "
-                "and competing Settings instances.",
+                tr(
+                    "Check storage permissions, available disk space "
+                    "and competing Settings instances."
+                ),
             ))
 
             QMessageBox.critical(
                 dialog,
-                "Unable to save KIMng settings",
+                tr("Unable to save KIMng settings"),
                 "\n".join(details),
             )
 
@@ -9220,8 +9458,8 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
 
         result = QMessageBox.question(
             dialog,
-            "Unsaved settings",
-            "Apply your changes before closing Settings?",
+            tr("Unsaved settings"),
+            tr("Apply your changes before closing Settings?"),
             QMessageBox.Save |
             QMessageBox.Discard |
             QMessageBox.Cancel,
@@ -9417,44 +9655,50 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
         bind_shortcut("Ctrl+S", keyboard_save)
 
         restore.setAccessibleName(
-            "Restore defaults for this category"
+            tr("Restore defaults for this category")
         )
         restore.setAccessibleDescription(
-            "Restore the current category to its defaults. "
-            "Changes are not written until Apply or OK is selected."
+            tr(
+                "Restore the current category to its defaults. "
+                "Changes are not written until Apply or OK is selected."
+            )
         )
 
-        ok_button.setAccessibleName("OK")
+        ok_button.setAccessibleName(tr("OK"))
         ok_button.setToolTip(
-            "Apply changes and close Settings"
+            tr("Apply changes and close Settings")
         )
         ok_button.setAccessibleDescription(
-            "Save any pending preferences and close Settings."
+            tr("Save any pending preferences and close Settings.")
         )
 
-        apply_button.setAccessibleName("Apply settings")
+        apply_button.setAccessibleName(tr("Apply settings"))
         apply_button.setToolTip(
-            "Apply changes without closing Settings (Ctrl+S)"
+            tr("Apply changes without closing Settings (Ctrl+S)")
         )
         apply_button.setAccessibleDescription(
-            "Save pending preferences and keep Settings open. "
-            "Unavailable when there are no changes or "
-            "a preference is invalid."
+            tr(
+                "Save pending preferences and keep Settings open. "
+                "Unavailable when there are no changes or "
+                "a preference is invalid."
+            )
         )
 
         cancel_button = buttons.button(
             QDialogButtonBox.Cancel
         )
 
-        cancel_button.setAccessibleName("Cancel settings")
+        cancel_button.setAccessibleName(tr("Cancel settings"))
         cancel_button.setAccessibleDescription(
-            "Close Settings and discard pending changes. "
-            "Previously applied changes are retained. "
-            "Unsaved changes require confirmation."
+            tr(
+                "Close Settings and discard pending changes. "
+                "Previously applied changes are retained. "
+                "Unsaved changes require confirmation."
+            )
         )
 
         dirty_status.setAccessibleName(
-            "Configuration change status"
+            tr("Configuration change status")
         )
 
         # Retain normal native Qt widget focus behavior.
@@ -9510,7 +9754,7 @@ def main():
     except (OSError, ValueError, RuntimeError) as error:
         QMessageBox.critical(
             None,
-            "Unable to open KIMng settings",
+            tr("Unable to open KIMng settings"),
             str(error),
         )
         return 2

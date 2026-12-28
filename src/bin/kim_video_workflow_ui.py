@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from kim_destination import validate_shared_directory
+from kim_translation import tr, trn
 
 
 def sample_video_preview(record, columns=3, rows=2, edge=480):
@@ -114,15 +115,15 @@ def create_video_inventory(
     inventory_layout.setContentsMargins(0, 0, 0, 0)
 
     search = QLineEdit()
-    search.setPlaceholderText("Find a video…")
+    search.setPlaceholderText(tr("Find a video…"))
     search.setClearButtonEnabled(True)
-    search.setAccessibleName("Find a video by filename")
+    search.setAccessibleName(tr("Find a video by filename"))
 
     inventory_layout.addWidget(search)
 
     table = QTableWidget(len(sources), 2)
-    table.setHorizontalHeaderLabels(["Filename", "State"])
-    table.setAccessibleName("Selected videos and readiness")
+    table.setHorizontalHeaderLabels([tr("Filename"), tr("State")])
+    table.setAccessibleName(tr("Selected videos and readiness"))
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -160,7 +161,7 @@ def create_video_inventory(
             item.setIcon(placeholder)
 
             state = QTableWidgetItem(
-                "Blocked" if record.get("error") else "Inspected"
+                tr("Blocked") if record.get("error") else tr("Inspected")
             )
 
             if record.get("error"):
@@ -179,7 +180,11 @@ def create_video_inventory(
     inventory_layout.addWidget(table, 1)
 
     count = QLabel(
-        f"{len(sources):,} {'video' if len(sources) == 1 else 'videos'}"
+        trn(
+            "{count:,} video",
+            "{count:,} videos",
+            len(sources),
+        ).format(count=len(sources))
     )
     inventory_layout.addWidget(count)
 
@@ -191,7 +196,7 @@ def create_video_inventory(
     preview_layout = QVBoxLayout(preview)
     preview_layout.setContentsMargins(0, 0, 0, 0)
 
-    title = QLabel("Selected video")
+    title = QLabel(tr("Selected video"))
     title.setTextFormat(Qt.PlainText)
     title.setWordWrap(True)
 
@@ -228,16 +233,14 @@ def create_video_inventory(
             QSizePolicy.Expanding,
         )
         button.setAccessibleName(
-            (
-                "Select preview frame "
-                if frame_selected is not None
-                else "Enlarge preview frame "
-            ) + str(index + 1)
+            tr("Select preview frame {index}").format(index=index + 1)
+            if frame_selected is not None
+            else tr("Enlarge preview frame {index}").format(index=index + 1)
         )
 
         if frame_selected is not None:
             button.setToolTip(
-                "Use this frame's timestamp for extraction"
+                tr("Use this frame's timestamp for extraction")
             )
 
         timestamp = QLabel("")
@@ -263,11 +266,11 @@ def create_video_inventory(
     technical.setWordWrap(True)
     technical.setTextFormat(Qt.PlainText)
     technical.setTextInteractionFlags(Qt.TextSelectableByMouse)
-    details_button = QPushButton("Details")
+    details_button = QPushButton(tr("Details"))
     details_button.setCheckable(True)
     details_button.setMaximumWidth(110)
     details_button.setToolTip(
-        "Show complete video technical information"
+        tr("Show complete video technical information")
     )
 
     details_row = QHBoxLayout()
@@ -371,8 +374,9 @@ def create_video_inventory(
         message.hide()
 
         preview.setToolTip(
-            technical.text()
-            + "\n\nPreview colors are approximate."
+            tr("{technical}\n\nPreview colors are approximate.").format(
+                technical=technical.text()
+            )
         )
 
     def enlarge(index):
@@ -390,8 +394,9 @@ def create_video_inventory(
 
         popup = QDialog(dialog)
         popup.setWindowTitle(
-            "KIMng - Video preview - "
-            + contact_time_label(timestamp)
+            tr("KIMng - Video preview - {time}").format(
+                time=contact_time_label(timestamp)
+            )
         )
 
         layout = QVBoxLayout(popup)
@@ -418,14 +423,14 @@ def create_video_inventory(
         info = record.get("info")
 
         if not info:
-            return "Inspection unavailable"
+            return tr("Inspection unavailable")
 
         if "video" in info:
             stream = info["video"][0]
 
             width = stream.get("width", "?")
             height = stream.get("height", "?")
-            codec = stream.get("codec_name", "Unknown").upper()
+            codec = stream.get("codec_name", tr("Unknown")).upper()
 
             pixel_format = stream.get("pix_fmt", "")
 
@@ -437,9 +442,9 @@ def create_video_inventory(
 
             if match:
                 chroma, depth = match.groups()
-                representation = (
-                    f"{depth or '8'}-bit "
-                    + ":".join(chroma)
+                representation = tr("{depth}-bit {chroma}").format(
+                    depth=depth or "8",
+                    chroma=":".join(chroma),
                 )
             else:
                 representation = pixel_format
@@ -456,7 +461,7 @@ def create_video_inventory(
         else:
             width = info.get("display_width") or "?"
             height = info.get("display_height") or "?"
-            codec = info.get("codec", "Unknown").upper()
+            codec = info.get("codec", tr("Unknown")).upper()
             representation = ""
             fps = info.get("fps", 0)
 
@@ -469,7 +474,7 @@ def create_video_inventory(
             parts.append(representation)
 
         if fps > 0:
-            parts.append(f"{fps:.3g} fps")
+            parts.append(tr("{fps:.3g} fps").format(fps=fps))
 
         parts.append(
             format_video_duration(info["duration"])
@@ -481,24 +486,26 @@ def create_video_inventory(
         info = record.get("info")
 
         if not info:
-            return str(record.get("error", "Inspection unavailable."))
+            return str(record.get("error", tr("Inspection unavailable.")))
 
         if "video" not in info:
-            return (
-                f"{info.get('display_width') or '?'} × "
-                f"{info.get('display_height') or '?'} · "
-                f"{info.get('codec', 'Unknown').upper()} · "
-                f"{info.get('fps', 0):.2f} fps\\n"
-                "Duration: "
-                + format_video_duration(info["duration"])
+            return tr(
+                "{width} × {height} · {codec} · {fps:.2f} fps\\n"
+                "Duration: {duration}"
+            ).format(
+                width=info.get("display_width") or "?",
+                height=info.get("display_height") or "?",
+                codec=info.get("codec", tr("Unknown")).upper(),
+                fps=info.get("fps", 0),
+                duration=format_video_duration(info["duration"]),
             )
 
         video = info["video"][0]
 
         values = [
             f"{video.get('width', '?')} × {video.get('height', '?')}",
-            str(video.get("codec_name", "Unknown")).upper(),
-            str(video.get("pix_fmt", "Unknown pixel format")),
+            str(video.get("codec_name", tr("Unknown"))).upper(),
+            str(video.get("pix_fmt", tr("Unknown pixel format"))),
         ]
 
         try:
@@ -507,36 +514,43 @@ def create_video_inventory(
             ))
 
             if fps > 0:
-                values.append(f"{fps:.2f} fps")
+                values.append(tr("{fps:.2f} fps").format(fps=fps))
 
         except (TypeError, ValueError, ZeroDivisionError):
             pass
 
         duration = format_video_duration(info["duration"])
+        audio_count = len(info["audio"])
 
         lines = [
             " · ".join(values),
-            f"Duration: {duration} · "
-            f"{len(info['audio'])} audio stream(s)",
+            trn(
+                "Duration: {duration} · {count} audio stream",
+                "Duration: {duration} · {count} audio streams",
+                audio_count,
+            ).format(duration=duration, count=audio_count),
         ]
 
         color_labels = (
-            ("color_primaries", "Color primaries"),
-            ("color_transfer", "Transfer characteristics"),
-            ("color_space", "Color matrix"),
-            ("color_range", "Color range"),
-            ("chroma_location", "Chroma location"),
+            ("color_primaries", tr("Color primaries")),
+            ("color_transfer", tr("Transfer characteristics")),
+            ("color_space", tr("Color matrix")),
+            ("color_range", tr("Color range")),
+            ("chroma_location", tr("Chroma location")),
         )
 
         for key, label in color_labels:
             value = video.get(key)
 
             lines.append(
-                f"{label}: {value or 'Unspecified'}"
+                tr("{label}: {value}").format(
+                    label=label,
+                    value=value or tr("Unspecified"),
+                )
             )
 
         lines.append(
-            "Preview colors are approximate."
+            tr("Preview colors are approximate.")
         )
 
         return "\n".join(lines)
@@ -648,7 +662,7 @@ def create_video_inventory(
             except (OSError, ValueError) as exc:
                 cache.pop(key)
                 message.show()
-                message.setText("Preview unavailable: " + str(exc))
+                message.setText(tr("Preview unavailable: {error}").format(error=exc))
             else:
                 frames = cached_frames(record)
                 show_frames(frames)
@@ -678,8 +692,9 @@ def create_video_inventory(
             if error or not frames:
                 message.show()
                 message.setText(
-                    "Preview unavailable: "
-                    + (error or "No decoded frames")
+                    tr("Preview unavailable: {error}").format(
+                        error=error or tr("No decoded frames")
+                    )
                 )
             else:
                 cache[key] = frames
@@ -741,7 +756,7 @@ def create_video_inventory(
         update_icons()
 
         if not source:
-            title.setText("Selected video")
+            title.setText(tr("Selected video"))
             summary.clear()
             technical.clear()
             details_button.setEnabled(False)
@@ -770,9 +785,9 @@ def create_video_inventory(
             message.show()
 
             if record.get("info"):
-                message.setText("Loading…")
+                message.setText(tr("Loading…"))
             else:
-                message.setText("Video preview unavailable.")
+                message.setText(tr("Video preview unavailable."))
 
         if source_changed is not None:
             source_changed(source)
@@ -798,8 +813,11 @@ def create_video_inventory(
                     first = item
 
         count.setText(
-            f"{visible:,} of {len(items):,} "
-            f"{'video' if len(items) == 1 else 'videos'}"
+            trn(
+                "{visible:,} of {total:,} video",
+                "{visible:,} of {total:,} videos",
+                len(items),
+            ).format(visible=visible, total=len(items))
         )
 
         if selected_source() is None and first is not None:
@@ -819,9 +837,9 @@ def create_video_inventory(
                 continue
 
             status = {
-                "change": "Ready",
-                "skip": "Skipped",
-                "error": "Blocked",
+                "change": tr("Ready"),
+                "skip": tr("Skipped"),
+                "error": tr("Blocked"),
             }.get(entry["status"], entry["status"])
 
             item.setText(status)
@@ -891,7 +909,7 @@ def video_settings(
     dialog = QDialog()
 
     dialog.setWindowTitle(
-        f"KIMng - {action_name} - Settings"
+        tr("KIMng - {action} - Settings").format(action=action_name)
     )
 
     layout = QVBoxLayout(dialog)
@@ -905,7 +923,7 @@ def video_settings(
     single = len(sources) == 1
 
     source_group = QGroupBox(
-        "Source video" if single else "Selected videos"
+        tr("Source video") if single else tr("Selected videos")
     )
 
     source_layout = QVBoxLayout(source_group)
@@ -917,7 +935,7 @@ def video_settings(
     source_layout.addWidget(inventory, 1)
     layout.addWidget(source_group, 1)
 
-    operation_group = QGroupBox("Operation")
+    operation_group = QGroupBox(tr("Operation"))
     operation_layout = QFormLayout(operation_group)
 
     read_operation, connect_operation = populate_operation(
@@ -926,7 +944,7 @@ def video_settings(
 
     layout.addWidget(operation_group)
 
-    output_group = QGroupBox("Output")
+    output_group = QGroupBox(tr("Output"))
     output_layout = QVBoxLayout(output_group)
 
     editor = None
@@ -937,7 +955,7 @@ def video_settings(
     if single:
         filename_row = QHBoxLayout()
 
-        filename_row.addWidget(QLabel("Filename:"))
+        filename_row.addWidget(QLabel(tr("Filename:")))
 
         editor = QLineEdit()
         editor.setClearButtonEnabled(True)
@@ -946,10 +964,10 @@ def video_settings(
         )
         filename_row.addWidget(editor, 1)
 
-        automatic = QPushButton("Reset")
+        automatic = QPushButton(tr("Reset"))
 
         automatic.setToolTip(
-            "Restore the automatically generated filename"
+            tr("Restore the automatically generated filename")
         )
 
         filename_row.addWidget(automatic)
@@ -964,7 +982,7 @@ def video_settings(
     controls = DestinationControls(
         destination,
         initial,
-        "Choose output directory",
+        tr("Choose output directory"),
         editable=True,
         parent=dialog,
         preserve_alias=True,
@@ -1007,7 +1025,7 @@ def video_settings(
 
             if current != state["destination"]:
                 raise ValueError(
-                    "Confirm the destination directory."
+                    tr("Confirm the destination directory.")
                 )
 
             planned = plan(
@@ -1071,13 +1089,13 @@ def video_settings(
                 feedback.setText(detail)
 
         else:
-            counts = [f"{ready:,} ready"]
+            counts = [tr("{count:,} ready").format(count=ready)]
 
             if skipped:
-                counts.append(f"{skipped:,} skipped")
+                counts.append(tr("{count:,} skipped").format(count=skipped))
 
             if blocked:
-                counts.append(f"{blocked:,} blocked")
+                counts.append(tr("{count:,} blocked").format(count=blocked))
 
             feedback.setText(" | ".join(counts))
 
@@ -1189,8 +1207,7 @@ def video_review(
 
     dialog = QDialog()
     dialog.setWindowTitle(
-        f"KIMng - {action_name} "
-        "- Review Changes"
+        tr("KIMng - {action} - Review Changes").format(action=action_name)
     )
 
     layout = QVBoxLayout(dialog)
@@ -1210,23 +1227,24 @@ def video_review(
         for entry in entries
     )
 
-    counts = [f"{ready:,} ready"]
+    counts = [tr("{count:,} ready").format(count=ready)]
 
     if blocked:
-        counts.append(f"{blocked:,} blocked")
+        counts.append(tr("{count:,} blocked").format(count=blocked))
 
     if skipped:
-        counts.append(f"{skipped:,} skipped")
+        counts.append(tr("{count:,} skipped").format(count=skipped))
 
     layout.addWidget(QLabel(
-        (
-            f"{len(entries):,} selected video"
-            + ("s" if len(entries) != 1 else "")
-            + " | "
+        trn(
+            "{count:,} selected video | {action} | {counts}",
+            "{count:,} selected videos | {action} | {counts}",
+            len(entries),
+        ).format(
+            count=len(entries),
+            action=action_name,
+            counts=" | ".join(counts),
         )
-        + action_name
-        + " | "
-        + " | ".join(counts)
     ))
 
     table = QTableWidget(len(entries), len(columns))
@@ -1328,7 +1346,7 @@ def video_review(
 
     table.itemSelectionChanged.connect(update_details)
 
-    detail_button = QPushButton("Details")
+    detail_button = QPushButton(tr("Details"))
     detail_button.setCheckable(True)
     detail_button.setChecked(False)
 
@@ -1338,8 +1356,8 @@ def video_review(
 
     detail_row = QHBoxLayout()
 
-    edit_button = QPushButton("Edit filename…")
-    reset_button = QPushButton("Reset filename")
+    edit_button = QPushButton(tr("Edit filename…"))
+    reset_button = QPushButton(tr("Reset filename"))
 
     detail_row.addWidget(edit_button)
     detail_row.addWidget(reset_button)
@@ -1411,7 +1429,7 @@ def video_review(
     destination_controls = DestinationControls(
         destination,
         initial,
-        "Choose output directory",
+        tr("Choose output directory"),
         editable=True,
         parent=dialog,
         preserve_alias=True,
@@ -1420,8 +1438,10 @@ def video_review(
     layout.addWidget(destination_controls)
 
     layout.addWidget(QLabel(
-        "Original videos are not modified. "
-        "Approved output filenames will not change."
+        tr(
+            "Original videos are not modified. "
+            "Approved output filenames will not change."
+        )
     ))
 
     result = {"value": None}
@@ -1448,7 +1468,7 @@ def video_review(
             )
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
-                dialog, "Invalid output filename", str(exc)
+                dialog, tr("Invalid output filename"), str(exc)
             )
             return False
 
@@ -1461,8 +1481,8 @@ def video_review(
         if selected["status"] != "change":
             QMessageBox.warning(
                 dialog,
-                "Invalid output filename",
-                selected.get("detail", "Filename unavailable."),
+                tr("Invalid output filename"),
+                selected.get("detail", tr("Filename unavailable.")),
             )
             return False
 
@@ -1475,9 +1495,10 @@ def video_review(
             ):
                 QMessageBox.warning(
                     dialog,
-                    "Filename conflict",
-                    "This filename conflicts with the output for "
-                    + Path(existing["source"]).name,
+                    tr("Filename conflict"),
+                    tr("This filename conflicts with the output for {name}").format(
+                        name=Path(existing["source"]).name
+                    ),
                 )
                 return False
 
@@ -1501,9 +1522,8 @@ def video_review(
         while True:
             value, accepted = QInputDialog.getText(
                 dialog,
-                "Edit output filename",
-                "Filename for "
-                + Path(entry["source"]).name + ":",
+                tr("Edit output filename"),
+                tr("Filename for {name}:").format(name=Path(entry["source"]).name),
                 QLineEdit.Normal,
                 initial,
             )
@@ -1559,7 +1579,7 @@ def video_review(
     noop = ready == 0 and skipped > 0 and blocked == 0
 
     if noop:
-        apply.setText("Close")
+        apply.setText(tr("Close"))
 
     def update_apply(*_):
         try:
@@ -1774,4 +1794,4 @@ def run_video_settings_review(
                     render=render,
                 )
 
-            raise ValueError("Unknown review outcome.")
+            raise ValueError(tr("Unknown review outcome."))

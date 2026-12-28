@@ -16,7 +16,7 @@ import kim_metadata_gps_actions as actions
 import kim_location_map as maps
 from kim_location_dialog import LocationDialog
 from kim_photo_selection import read_thumbnail, ThumbnailWorker, PhotoPreview
-from kim_metadata_browser import MetadataOverview, TagModel
+from kim_metadata_inspection_ui import MetadataOverview, TagModel
 from kim_metadata_sources import OverviewPreferences, MetadataSourcePreferences, OVERVIEW_DEFAULTS
 from kim_settings_dialog import config_path, load_settings, save_settings
 from test_metadata_gps_field_actions import entry

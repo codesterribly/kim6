@@ -872,7 +872,7 @@ class MetadataEditorQtTests(unittest.TestCase):
             cached = editor.previews[editor.paths[0]]
             cache_key = cached.cacheKey()
             try:
-                with patch("kim_metadata_browser.read_thumbnail", side_effect=AssertionError("resize reread image")) as read:
+                with patch("kim_metadata_inspection_ui.read_thumbnail", side_effect=AssertionError("resize reread image")) as read:
                     for dimensions in ((1000, 700), (1400, 900)):
                         editor.resize(*dimensions)
                         self.assert_preview_fits_cached_image(editor)

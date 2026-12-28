@@ -1417,10 +1417,11 @@ class SetDatesDialog(QDialog):
             )
             return
 
+        from kim_review_ui import review_title
+        from kim_translation import tr, trn
+
         review = QDialog(self)
-        review.setWindowTitle(
-            'KIMng - Set dates - Review Changes'
-        )
+        review.setWindowTitle(review_title(tr('Set dates')))
         review.resize(
             1280,
             min(560, 290 + 35 * max(1, len(rows)))
@@ -1548,7 +1549,7 @@ class SetDatesDialog(QDialog):
 
         for column in range(6):
             header.setSectionResizeMode(
-                column, QHeaderView.Interactive
+                column, QHeaderView.Stretch if column == 4 else QHeaderView.Interactive
             )
 
         for column, width in enumerate(
@@ -1565,39 +1566,53 @@ class SetDatesDialog(QDialog):
         layout.addWidget(table, 1)
 
         policy = (
-            'Create copies: original images will not be modified.'
+            tr('Create copies: original images will not be modified.')
             if self.policy == 'create'
             else
-            'Replacement mode: review every Replace action above.'
+            tr('Replacement mode: review every Replace action above.')
         )
 
         policy_note = QLabel(policy)
         policy_note.setWordWrap(True)
         layout.addWidget(policy_note)
 
-        layout.addWidget(QLabel(
+        layout.addWidget(QLabel(tr(
             'Filenames and destinations come from the current '
             'KIMng preview plan, including collision handling.'
-        ))
+        )))
 
         excluded = [
             entry for entry in self.plan['entries']
             if entry['status'] == 'error'
         ]
 
-        for entry in excluded:
-            issue = QLabel(
-                'Blocked, will not be processed: '
-                + Path(entry['source']).name
-                + ': '
-                + entry.get('error', 'Inspection failed')
+        if excluded:
+            from PySide6.QtWidgets import QPlainTextEdit
+            from kim_review_ui import grouped_image_review_details
+
+            issues_box = QPlainTextEdit()
+            issues_box.setReadOnly(True)
+            issues_box.setMaximumHeight(110)
+            issues_box.setAccessibleName(tr('Blocked images and reasons'))
+            issues_box.setPlainText(
+                grouped_image_review_details(
+                    {
+                        'source': entry['source'],
+                        'target': entry.get('target', ''),
+                        'status': 'error',
+                        'reasons': (entry.get('error', tr('Inspection failed')),),
+                    }
+                    for entry in excluded
+                )
             )
-            issue.setWordWrap(True)
-            layout.addWidget(issue)
+            layout.addWidget(issues_box)
 
         exclusion_confirm = QCheckBox(
-            f'Exclude {len(excluded)} blocked image(s) '
-            'from this operation'
+            trn(
+                'Exclude {count} blocked image from this operation',
+                'Exclude {count} blocked images from this operation',
+                len(excluded),
+            ).format(count=len(excluded))
         )
         exclusion_confirm.setVisible(bool(excluded))
         layout.addWidget(exclusion_confirm)
@@ -1606,70 +1621,12 @@ class SetDatesDialog(QDialog):
         error_label.setWordWrap(True)
         layout.addWidget(error_label)
 
-        if self.policy == 'create':
-            from kim_review_ui import DestinationControls, DestinationReviewLifecycle
-
-            review_destination = DestinationControls(
-                self.destination_lifecycle.directory,
-                str(Path(self.files[0]).parent) if self.files else '',
-                'Choose output directory',
-                editable=False,
-                parent=review,
-                preserve_alias=True,
-                validator=self.validate_directory,
-                allow_beside=True,
-            )
-            review_lifecycle = DestinationReviewLifecycle(
-                review_destination,
-                review,
-                invalidate=lambda: confirm.setEnabled(False),
-                replan=lambda directory: None, unchanged=lambda: confirm.setEnabled(False))
-
-            def _apply_review_destination(directory):
-                if directory == self.destination_lifecycle.directory:
-                    return
-                self.destination_controls.set_current(directory)
-                self.destination_lifecycle.submit()
-                review.reject()
-
-            review_lifecycle.replan = _apply_review_destination
-            layout.addWidget(review_destination)
-
-        button_row = QHBoxLayout()
-        back = QPushButton('Back')
-        style_button(back, 'back', workflow_colors=True)
-        back.clicked.connect(review.reject)
-        button_row.addWidget(back)
-        button_row.addStretch(1)
-
-        action_buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
-        )
-        confirm = action_buttons.button(QDialogButtonBox.Ok)
-        confirm.setText('Apply Changes')
-        style_button_box(action_buttons, workflow_colors=True)
-        action_buttons.rejected.connect(review.reject)
-        button_row.addWidget(action_buttons)
-
         def reviewed_date_selection():
             if self.destination_seeds() != self.seeds:
                 raise ValueError('Output directory changed. Review a fresh plan.')
             selected = [entry['source'] for entry in excluded] if exclusion_confirm.isChecked() else ()
             return approve_reviewed_subset(self.plan, 'date', self.policy, self.config(),
                                            self.files, selected, seeds=self.seeds)
-
-        def update_confirmation(*_):
-            try:
-                reviewed_date_selection()
-            except (OSError, ValueError) as exc:
-                confirm.setEnabled(False)
-                confirm.setToolTip(str(exc))
-            else:
-                confirm.setEnabled(True)
-                confirm.setToolTip('')
-
-        exclusion_confirm.toggled.connect(update_confirmation)
-        update_confirmation()
 
         def confirm_changes():
             try:
@@ -1706,7 +1663,55 @@ class SetDatesDialog(QDialog):
             self.approved_plan = approved
             review.accept()
 
-        action_buttons.accepted.connect(confirm_changes)
+        from kim_review_ui import review_buttons
+
+        button_row = QHBoxLayout()
+        confirm, action_buttons, _back = review_buttons(
+            button_row, confirm_changes, review.reject, back=review.reject,
+        )
+
+        def update_confirmation(*_):
+            try:
+                reviewed_date_selection()
+            except (OSError, ValueError) as exc:
+                confirm.setEnabled(False)
+                confirm.setToolTip(str(exc))
+            else:
+                confirm.setEnabled(True)
+                confirm.setToolTip('')
+
+        exclusion_confirm.toggled.connect(update_confirmation)
+        update_confirmation()
+
+        if self.policy == 'create':
+            from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+            review_destination = DestinationControls(
+                self.destination_lifecycle.directory,
+                str(Path(self.files[0]).parent) if self.files else '',
+                'Choose output directory',
+                editable=False,
+                parent=review,
+                preserve_alias=True,
+                validator=self.validate_directory,
+                allow_beside=True,
+            )
+
+            def _apply_review_destination(directory):
+                if directory == self.destination_lifecycle.directory:
+                    return
+                self.destination_controls.set_current(directory)
+                self.destination_lifecycle.submit()
+                review.reject()
+
+            review._destination_lifecycle = DestinationReviewLifecycle(
+                review_destination,
+                review,
+                invalidate=lambda: confirm.setEnabled(False),
+                replan=_apply_review_destination,
+                unchanged=update_confirmation,
+            )
+            layout.addWidget(review_destination)
 
         layout.addLayout(button_row)
 

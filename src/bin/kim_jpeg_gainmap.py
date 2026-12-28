@@ -523,7 +523,7 @@ def normalize_gopro_thumbnail_mpf(data):
     return result
 
 
-def inspect_dependent_thumbnail_mpf(data):
+def inspect_dependent_thumbnail_mpf(data, *, allow_rotated=False):
     """Inspect a qualified GoPro or DJI dependent-thumbnail container.
 
     This qualification is distinct from HDR gain-map processing.
@@ -699,11 +699,18 @@ def inspect_dependent_thumbnail_mpf(data):
         if camera == "gopro"
         else (1280, 720)
     )
+    allowed_secondary = (
+        {expected_secondary, (expected_secondary[1], expected_secondary[0])}
+        if allow_rotated
+        else {expected_secondary}
+    )
 
-    if (
+    actual_secondary = (
         secondary_header.width,
         secondary_header.height,
-    ) != expected_secondary:
+    )
+
+    if actual_secondary not in allowed_secondary:
         raise GainMapError(
             "Unqualified dependent-thumbnail geometry."
         )
@@ -725,7 +732,7 @@ def inspect_dependent_thumbnail_mpf(data):
             primary_header.width,
             primary_header.height,
         ),
-        "secondary_dimensions": expected_secondary,
+        "secondary_dimensions": actual_secondary,
         "secondary": secondary_jpeg,
         "proprietary": tuple(camera_segments),
         "index": bytes(index),
@@ -870,17 +877,50 @@ def require_proportional_thumbnail_resize(old_dimensions, new_dimensions):
         )
 
 
+def strip_generated_dependent_jfif(original, transformed):
+    """Remove only a generated plain JFIF header from a marker-free secondary."""
+    def application_segments(data):
+        _, segments = scan(data)
+        return [s for s in segments if 0xe0 <= s.marker <= 0xef or s.marker == 0xfe]
+
+    if application_segments(original):
+        raise GainMapError("Original dependent JPEG contains unqualified metadata.")
+
+    added = application_segments(transformed)
+    if not added:
+        return transformed
+    if len(added) != 1 or added[0].marker != 0xe0:
+        raise GainMapError("Transformed dependent JPEG contains unqualified metadata.")
+
+    segment = added[0]
+    packet = payload(transformed, segment)
+    if (
+        len(packet) != 14 or packet[:5] != b"JFIF\0"
+        or packet[5:7] not in (b"\x01\x00", b"\x01\x01", b"\x01\x02")
+        or packet[7] > 2 or packet[12:14] != b"\0\0"
+    ):
+        raise GainMapError("Transformed dependent JPEG has an unqualified APP0 header.")
+    return transformed[:segment.start] + transformed[segment.end:]
+
+
 def rebuild_dependent_thumbnail_mpf(
     source_data, encoded_primary, *, observed=None,
-    proportional_resize=False,
+    proportional_resize=False, rotated_secondary=None,
+    swap_dimensions=True,
 ):
-    """Reassemble a same-geometry JPEG derivative.
+    """Reassemble a qualified dependent-thumbnail JPEG derivative.
 
-    Retain the original application packets and dependent JPEG.
+    Retain the original application packets and dependent JPEG (or the
+    exact transformed dependent JPEG when rotated_secondary is given).
     Only the primary image encoding and MPF size/offset fields change.
     """
     if observed is None:
         observed = inspect_dependent_thumbnail_mpf(source_data)
+
+    if proportional_resize and rotated_secondary is not None:
+        raise GainMapError(
+            "Cannot combine proportional Resize with transformed dependent thumbnail."
+        )
 
     source_end, source_segments = scan(source_data)
     encoded_end, encoded_segments = scan(encoded_primary)
@@ -897,7 +937,29 @@ def rebuild_dependent_thumbnail_mpf(
         encoded_header.height,
     )
 
-    if proportional_resize:
+    update_exif = proportional_resize or (rotated_secondary is not None and swap_dimensions)
+
+    if rotated_secondary is not None:
+        expected_primary = (
+            (observed["primary_dimensions"][1], observed["primary_dimensions"][0])
+            if swap_dimensions
+            else observed["primary_dimensions"]
+        )
+        if dimensions != expected_primary:
+            raise GainMapError(
+                "Transformed dependent-thumbnail primary geometry does not match operation."
+            )
+        sec_header = header(rotated_secondary)
+        expected_sec = (
+            (observed["secondary_dimensions"][1], observed["secondary_dimensions"][0])
+            if swap_dimensions
+            else observed["secondary_dimensions"]
+        )
+        if sec_header is None or (sec_header.width, sec_header.height) != expected_sec:
+            raise GainMapError(
+                "Transformed dependent-thumbnail geometry does not match operation."
+            )
+    elif proportional_resize:
         require_proportional_thumbnail_resize(
             observed["primary_dimensions"],
             dimensions,
@@ -924,7 +986,7 @@ def rebuild_dependent_thumbnail_mpf(
         packet = payload(source_data, segment)
 
         if (
-            proportional_resize
+            update_exif
             and segment.marker == 0xe1
             and packet.startswith(EXIF)
         ):
@@ -967,7 +1029,11 @@ def rebuild_dependent_thumbnail_mpf(
         )
     )
 
-    secondary = observed["secondary"]
+    secondary = (
+        rotated_secondary
+        if rotated_secondary is not None
+        else observed["secondary"]
+    )
 
     if camera == "dji":
         # Match the observed camera convention: align the
@@ -1011,6 +1077,8 @@ def rebuild_dependent_thumbnail_mpf(
         result,
         original=observed,
         resized_dimensions=dimensions if proportional_resize else None,
+        rotated_secondary=rotated_secondary,
+        swap_dimensions=swap_dimensions,
     )
 
     return result
@@ -1018,18 +1086,42 @@ def rebuild_dependent_thumbnail_mpf(
 
 def verify_dependent_thumbnail_mpf(
     source_data, result, *, original=None,
-    resized_dimensions=None,
+    resized_dimensions=None, rotated_secondary=None,
+    swap_dimensions=True,
 ):
-    """Verify complete same-geometry camera container preservation."""
+    """Verify complete camera container preservation."""
 
     if original is None:
         original = inspect_dependent_thumbnail_mpf(source_data)
 
-    actual = inspect_dependent_thumbnail_mpf(result)
+    allow_rotated = rotated_secondary is not None and swap_dimensions
+    actual = inspect_dependent_thumbnail_mpf(
+        result, allow_rotated=allow_rotated
+    )
 
     expected_dimensions = original["primary_dimensions"]
+    update_exif = resized_dimensions is not None or allow_rotated
 
-    if resized_dimensions is not None:
+    if rotated_secondary is not None:
+        expected_dimensions = (
+            (original["primary_dimensions"][1], original["primary_dimensions"][0])
+            if swap_dimensions
+            else original["primary_dimensions"]
+        )
+        expected_secondary_dims = (
+            (original["secondary_dimensions"][1], original["secondary_dimensions"][0])
+            if swap_dimensions
+            else original["secondary_dimensions"]
+        )
+        if actual["secondary_dimensions"] != expected_secondary_dims:
+            raise GainMapError(
+                "Dependent-thumbnail transformed secondary geometry differs from review."
+            )
+        if actual["secondary"] != rotated_secondary:
+            raise GainMapError(
+                "Dependent-thumbnail transformed secondary payload differs."
+            )
+    elif resized_dimensions is not None:
         expected_dimensions = tuple(resized_dimensions)
 
         require_proportional_thumbnail_resize(
@@ -1042,13 +1134,12 @@ def verify_dependent_thumbnail_mpf(
             "Dependent-thumbnail primary geometry differs from review."
         )
 
-    for field in (
-        "camera",
-        "secondary_dimensions",
-        "secondary",
-        "proprietary",
-        "index",
-    ):
+    checked_fields = (
+        ("camera", "proprietary", "index")
+        if rotated_secondary is not None
+        else ("camera", "secondary_dimensions", "secondary", "proprietary", "index")
+    )
+    for field in checked_fields:
         if actual[field] != original[field]:
             raise GainMapError(
                 "Dependent-thumbnail preservation failed: " + field
@@ -1069,7 +1160,7 @@ def verify_dependent_thumbnail_mpf(
 
     expected_packets = application_packets(source_data)
 
-    if resized_dimensions is not None:
+    if update_exif:
         expected_packets = [
             (
                 marker,

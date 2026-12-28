@@ -11,6 +11,7 @@ from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
 from kim_dialog_buttons import style_button, style_button_box
+from kim_translation import N_, tr, trc, trn
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,12 +32,11 @@ try:
     )
 except ModuleNotFoundError as exc:
     if exc.name and exc.name.startswith("PySide6"):
-        print("KIMng Metadata Editor requires PySide6. Install the KIMng Qt runtime and try again.", file=sys.stderr)
+        print(tr("KIMng Metadata Editor requires PySide6. Install the KIMng Qt runtime and try again."), file=sys.stderr)
         raise SystemExit(2) from exc
     raise
 
 from kim_metadata_reader import MetadataEntry, MetadataRecord, read_metadata, value_text, _source_path, _select_fields
-from kim_photo_selection import read_thumbnail
 from kim_process import inspection_context
 from kim_location import proposal_problem, editor_gps_description
 from kim_metadata_gps_actions import (gps_field, is_gps_entry, add_field_controls,
@@ -48,10 +48,11 @@ from kim_metadata_sources import (
     kimng_simple_field_label, metadata_alternatives, InspectionCache, _file_stamp, _record_stamp, _record_bytes,
 )
 
-
-from kim_metadata_browser import (MetadataWorker as InspectionWorker, PreviewWorker,
-    TagModel, TagFilterWorker, OverviewFieldsDialog,
-    MetadataBrowser, PinDelegate, MetadataDetailsDialog, MetadataOverview, ListThumbnails)
+from kim_metadata_inspection_ui import (
+    ListThumbnails, MetadataDetailsDialog, MetadataOverview, MetadataWorker as InspectionWorker,
+    OverviewFieldsDialog, OverviewSection, PinDelegate, PreviewLabel, PreviewWorker,
+    TagFilterWorker, TagModel,
+)
 
 
 def kimng_source_display_text(value):
@@ -73,8 +74,18 @@ def update_iptc_byte_status(spec, value, label):
     values = [item for item in value.splitlines() if item] if spec.multiple else [value]
     count = max((len(item.encode("utf-8")) for item in values), default=0)
     if count >= int(spec.iim_limit * 0.8) or count > spec.iim_limit:
-        label.setText(f"{count} of {spec.iim_limit} UTF-8 bytes"
-                      f"{' per entry' if spec.multiple else ''}")
+        if spec.multiple:
+            label.setText(
+                tr("{count} of {limit} UTF-8 bytes per entry").format(
+                    count=count, limit=spec.iim_limit
+                )
+            )
+        else:
+            label.setText(
+                tr("{count} of {limit} UTF-8 bytes").format(
+                    count=count, limit=spec.iim_limit
+                )
+            )
         label.show()
     else:
         label.hide()
@@ -101,21 +112,47 @@ class FieldSpec:
 # Canonical six-field contract from §3.1. These names are intended targets;
 # displaying them is not a claim that any write command has been qualified.
 FIELD_SPECS = (
-    FieldSpec("title", "Title", ("Title", "ObjectName"), "XMP-dc:Title", "IPTC:ObjectName", 64,
+    FieldSpec("title", N_("Title"), ("Title", "ObjectName"), "XMP-dc:Title", "IPTC:ObjectName", 64,
               language_alt=True),
-    FieldSpec("caption", "Description", ("Description", "Caption-Abstract"),
+    FieldSpec("caption", N_("Description"), ("Description", "Caption-Abstract"),
               "XMP-dc:Description", "IPTC:Caption-Abstract", 2000, multiline=True, language_alt=True),
-    FieldSpec("keywords", "Keywords", ("Subject", "Keywords"), "XMP-dc:Subject", "IPTC:Keywords", 64,
+    FieldSpec("keywords", N_("Keywords"), ("Subject", "Keywords"), "XMP-dc:Subject", "IPTC:Keywords", 64,
               multiline=True, multiple=True),
-    FieldSpec("creator", "Creator", ("Creator", "By-line", "Artist"), "XMP-dc:Creator", "IPTC:By-line", 32,
+    FieldSpec("creator", N_("Creator"), ("Creator", "By-line", "Artist"), "XMP-dc:Creator", "IPTC:By-line", 32,
               multiline=True, multiple=True),
-    FieldSpec("copyright", "Copyright", ("Rights", "CopyrightNotice"),
+    FieldSpec("copyright", N_("Copyright"), ("Rights", "CopyrightNotice"),
               "XMP-dc:Rights", "IPTC:CopyrightNotice", 128, language_alt=True),
-    FieldSpec("usage", "Usage terms", ("UsageTerms",),
+    FieldSpec("usage", N_("Usage terms"), ("UsageTerms",),
               "XMP-xmpRights:UsageTerms", None, None, multiline=True, language_alt=True),
-    FieldSpec("ifd0_artist", "Artist (EXIF IFD0)", ("Artist",),
+    FieldSpec("ifd0_artist", N_("Artist (EXIF IFD0)"), ("Artist",),
               "", None, None, exif="IFD0:Artist"),
+    FieldSpec("ifd0_copyright", N_("Copyright (EXIF IFD0)"), ("Copyright",),
+              "", None, None, exif="IFD0:Copyright"),
+    FieldSpec("ifd0_description", N_("Description (EXIF IFD0)"), ("ImageDescription",),
+              "", None, None, multiline=True, exif="IFD0:ImageDescription"),
 )
+
+
+_OPERATION_LABELS = {
+    "Leave unchanged": N_("Leave unchanged"),
+    "Fill empty": N_("Fill empty"),
+    "Replace": N_("Replace"),
+    "Clear": N_("Clear"),
+    "Add keywords": N_("Add keywords"),
+    "Remove keywords": N_("Remove keywords"),
+    "Replace keywords": N_("Replace keywords"),
+}
+
+
+def _operation_label(operation: str) -> str:
+    label = _OPERATION_LABELS.get(operation)
+    return tr(label) if label is not None else operation
+
+
+def _result_label(result: str) -> str:
+    if result == "No output planned":
+        return tr("No output planned")
+    return result
 
 
 @dataclass
@@ -198,7 +235,7 @@ def field_state(record: MetadataRecord, spec: FieldSpec) -> tuple[str, str, str]
         source = entry_source(record, entry)
         sources.append(source)
         language = f" ({entry.language})" if entry.language and entry.language != "x-default" else ""
-        lines.append(f"{source}{language}: {value if value else '(empty)'}")
+        lines.append(f"{source}{language}: {value if value else tr('(empty)')}")
     return state, "\n".join(lines), ", ".join(dict.fromkeys(sources))
 
 
@@ -220,24 +257,29 @@ def aggregate_field_state(paths: list[str], records: dict[str, MetadataRecord],
             entries = comparable_entries(field_entries(record, spec), spec) or field_entries(record, spec)
             value_keys.append(tuple(_entry_value(entry) for entry in entries))
     if not per_image or "Scanning" in per_image:
-        return f"Scanning · {len(records)} of {len(paths)} images"
+        return trn(
+            "Scanning · {done} of {total} image",
+            "Scanning · {done} of {total} images",
+            len(paths),
+        ).format(done=len(records), total=len(paths))
     counts = {}
     for state in per_image:
         counts[state] = counts.get(state, 0) + 1
     if len(counts) > 1:
         labels = {
-            "Not present": "not present", "Present but empty": "empty",
-            "Present populated": "populated", "Unreadable": "unreadable",
-            "Conflicting": "conflicting", "Unsupported": "unsupported",
-            "Unsupported": "unsupported",
+            "Not present": tr("not present"), "Present but empty": tr("empty"),
+            "Present populated": tr("populated"), "Unreadable": tr("unreadable"),
+            "Conflicting": tr("conflicting"), "Unsupported": tr("unsupported"),
         }
-        detail = ", ".join(f"{count} {labels.get(state, state.casefold())}"
-                            for state, count in counts.items())
-        return f"Mixed ({detail})"
+        detail = ", ".join(
+            tr("{count} {state}").format(count=count, state=labels.get(state, state.casefold()))
+            for state, count in counts.items()
+        )
+        return tr("Mixed ({detail})").format(detail=detail)
     state = per_image[0]
     if state == "Present populated" and len(set(value_keys)) > 1:
-        return f"Mixed ({len(per_image)} populated with different values)"
-    return state
+        return tr("Mixed ({count} populated with different values)").format(count=len(per_image))
+    return _user_state(state)
 
 
 def intended_targets(spec: FieldSpec) -> tuple[str, ...]:
@@ -333,9 +375,9 @@ def _plan_draft(path, spec, drafts, mode, batch_sessions):
                     session.get("fields", {}).get(spec.key, Draft()).operation != "Leave unchanged"]
     individual_active = individual.operation != "Leave unchanged"
     if individual_active and batch_values:
-        return Draft(), "This field has both an Individual change and a Batch change"
+        return Draft(), tr("This field has both an Individual change and a Batch change")
     if len(batch_values) > 1:
-        return Draft(), "This field is included in more than one Batch change"
+        return Draft(), tr("This field is included in more than one Batch change")
     if batch_values:
         return batch_values[0], ""
     return individual, ""
@@ -353,7 +395,7 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
     elif isinstance(before, dict):
         before = "\n".join(f"{language}: {value_text(value)}" for language, value in before.items())
     if before in (None, ""):
-        before = "Present but empty" if exact else "Not present"
+        before = tr("Present but empty") if exact else tr("Not present")
     target_names = [f"{target.source}: {target.qualified_tag}" +
                     (f" ({target.language})" if target.language else "")]
     untouched = [f"{item.source}: {item.qualified_tag}" +
@@ -362,27 +404,29 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
     issue = ""
     destinations = [target]
     if target.is_new and not draft.authorize_new_target:
-        issue = f"New destination {target.source}: {target.qualified_tag} requires explicit authorization"
+        issue = tr("New destination {source}: {tag} requires explicit authorization").format(
+            source=target.source, tag=target.qualified_tag
+        )
     if not target.is_new and exact is None and draft.operation not in ('Clear', 'Remove keywords'):
-        issue = 'The selected source representation is no longer present. Choose and authorize a new target in Sources & targets.'
+        issue = tr("The selected source representation is no longer present. Choose and authorize a new target in Sources & targets.")
     if target.source == "EXIF":
-        if spec.exact_exif != "IFD0:Artist" or target.qualified_tag != spec.exact_exif:
-            issue = "This EXIF field has no approved editable mapping"
+        if spec.exact_exif not in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription") or target.qualified_tag != spec.exact_exif:
+            issue = tr("This EXIF field has no approved editable mapping")
         elif metadata_write_format(record) != "JPEG":
-            issue = "Exact EXIF Artist editing is currently qualified for JPEG images"
+            issue = tr("Exact {tag} editing is currently qualified for JPEG images").format(tag=spec.exact_exif)
         elif target.language is not None:
-            issue = "EXIF Artist cannot have an XMP language target"
+            issue = tr("{tag} cannot have an XMP language target").format(tag=spec.exact_exif)
         elif not draft.value.isascii():
-            issue = "EXIF Artist requires ASCII text"
+            issue = tr("{tag} requires ASCII text").format(tag=spec.exact_exif)
         elif exact and exact.ambiguous:
-            issue = "Duplicate EXIF Artist values require separate qualification"
+            issue = tr("Duplicate {tag} values require separate qualification").format(tag=spec.exact_exif)
     if draft.sync:
         if target.source not in ("Embedded XMP", "IPTC-IIM"):
-            issue = "Sync IPTC and XMP applies only to embedded XMP and IPTC-IIM"
+            issue = tr("Sync IPTC and XMP applies only to embedded XMP and IPTC-IIM")
         elif spec.iim is None:
-            issue = "This field has no supported IPTC-IIM counterpart"
+            issue = tr("This field has no supported IPTC-IIM counterpart")
         elif spec.language_alt and target.language not in (None, "x-default"):
-            issue = "A language alternative cannot be synchronized to a language-neutral IPTC value"
+            issue = tr("A language alternative cannot be synchronized to a language-neutral IPTC value")
         else:
             counterpart_source = "IPTC-IIM" if target.source == "Embedded XMP" else "Embedded XMP"
             counterpart_tag = spec.iim if counterpart_source == "IPTC-IIM" else spec.xmp
@@ -395,25 +439,29 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
                     # Removing from an absent counterpart does not create it.
                     pass
                 elif not draft.create_counterpart:
-                    issue = f"Creating the missing {counterpart_source} counterpart requires separate authorization"
+                    issue = tr("Creating the missing {source} counterpart requires separate authorization").format(
+                        source=counterpart_source
+                    )
                 else:
                     destinations.append(TargetIdentity(
                         counterpart_source, str(Path(record.path).resolve(strict=False)),
                         counterpart_tag, target.language if counterpart_source == "Embedded XMP" else None,
                         (), True))
-                    target_names.append(f"New {counterpart_source}: {counterpart_tag}")
+                    target_names.append(tr("New {source}: {tag}").format(
+                        source=counterpart_source, tag=counterpart_tag
+                    ))
             else:
                 destinations.append(counterpart.target)
                 target_names.append(f"{counterpart_source}: {counterpart.qualified_tag}" +
                                      (f" ({counterpart.language})" if counterpart.language else ""))
     if target.source == "XMP sidecar":
-        issue = "A sidecar-capable save mode is unavailable in Phase 1"
+        issue = tr("A sidecar-capable save mode is unavailable in Phase 1")
     if exact and exact.ambiguous and draft.operation in ("Fill empty", "Add keywords", "Remove keywords"):
-        issue = "This source contains multiple values; choose Replace or Clear deliberately"
+        issue = tr("This source contains multiple values; choose Replace or Clear deliberately")
     if record.error:
-        issue = f"Read blocked: {record.error}"
+        issue = tr("Read blocked: {error}").format(error=record.error)
     if draft.operation in ("Replace", "Replace keywords") and draft.value == "":
-        issue = "A blank value does not clear metadata; choose Clear explicitly"
+        issue = tr("A blank value does not clear metadata; choose Clear explicitly")
     planned_value = draft.value
     current_values = list(exact.value) if exact and isinstance(exact.value, list) else (
         [exact.value] if exact and exact.value not in (None, "") else [])
@@ -425,25 +473,25 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
     elif draft.operation == "Replace keywords":
         planned_value = "\n".join(requested_values)
     if draft.operation == "Fill empty" and exact and not exact.is_empty:
-        return {"image": Path(path).name, "path": path, "field": spec.label,
-                "operation": "No change required", "status": "noop", "before": str(before),
-                "after": "Unchanged", "warning": "", "sources": target.display,
+        return {"image": Path(path).name, "path": path, "field": tr(spec.label),
+                "operation": tr("No change required"), "status": "noop", "before": str(before),
+                "after": tr("Unchanged"), "warning": "", "sources": target.display,
                 "targets": "; ".join(target_names), "sync": str(bool(draft.sync)),
                 "untouched": "; ".join(untouched), "result": "No output planned"}
     if draft.operation == "Fill empty" and not draft.value:
-        return {"image": Path(path).name, "path": path, "field": spec.label,
-                "operation": "No change required", "status": "noop", "before": str(before),
-                "after": "Unchanged", "warning": "", "sources": target.display,
+        return {"image": Path(path).name, "path": path, "field": tr(spec.label),
+                "operation": tr("No change required"), "status": "noop", "before": str(before),
+                "after": tr("Unchanged"), "warning": "", "sources": target.display,
                 "targets": "; ".join(target_names), "sync": str(bool(draft.sync)),
                 "untouched": "; ".join(untouched), "result": "No output planned"}
     if draft.operation == "Clear" and not exact:
-        return {"image": Path(path).name, "path": path, "field": spec.label,
-                "operation": "No change required", "status": "noop", "before": str(before),
-                "after": "Unchanged", "warning": "", "sources": target.display,
+        return {"image": Path(path).name, "path": path, "field": tr(spec.label),
+                "operation": tr("No change required"), "status": "noop", "before": str(before),
+                "after": tr("Unchanged"), "warning": "", "sources": target.display,
                 "targets": "; ".join(target_names), "sync": str(bool(draft.sync)),
                 "untouched": "; ".join(untouched), "result": "No output planned"}
     if draft.operation in ("Add keywords", "Remove keywords") and spec.key != "keywords":
-        issue = "Keyword operations are available only for Keywords"
+        issue = tr("Keyword operations are available only for Keywords")
     expected = planned_value.splitlines() if spec.multiple else draft.value
     all_destinations_same = bool(destinations) and all(
         next((item.value for item in representations
@@ -452,20 +500,21 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
               item.language == destination.language), None) == expected
         for destination in destinations if not destination.is_new)
     if draft.operation in ("Replace", "Replace keywords", "Add keywords", "Remove keywords") and exact and all_destinations_same and not any(item.is_new for item in destinations):
-        return {"image": Path(path).name, "path": path, "field": spec.label,
-                "operation": "No change required", "status": "noop", "before": str(before),
-                "after": "Unchanged", "warning": "", "sources": target.display,
+        return {"image": Path(path).name, "path": path, "field": tr(spec.label),
+                "operation": tr("No change required"), "status": "noop", "before": str(before),
+                "after": tr("Unchanged"), "warning": "", "sources": target.display,
                 "targets": "; ".join(target_names), "sync": str(bool(draft.sync)),
                 "untouched": "; ".join(untouched), "result": "No output planned"}
     for destination in destinations:
         if destination.source == "IPTC-IIM" and spec.iim_limit and draft.operation != "Clear":
             values = [v for v in planned_value.splitlines() if v] if spec.multiple else [draft.value]
             if any(len(value.encode("utf-8")) > spec.iim_limit for value in values):
-                issue = f"Legacy IPTC limit is {spec.iim_limit} UTF-8 bytes"
-    operation = f"Blocked · {draft.operation}" if issue else draft.operation
-    return {"image": Path(path).name, "path": path, "field": spec.label,
+                issue = tr("Legacy IPTC limit is {limit} UTF-8 bytes").format(limit=spec.iim_limit)
+    op_label = _operation_label(draft.operation)
+    operation = tr("Blocked · {operation}").format(operation=op_label) if issue else op_label
+    return {"image": Path(path).name, "path": path, "field": tr(spec.label),
             "operation": operation, "status": "blocked" if issue else "valid",
-            "before": str(before), "after": "(cleared)" if draft.operation == "Clear" else planned_value,
+            "before": str(before), "after": tr("(cleared)") if draft.operation == "Clear" else planned_value,
             "warning": issue, "sources": target.display, "targets": "; ".join(target_names),
             "sync": str(bool(draft.sync)), "untouched": "; ".join(untouched),
             "result": (
@@ -486,14 +535,18 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
     plan = []
     for path in paths:
         resolved = str(Path(path).resolve(strict=False))
-        record = records.get(resolved, MetadataRecord(resolved, error="Metadata scan is incomplete."))
+        record = records.get(resolved, MetadataRecord(resolved, error=tr("Metadata scan is incomplete.")))
         if not metadata_write_format(record):
-            reason = (f"Could not read image: {record.error}" if record.error else
-                      "No qualified metadata writer for this image format")
-            plan.append({"image": Path(path).name, "path": path, "field": "Image eligibility",
-                         "operation": "Blocked", "status": "blocked", "before": "Not checked",
-                         "after": reason, "warning": reason, "sources": "", "value": f"Current: Not checked\nPlanned: {reason}",
-                         "targets": "Not applicable", "result": "No output planned"})
+            reason = (
+                tr("Could not read image: {error}").format(error=record.error)
+                if record.error
+                else tr("No qualified metadata writer for this image format")
+            )
+            plan.append({"image": Path(path).name, "path": path, "field": tr("Image eligibility"),
+                         "operation": tr("Blocked"), "status": "blocked", "before": tr("Not checked"),
+                         "after": reason, "warning": reason, "sources": "",
+                         "value": tr("Current: Not checked\nPlanned: {reason}").format(reason=reason),
+                         "targets": tr("Not applicable"), "result": "No output planned"})
             continue
         out_cache = [None]
 
@@ -510,20 +563,22 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                 pinned_targets = batch_session.get("targets", {}).get(spec.key, {}) if batch_session else {}
                 source_policy = draft.batch_preferred_source or bool(spec.exact_exif)
                 if not source_policy:
-                    plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                                 "operation": f"Blocked · {draft.operation}", "status": "blocked",
+                    plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                                 "operation": tr("Blocked · {operation}").format(operation=_operation_label(draft.operation)),
+                                 "status": "blocked",
                                  "before": _field_summary(record, spec)[1],
-                                 "after": "Select the preferred-source target policy in Batch edit",
-                                 "warning": "Batch target is ambiguous until a source policy is selected",
-                                 "sources": "", "targets": "No target selected", "result": "No output planned"})
+                                 "after": tr("Select the preferred-source target policy in Batch edit"),
+                                 "warning": tr("Batch target is ambiguous until a source policy is selected"),
+                                 "sources": "", "targets": tr("No target selected"), "result": "No output planned"})
                     continue
                 if resolved in pinned_targets and pinned_targets[resolved] is None:
-                    plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                                 "operation": f"Blocked · {draft.operation}", "status": "blocked",
+                    plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                                 "operation": tr("Blocked · {operation}").format(operation=_operation_label(draft.operation)),
+                                 "status": "blocked",
                                  "before": _field_summary(record, spec)[1],
-                                 "after": "Choose a specific source for this image",
-                                 "warning": "Preferred source is ambiguous for this image",
-                                 "sources": "", "targets": "Ambiguous source", "result": "No output planned"})
+                                 "after": tr("Choose a specific source for this image"),
+                                 "warning": tr("Preferred source is ambiguous for this image"),
+                                 "sources": "", "targets": tr("Ambiguous source"), "result": "No output planned"})
                     continue
                 pinned = pinned_targets.get(resolved)
                 if pinned:
@@ -537,12 +592,13 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                                       draft.create_counterpart, draft.authorize_new_target,
                                       draft.batch_preferred_source)
                     elif available:
-                        plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                                     "operation": f"Blocked · {draft.operation}", "status": "blocked",
+                        plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                                     "operation": tr("Blocked · {operation}").format(operation=_operation_label(draft.operation)),
+                                     "status": "blocked",
                                      "before": _field_summary(record, spec)[1],
-                                     "after": "Choose a specific source for this image",
-                                     "warning": "Preferred source is ambiguous for this image",
-                                     "sources": "", "targets": "Ambiguous source", "result": "No output planned"})
+                                     "after": tr("Choose a specific source for this image"),
+                                     "warning": tr("Preferred source is ambiguous for this image"),
+                                     "sources": "", "targets": tr("Ambiguous source"), "result": "No output planned"})
                         continue
                     else:
                         draft = Draft(draft.operation, draft.value, new_destination(resolved, spec, priority), draft.sync,
@@ -559,8 +615,9 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                 if len(set(target_keys)) != len(target_keys):
                     for item in targeted:
                         row = _targeted_plan_row(path, record, spec, item, priority, proposed_out="No output planned")
-                        row.update(status="blocked", operation=f"Blocked · {item.operation}",
-                                   warning="More than one pending draft targets this representation",
+                        row.update(status="blocked",
+                                   operation=tr("Blocked · {operation}").format(operation=_operation_label(item.operation)),
+                                   warning=tr("More than one pending draft targets this representation"),
                                    result="No output planned")
                         plan.append(row)
                 else:
@@ -573,39 +630,43 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
             issue = ""
             no_change = False
             if draft_conflict:
-                plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                             "operation": "Blocked · Resolve overlapping drafts", "status": "blocked",
-                             "before": display_before or "Not present", "after": draft_conflict,
+                plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                             "operation": tr("Blocked · Resolve overlapping drafts"), "status": "blocked",
+                             "before": display_before or tr("Not present"), "after": draft_conflict,
                              "warning": draft_conflict, "sources": _sources,
-                             "value": f"Current: {display_before or '(not present)'}\nPlanned: {draft_conflict}",
+                             "value": tr("Current: {current}\nPlanned: {planned}").format(
+                                 current=display_before or tr("(not present)"), planned=draft_conflict
+                             ),
                              "targets": ", ".join(intended_targets(spec)), "result": "No output planned"})
                 continue
             if draft.operation == "Leave unchanged":
-                plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                             "operation": "Leave unchanged", "status": "unchanged",
-                             "before": display_before or "Not present", "after": "Unchanged", "warning": "",
+                plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                             "operation": tr("Leave unchanged"), "status": "unchanged",
+                             "before": display_before or tr("Not present"), "after": tr("Unchanged"), "warning": "",
                              "sources": _sources,
-                             "value": f"Current: {display_before or '(not present)'}\nNo change proposed",
+                             "value": tr("Current: {current}\nNo change proposed").format(
+                                 current=display_before or tr("(not present)")
+                             ),
                              "targets": ", ".join(intended_targets(spec)), "result": "No output planned"})
                 continue
             if record.error:
-                issue = f"Read blocked: {record.error}"
+                issue = tr("Read blocked: {error}").format(error=record.error)
             elif state == "Conflicting":
                 resolves_conflict = (draft.operation == "Clear" or
                                      (draft.operation in ("Replace", "Replace keywords") and bool(draft.value)))
                 if not resolves_conflict:
-                    issue = "Existing values conflict; choose Replace with a value or Clear to resolve explicitly"
+                    issue = tr("Existing values conflict; choose Replace with a value or Clear to resolve explicitly")
             elif draft.operation in ("Replace", "Replace keywords") and draft.value == "":
-                issue = "A blank value does not clear metadata; enter a value or choose Clear"
+                issue = tr("A blank value does not clear metadata; enter a value or choose Clear")
             elif draft.operation == "Fill empty" and state == "Present populated":
                 no_change = True
             elif draft.operation == "Fill empty" and not (
                     [value for value in draft.value.splitlines() if value] if spec.multiple else draft.value):
                 no_change = True
             elif draft.operation == "Fill empty" and state not in ("Not present", "Present but empty"):
-                issue = f"Fill empty does not apply to {state.casefold()} values"
+                issue = tr("Fill empty does not apply to {state} values").format(state=state.casefold())
             elif draft.operation in ("Add keywords", "Remove keywords", "Replace keywords") and spec.key != "keywords":
-                issue = "Keyword operations are available only for Keywords"
+                issue = tr("Keyword operations are available only for Keywords")
             elif draft.operation == "Replace" and targets and all(_entry_value(entry) == draft.value for entry in targets):
                 no_change = True
             elif draft.operation == "Replace keywords" and targets:
@@ -625,21 +686,26 @@ def build_plan(paths: list[str], records: dict[str, MetadataRecord],
                 values = [v for v in draft.value.splitlines() if v] if spec.multiple else [draft.value]
                 oversized = [len(v.encode("utf-8")) for v in values if len(v.encode("utf-8")) > spec.iim_limit]
                 if oversized:
-                    issue = f"Legacy IPTC limit is {spec.iim_limit} UTF-8 bytes"
+                    issue = tr("Legacy IPTC limit is {limit} UTF-8 bytes").format(limit=spec.iim_limit)
             if no_change and not issue:
-                plan.append({"image": Path(path).name, "path": path, "field": spec.label,
-                             "operation": "No change required", "status": "noop",
-                             "before": display_before or "Not present", "after": "Unchanged", "warning": "",
+                plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
+                             "operation": tr("No change required"), "status": "noop",
+                             "before": display_before or tr("Not present"), "after": tr("Unchanged"), "warning": "",
                              "sources": _sources,
-                             "value": f"Current: {display_before or '(not present)'}\nThe selected operation does not change this image",
+                             "value": tr("Current: {current}\nThe selected operation does not change this image").format(
+                                 current=display_before or tr("(not present)")
+                             ),
                              "targets": ", ".join(intended_targets(spec)), "result": "No output planned"})
                 continue
-            operation = f"Blocked · {draft.operation}" if issue else draft.operation
-            planned = issue or ("(cleared)" if draft.operation == "Clear" else draft.value)
-            value = f"Current: {display_before or '(not present)'}\nPlanned: {planned}"
-            plan.append({"image": Path(path).name, "path": path, "field": spec.label,
+            op_label = _operation_label(draft.operation)
+            operation = tr("Blocked · {operation}").format(operation=op_label) if issue else op_label
+            planned = issue or (tr("(cleared)") if draft.operation == "Clear" else draft.value)
+            value = tr("Current: {current}\nPlanned: {planned}").format(
+                current=display_before or tr("(not present)"), planned=planned
+            )
+            plan.append({"image": Path(path).name, "path": path, "field": tr(spec.label),
                          "operation": operation, "status": "blocked" if issue else "valid",
-                         "before": display_before or "Not present", "after": planned, "warning": issue,
+                         "before": display_before or tr("Not present"), "after": planned, "warning": issue,
                          "sources": _sources,
                          "value": value, "targets": ", ".join(intended_targets(spec)),
                          "result": "No output planned" if issue else _get_out()})
@@ -657,23 +723,25 @@ def gps_review_rows(proposal):
     for _image, field, before, after, detail in proposal['rows']:
         sidecar = field.startswith('Unchanged sidecar:')
         rows.append(dict(image=Path(path).name, path=path, field=field, gps=True,
-                         operation='Unchanged' if sidecar else 'Propose GPS reconciliation',
+                         operation=tr('Unchanged') if sidecar else tr('Propose GPS reconciliation'),
                          status='unchanged' if sidecar else status, before=before, after=after,
                          warning=detail if sidecar else warning + '\n' + detail,
-                         sources='Associated XMP sidecar' if sidecar else 'Embedded image GPS',
-                         targets='Unchanged sidecar' if sidecar else 'Embedded EXIF GPS',
+                         sources=tr('Associated XMP sidecar') if sidecar else tr('Embedded image GPS'),
+                         targets=tr('Unchanged sidecar') if sidecar else tr('Embedded EXIF GPS'),
                          result=''))
     from kim_location_ui import position_text
     existing = proposal.get('existing', {}).get('position')
     proposed = proposal.get('proposed', {}).get('position')
     for row in rows:
         row['gps_detail'] = True
-    primary = dict(image=Path(path).name, path=path, field='GPS location', gps=True,
-                   operation='Change GPS location' if existing is not None else 'Add GPS location',
-                   status=status, before=position_text(existing) if existing is not None else 'No camera GPS coordinates recorded.',
-                   after=position_text(proposed) if proposed is not None else 'Unavailable',
-                   warning=warning, sources='Embedded image GPS; associated sidecars remain unchanged',
-                   targets='Embedded EXIF GPS', result='', details=rows,
+    primary = dict(image=Path(path).name, path=path, field=tr('GPS location'), gps=True,
+                   operation=tr('Change GPS location') if existing is not None else tr('Add GPS location'),
+                   status=status,
+                   before=position_text(existing) if existing is not None else tr('No camera GPS coordinates recorded.'),
+                   after=position_text(proposed) if proposed is not None else tr('Unavailable'),
+                   warning=warning,
+                   sources=tr('Embedded image GPS; associated sidecars remain unchanged'),
+                   targets=tr('Embedded EXIF GPS'), result='', details=rows,
                    identity=json.dumps({key: proposal.get(key) for key in
                                         ('freshness', 'embedded_provenance', 'sidecars', 'removed_fields')},
                                        ensure_ascii=False, indent=2))
@@ -766,15 +834,15 @@ class PreviewImages(InspectionCache):
 class FieldDetailsDialog(QDialog):
     def __init__(self, title, details, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"{title} details")
+        self.setWindowTitle(tr("{title} details").format(title=title))
         self.resize(620, 420)
         layout = QVBoxLayout(self)
-        label = QLabel("Values by source. Different representations are shown separately.")
+        label = QLabel(tr("Values by source. Different representations are shown separately."))
         label.setWordWrap(True)
         layout.addWidget(label)
         view = QPlainTextEdit()
         view.setReadOnly(True)
-        view.setPlainText(details or "No metadata values are present.")
+        view.setPlainText(details or tr("No metadata values are present."))
         layout.addWidget(view, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         style_button_box(buttons)
@@ -787,24 +855,24 @@ class MetadataSettingsDialog(QDialog):
     def __init__(self, preferences, parent=None):
         super().__init__(parent)
         self.preferences = preferences
-        self.setWindowTitle("Metadata settings")
+        self.setWindowTitle(tr("Metadata settings"))
         self.resize(500, 430)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Metadata reading priority"))
-        layout.addWidget(QLabel("The first available supported source is shown when editing an image."))
+        layout.addWidget(QLabel(tr("Metadata reading priority")))
+        layout.addWidget(QLabel(tr("The first available supported source is shown when editing an image.")))
         self.sources = QListWidget()
-        self.sources.setAccessibleName("Metadata reading priority")
+        self.sources.setAccessibleName(tr("Metadata reading priority"))
         self.sources.addItems(preferences.priority)
         layout.addWidget(self.sources, 1)
         controls = QHBoxLayout()
-        self.up = QPushButton("Move up")
-        self.down = QPushButton("Move down")
-        self.reset = QPushButton("Restore defaults")
+        self.up = QPushButton(tr("Move up"))
+        self.down = QPushButton(tr("Move down"))
+        self.reset = QPushButton(tr("Restore defaults"))
         controls.addWidget(self.up)
         controls.addWidget(self.down)
         controls.addWidget(self.reset)
         layout.addLayout(controls)
-        self.sync_default = QCheckBox("Sync IPTC and XMP by default")
+        self.sync_default = QCheckBox(tr("Sync IPTC and XMP by default"))
         self.sync_default.setChecked(preferences.sync_default)
         layout.addWidget(self.sync_default)
         self.up.clicked.connect(lambda: self._move(-1))
@@ -839,11 +907,11 @@ class MetadataSettingsDialog(QDialog):
 class SourceChooserDialog(QDialog):
     def __init__(self, spec, representations, active_target, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"Other metadata sources for {spec.label}")
+        self.setWindowTitle(tr("Other metadata sources for {field}").format(field=tr(spec.label)))
         self.resize(720, 430)
         self.selected = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Choose the representation to edit. Other values remain unchanged."))
+        layout.addWidget(QLabel(tr("Choose the representation to edit. Other values remain unchanged.")))
         self.list = QListWidget()
         self.list.setAlternatingRowColors(True)
         for representation in representations:
@@ -852,10 +920,14 @@ class SourceChooserDialog(QDialog):
                 value = "\n".join(value_text(item) for item in value)
             elif isinstance(value, dict):
                 value = "\n".join(f"{language}: {item}" for language, item in value.items())
-            text = "(present but empty)" if value in (None, "", [], {}) else value_text(value)
-            provenance = "Embedded image" if representation.source_path == str(Path(parent._active_path()).resolve(strict=False)) else Path(representation.source_path).name
+            text = tr("(present but empty)") if value in (None, "", [], {}) else value_text(value)
+            provenance = (
+                tr("Embedded image")
+                if representation.source_path == str(Path(parent._active_path()).resolve(strict=False))
+                else Path(representation.source_path).name
+            )
             language = f" · {representation.language}" if representation.language else ""
-            read_only = " · read only" if not representation.editable else ""
+            read_only = tr(" · read only") if not representation.editable else ""
             item = QListWidgetItem(f"{representation.source}{language}{read_only} · {provenance}\n{text}")
             item.setData(Qt.UserRole, representation)
             item.setToolTip(f"{representation.qualified_tag}\n{representation.source_path}")
@@ -865,7 +937,7 @@ class SourceChooserDialog(QDialog):
         layout.addWidget(self.list, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         style_button_box(buttons)
-        choose = buttons.addButton("Edit this source", QDialogButtonBox.AcceptRole)
+        choose = buttons.addButton(tr("Edit this source"), QDialogButtonBox.AcceptRole)
         self.choose_button = choose
         self.list.currentItemChanged.connect(self._update_choice)
         self._update_choice(self.list.currentItem(), None)
@@ -896,29 +968,38 @@ def _metadata_value(record, names):
 
 def _user_state(state):
     return {
-        "Present populated": "Present",
-        "Present but empty": "Present but empty",
-        "Not present": "Not present",
-        "Unreadable": "Could not read",
-        "Conflicting": "Conflicting metadata values",
+        "Present populated": tr("Present"),
+        "Present but empty": tr("Present but empty"),
+        "Not present": tr("Not present"),
+        "Unreadable": tr("Could not read"),
+        "Conflicting": tr("Conflicting metadata values"),
+        "Unsupported": tr("Unsupported"),
     }.get(state, state)
 
 
 def _field_summary(record, spec):
     state, _details, _sources = field_state(record, spec)
     if state == "Conflicting":
-        return state, "Conflicting metadata values"
+        return state, tr("Conflicting metadata values")
     if state == "Unreadable":
-        return state, "Could not read this image"
+        return state, tr("Could not read this image")
     if state != "Present populated":
         return state, _user_state(state)
     entries = field_entries(record, spec)
     primary = comparable_entries(entries, spec) or entries
     values = list(dict.fromkeys(_entry_value(entry) for entry in primary if _entry_value(entry)))
     if not values:
-        return "Present but empty", "Present but empty"
+        return "Present but empty", tr("Present but empty")
     language_entries = [entry for entry in entries if entry.language and entry.language != "x-default"]
-    suffix = f" (+{len(language_entries)} translations)" if language_entries else ""
+    suffix = (
+        trn(
+            " (+{count} translation)",
+            " (+{count} translations)",
+            len(language_entries),
+        ).format(count=len(language_entries))
+        if language_entries
+        else ""
+    )
     return state, values[0] + suffix
 
 
@@ -951,7 +1032,7 @@ class ReviewDialog(QDialog):
                                  (row.get("status") == "noop" and row.get("field")) for row in plan)
         if not self.has_proposals:
             return
-        self.setWindowTitle("KIMng - Metadata Editor - Review Changes")
+        self.setWindowTitle(tr("KIMng - Metadata Editor - Review Changes"))
         self.resize(1080, 700)
         self.setMinimumSize(760, 520)
         layout = QVBoxLayout(self)
@@ -969,43 +1050,69 @@ class ReviewDialog(QDialog):
         noop_count = sum(row.get("status") == "noop" for row in plan)
         proposed_rows = valid_rows + blocked_rows
         proposed_images = {row.get("path", row["image"]) for row in proposed_rows}
-        selected_label = "image" if selected == 1 else "images"
-        image_phrase = "image has" if len(proposed_images) == 1 else "images have"
-        operation_label = "operation" if len(proposed_rows) == 1 else "operations"
-        self.summary = QLabel(
-            f"{selected} selected {selected_label} | {len(proposed_images)} {image_phrase} proposed changes | "
-            f"{len(proposed_rows)} proposed {operation_label} | {len(blocked_images)} blocked "
-            f"{'image' if len(blocked_images) == 1 else 'images'} "
-            f"({len(blocked_rows)} blocked {'operation' if len(blocked_rows) == 1 else 'operations'})" +
-            (f" | {noop_count} no-op {'operation' if noop_count == 1 else 'operations'}" if noop_count else ""))
-        if partial_images:
-            self.summary.setText(
-                self.summary.text()
-                + f" | {len(partial_images)} Partial"
+        parts = [
+            trn("{count} selected image", "{count} selected images", selected).format(count=selected),
+            trn(
+                "{count} image has proposed changes",
+                "{count} images have proposed changes",
+                len(proposed_images),
+            ).format(count=len(proposed_images)),
+            trn(
+                "{count} proposed operation",
+                "{count} proposed operations",
+                len(proposed_rows),
+            ).format(count=len(proposed_rows)),
+            tr("{images} ({operations})").format(
+                images=trn(
+                    "{count} blocked image",
+                    "{count} blocked images",
+                    len(blocked_images),
+                ).format(count=len(blocked_images)),
+                operations=trn(
+                    "{count} blocked operation",
+                    "{count} blocked operations",
+                    len(blocked_rows),
+                ).format(count=len(blocked_rows)),
+            ),
+        ]
+        if noop_count:
+            parts.append(
+                trn(
+                    "{count} no-op operation",
+                    "{count} no-op operations",
+                    noop_count,
+                ).format(count=noop_count)
             )
+        if partial_images:
+            parts.append(
+                tr("{count} Partial").format(count=len(partial_images))
+            )
+        self.summary = QLabel(" | ".join(parts))
         self.summary.setWordWrap(True)
         information_panel(self.summary, compact=True)
         layout.addWidget(self.summary)
         self.copy_notice = QLabel(
-            "Originals untouched. New files only."
+            tr("Originals untouched. New files only.")
             if execution_contract is not None
-            else "Read-only plan. No images, copies, or sidecars will be created."
+            else tr("Read-only plan. No images, copies, or sidecars will be created.")
         )
         self.copy_notice.setWordWrap(True)
         layout.addWidget(self.copy_notice)
 
         if partial_images:
             preservation_notice = QLabel(
-                f"{len(partial_images)} "
-                f"{'image' if len(partial_images) == 1 else 'images'}: "
-                "C2PA Content Credentials will be removed from new files."
+                trn(
+                    "{count} image: C2PA Content Credentials will be removed from new files.",
+                    "{count} images: C2PA Content Credentials will be removed from new files.",
+                    len(partial_images),
+                ).format(count=len(partial_images))
             )
             preservation_notice.setWordWrap(True)
             layout.addWidget(preservation_notice)
 
         expansion_row = QHBoxLayout()
-        self.expand_all_button = QPushButton("Expand all")
-        self.collapse_all_button = QPushButton("Collapse all")
+        self.expand_all_button = QPushButton(tr("Expand all"))
+        self.collapse_all_button = QPushButton(tr("Collapse all"))
 
         self.expand_all_button.setAutoDefault(False)
         self.collapse_all_button.setAutoDefault(False)
@@ -1026,7 +1133,7 @@ class ReviewDialog(QDialog):
         self.detail = QWidget()
         detail_layout = QVBoxLayout(self.detail)
         detail_layout.setContentsMargins(4, 4, 4, 4)
-        self.detail_heading = QLabel("Select an image or field to inspect its plan.")
+        self.detail_heading = QLabel(tr("Select an image or field to inspect its plan."))
         information_heading(self.detail_heading)
         self.detail_heading.setWordWrap(True)
         detail_layout.addWidget(self.detail_heading)
@@ -1037,8 +1144,8 @@ class ReviewDialog(QDialog):
         value_columns = QHBoxLayout()
         self.before_view = self._value_view()
         self.after_view = self._value_view()
-        before_panel = self._value_panel("Current", self.before_view)
-        after_panel = self._value_panel("Proposed", self.after_view)
+        before_panel = self._value_panel(tr("Current"), self.before_view)
+        after_panel = self._value_panel(tr("Proposed"), self.after_view)
         before_panel.setMinimumHeight(96)
         after_panel.setMinimumHeight(96)
         before_panel.setMaximumHeight(160)
@@ -1053,7 +1160,7 @@ class ReviewDialog(QDialog):
         self.source_label.setWordWrap(True)
         detail_layout.addWidget(self.source_label)
         self.technical_button = QToolButton()
-        self.technical_button.setText("Technical details")
+        self.technical_button.setText(tr("Technical details"))
         self.technical_button.setCheckable(True)
         self.technical = QPlainTextEdit()
         self.technical.setReadOnly(True)
@@ -1092,7 +1199,7 @@ class ReviewDialog(QDialog):
             else:
                 image_status = "Unchanged"
             first = rows[0]
-            root_text = f"{first['image']} · {image_status}"
+            root_text = f"{first['image']} · {tr(image_status)}"
             parent_item = QTreeWidgetItem([root_text])
             parent_item.setData(0, Qt.UserRole, {"image": first["image"], "path": first.get("path", ""),
                                                  "status": image_status})
@@ -1132,11 +1239,9 @@ class ReviewDialog(QDialog):
         )
 
         self.writing_notice = QLabel(
-            "Only qualified embedded descriptive metadata changes "
-            "will be written."
+            tr("Only qualified embedded descriptive metadata changes will be written.")
             if execution_contract is not None
-            else "Metadata writing is not yet available. "
-                 "Your proposed changes remain in the Editor."
+            else tr("Metadata writing is not yet available. Your proposed changes remain in the Editor.")
         )
         self.writing_notice.setWordWrap(True)
         self.writing_notice.setVisible(
@@ -1145,7 +1250,7 @@ class ReviewDialog(QDialog):
         layout.addWidget(self.writing_notice)
 
         self.exclusion_confirm = QCheckBox(
-            "Exclude blocked images from this operation"
+            tr("Exclude blocked images from this operation")
         )
 
         self.exclusion_confirm.setVisible(
@@ -1158,7 +1263,7 @@ class ReviewDialog(QDialog):
         if execution_contract is not None:
             destination_row = QHBoxLayout()
             destination_text = QLabel(
-                destination_directory or "Beside each source"
+                destination_directory or tr("Beside each source")
             )
             destination_text.setWordWrap(True)
             destination_text.setTextInteractionFlags(
@@ -1166,13 +1271,13 @@ class ReviewDialog(QDialog):
             )
             destination_row.addWidget(destination_text, 1)
 
-            change_destination = QPushButton("Change Destination…")
+            change_destination = QPushButton(tr("Change Destination…"))
             change_destination.clicked.connect(
                 self.choose_execution_destination
             )
             destination_row.addWidget(change_destination)
 
-            beside_source = QPushButton("Beside each source")
+            beside_source = QPushButton(tr("Beside each source"))
             beside_source.setEnabled(bool(destination_directory))
             beside_source.clicked.connect(
                 lambda: self.change_execution_destination("")
@@ -1181,7 +1286,7 @@ class ReviewDialog(QDialog):
             layout.addLayout(destination_row)
 
         button_row = QHBoxLayout()
-        self.back_button = QPushButton("Back")
+        self.back_button = QPushButton(tr("Back"))
         style_button(self.back_button, "back")
         self.back_button.clicked.connect(self.reject)
         button_row.addWidget(self.back_button)
@@ -1189,7 +1294,7 @@ class ReviewDialog(QDialog):
 
         buttons = QDialogButtonBox()
         self.apply_button = buttons.addButton(
-            "Apply changes", QDialogButtonBox.AcceptRole)
+            tr("Apply changes"), QDialogButtonBox.AcceptRole)
         style_button(
             self.apply_button, "apply", workflow_colors=True
         )
@@ -1255,7 +1360,7 @@ class ReviewDialog(QDialog):
 
         directory = QFileDialog.getExistingDirectory(
             self,
-            "Choose output directory",
+            tr("Choose output directory"),
             self.destination_directory,
         )
 
@@ -1264,7 +1369,7 @@ class ReviewDialog(QDialog):
                 directory = validate_shared_directory(directory)
             except ValueError as exc:
                 QMessageBox.warning(
-                    self, "Invalid destination", str(exc)
+                    self, tr("Invalid destination"), str(exc)
                 )
                 return
 
@@ -1334,8 +1439,8 @@ class ReviewDialog(QDialog):
             return
         row = item.data(0, Qt.UserRole)
         if not isinstance(row, dict) or "field" not in row:
-            image_name = row.get("image", "Image") if isinstance(row, dict) else "Image"
-            image_status = row.get("status", "") if isinstance(row, dict) else ""
+            image_name = row.get("image", tr("Image")) if isinstance(row, dict) else tr("Image")
+            image_status = tr(row.get("status", "")) if isinstance(row, dict) and row.get("status") else ""
             self.detail_heading.setText(f"{image_name} · {image_status}".strip(" ·"))
             siblings = [item.child(i).data(0, Qt.UserRole) for i in range(item.childCount())]
             blocked = [value for value in siblings if value.get("status") == "blocked"]
@@ -1348,38 +1453,43 @@ class ReviewDialog(QDialog):
                 if value.get("preservation_warning")
             ))
             self.warning_label.setText(
-                "This image has blocked operations. No output is planned."
+                tr("This image has blocked operations. No output is planned.")
                 if blocked else
                 "\n".join(warnings) if warnings else
-                "Expand the image to inspect its field details."
+                tr("Expand the image to inspect its field details.")
             )
-            self.before_view.setPlainText("Current values are available under each field.")
+            self.before_view.setPlainText(tr("Current values are available under each field."))
             self.after_view.setPlainText(
-                f"{valid} valid changes\n{noops} no-op operations\n{len(blocked)} blocked operations\n"
-                f"{unchanged} unchanged fields")
+                "\n".join([
+                    trn("{count} valid change", "{count} valid changes", valid).format(count=valid),
+                    trn("{count} no-op operation", "{count} no-op operations", noops).format(count=noops),
+                    trn("{count} blocked operation", "{count} blocked operations", len(blocked)).format(count=len(blocked)),
+                    trn("{count} unchanged field", "{count} unchanged fields", unchanged).format(count=unchanged),
+                ])
+            )
+            output_value = next(
+                (
+                    value["result"] for value in siblings
+                    if value.get("result")
+                    and value["result"] != "No output planned"
+                ),
+                tr("No output planned"),
+            )
             self.result_label.setText(
-                "Output: " + next(
-                    (
-                        value["result"] for value in siblings
-                        if value.get("result")
-                        and value["result"] != "No output planned"
-                    ),
-                    "No output planned",
-                )
+                tr("Output: {output}").format(output=_result_label(output_value))
                 if self.execution_contract is not None
-                else "Preview only. No output will be created."
+                else tr("Preview only. No output will be created.")
             )
             self.source_label.clear()
             technical = [
-                f"Full path: {row.get('path', '')}"
+                tr("Full path: {path}").format(path=row.get('path', ''))
                 if isinstance(row, dict) else "",
                 self.copy_notice.text(),
             ]
 
             if self.execution_contract is not None:
                 technical.append(
-                    "Only qualified embedded descriptive metadata "
-                    "changes will be written."
+                    tr("Only qualified embedded descriptive metadata changes will be written.")
                 )
 
             if warnings:
@@ -1392,44 +1502,51 @@ class ReviewDialog(QDialog):
         self.detail_heading.setText(f"{row['field']} · {row['operation']}")
         status = row.get("status", "unchanged")
         self.warning_label.setText(row.get("warning", "") or {
-            "valid": "Valid proposed change. No file has been created.",
-            "noop": "No change required. This operation will not create a copy.",
-            "unchanged": "This field is unchanged.",
-            "blocked": "This operation is blocked. No output is planned.",
+            "valid": tr("Valid proposed change. No file has been created."),
+            "noop": tr("No change required. This operation will not create a copy."),
+            "unchanged": tr("This field is unchanged."),
+            "blocked": tr("This operation is blocked. No output is planned."),
         }.get(status, ""))
         self.before_view.setPlainText(row.get("before", ""))
         self.after_view.setPlainText(row.get("after", ""))
         self.source_label.clear()
         self.result_label.setText(
-            "Output: " + row.get("result", "No output planned")
+            tr("Output: {output}").format(output=_result_label(row.get("result", "No output planned")))
             if self.execution_contract is not None
-            else "Preview only. No output will be created."
+            else tr("Preview only. No output will be created.")
         )
-        technical = [f"Image: {row.get('image', '')}"]
+        technical = [tr("Image: {image}").format(image=row.get('image', ''))]
         if row.get("path"):
-            technical.append(f"Full path: {row['path']}")
+            technical.append(tr("Full path: {path}").format(path=row['path']))
         if row.get("targets"):
-            technical.append(f"Metadata targets: {row['targets']}")
+            technical.append(tr("Metadata targets: {targets}").format(targets=row['targets']))
         if row.get("sources"):
-            technical.append(f"Provenance: {row['sources']}")
+            technical.append(tr("Provenance: {sources}").format(sources=row['sources']))
         if row.get("untouched"):
-            technical.append(f"Existing representations left unchanged: {row['untouched']}")
+            technical.append(tr("Existing representations left unchanged: {untouched}").format(untouched=row['untouched']))
         if "sync" in row:
-            technical.append(f"Sync IPTC and XMP: {row['sync']}")
+            technical.append(tr("Sync IPTC and XMP: {sync}").format(sync=row['sync']))
         if row.get('identity'):
-            technical.append('Source and representation identity:\n' + row['identity'])
+            technical.append(tr("Source and representation identity:\n{identity}").format(identity=row['identity']))
         for detail in row.get('details', []):
-            technical.append(f"{detail['field']}\nCurrent: {detail['before']}\nProposed: {detail['after']}\n"
-                             f"Provenance: {detail['sources']}\nTargets: {detail['targets']}\n{detail['warning']}")
+            technical.append(
+                tr("{field}\nCurrent: {before}\nProposed: {after}\nProvenance: {sources}\nTargets: {targets}\n{warning}").format(
+                    field=detail['field'],
+                    before=detail['before'],
+                    after=detail['after'],
+                    sources=detail['sources'],
+                    targets=detail['targets'],
+                    warning=detail['warning'],
+                )
+            )
         if row.get('warning'):
-            technical.append('Warnings and blocked reasons: ' + row['warning'])
+            technical.append(tr("Warnings and blocked reasons: {warning}").format(warning=row['warning']))
 
         technical.append(self.copy_notice.text())
 
         if self.execution_contract is not None:
             technical.append(
-                "Only qualified embedded descriptive metadata "
-                "changes will be written."
+                tr("Only qualified embedded descriptive metadata changes will be written.")
             )
 
         parent_item = item.parent()
@@ -1454,7 +1571,7 @@ def _input_widget(spec, name):
     if spec.multiple or spec.multiline:
         widget = QPlainTextEdit()
         widget.setObjectName(name)
-        widget.setPlaceholderText("One value per line" if spec.multiple else "")
+        widget.setPlaceholderText(tr("One value per line") if spec.multiple else "")
         widget.setMinimumHeight(50 if spec.multiple else 60)
         widget.setMaximumHeight(86 if spec.multiple else 100)
         return widget
@@ -1487,21 +1604,21 @@ def _batch_value_summary(paths, records, spec, priority=SOURCE_PRIORITY_DEFAULT)
         elif record.error:
             state, value = "Unreadable", record.error
         elif not metadata_write_format(record):
-            state, value = "Unsupported", "No qualified metadata writer"
+            state, value = "Unsupported", tr("No qualified metadata writer")
         else:
             preferred, _all = preferred_representation(record, spec, priority, QLocale().name())
             if preferred:
                 value = preferred.value
                 if isinstance(value, list):
                     value = "\n".join(value_text(item) for item in value)
-                state, value = ("Present populated", value_text(value)) if value not in (None, "", [], {}) else ("Present but empty", "Present but empty")
+                state, value = ("Present populated", value_text(value)) if value not in (None, "", [], {}) else ("Present but empty", tr("Present but empty"))
             else:
                 state, value = _field_summary(record, spec)
         signatures.append((state, value))
         labels.append((Path(path).name, state, value))
     if len(set(signatures)) > 1:
-        return "Mixed values", labels
-    return (signatures[0][1] if signatures else "No images selected"), labels
+        return tr("Mixed values"), labels
+    return (signatures[0][1] if signatures else tr("No images selected")), labels
 
 
 def profile_batch_values(profile):
@@ -1531,25 +1648,39 @@ def profile_batch_values(profile):
         )
         if spec is None:
             problems.append(
-                selector + (
-                    ": this exact source field is not yet writable through profile loading."
-                    if ":" in selector else
-                    ": this field is not yet supported by the batch editor."
+                tr("{selector}: this exact source field is not yet writable through profile loading.").format(
+                    selector=selector
+                )
+                if ":" in selector
+                else tr("{selector}: this field is not yet supported by the batch editor.").format(
+                    selector=selector
                 )
             )
             continue
         if spec.key in values:
-            problems.append(selector + ": another profile field targets " + spec.label)
+            problems.append(
+                tr("{selector}: another profile field targets {field}").format(
+                    selector=selector, field=tr(spec.label)
+                )
+            )
             continue
         items = value if isinstance(value, list) else [value]
         if (not spec.multiple and len(items) != 1) or (
             spec.multiple and any("\n" in v or "\r" in v for v in items)
         ):
-            problems.append(selector + ": value shape does not match " + spec.label)
+            problems.append(
+                tr("{selector}: value shape does not match {field}").format(
+                    selector=selector, field=tr(spec.label)
+                )
+            )
             continue
         values[spec.key] = "\n".join(items) if spec.multiple else items[0]
     if problems:
-        raise ValueError("Cannot load this profile:\n" + "\n".join(problems))
+        raise ValueError(
+            tr("Cannot load this profile:\n{problems}").format(
+                problems="\n".join(problems)
+            )
+        )
     return values, unspecified
 
 
@@ -1564,12 +1695,18 @@ class BatchEditDialog(QDialog):
         self.priority = priority
         self.sync_default = sync_default
         self.controls = {}
-        self.setWindowTitle("KIMng - Batch edit images")
+        self.setWindowTitle(tr("KIMng - Batch edit images"))
         self.resize(900, 680)
         self.setMinimumSize(680, 480)
         layout = QVBoxLayout(self)
 
-        heading = QLabel(f"Batch edit {len(self.paths)} images")
+        heading = QLabel(
+            trn(
+                "Batch edit {count} image",
+                "Batch edit {count} images",
+                len(self.paths),
+            ).format(count=len(self.paths))
+        )
         information_heading(heading)
         layout.addWidget(heading)
         self.image_list = QListWidget()
@@ -1587,11 +1724,17 @@ class BatchEditDialog(QDialog):
         self.blocked_notice = QLabel()
         self.blocked_notice.setWordWrap(True)
         self.blocked_notice.setText(
-            ((f"{len(blocked)} selected image will remain blocked in Review changes." if len(blocked) == 1 else
-              f"{len(blocked)} selected images will remain blocked in Review changes.") if blocked else ""))
+            trn(
+                "{count} selected image will remain blocked in Review changes.",
+                "{count} selected images will remain blocked in Review changes.",
+                len(blocked),
+            ).format(count=len(blocked))
+            if blocked
+            else ""
+        )
         self.blocked_notice.setVisible(bool(blocked))
         layout.addWidget(self.blocked_notice)
-        self.target_policy = QCheckBox("Use each image’s preferred source and show every target in Review changes")
+        self.target_policy = QCheckBox(tr("Use each image’s preferred source and show every target in Review changes"))
         self.target_policy.setObjectName("batch_preferred_source_policy")
         if self.existing:
             self.target_policy.setChecked(any(draft.batch_preferred_source
@@ -1621,7 +1764,7 @@ class BatchEditDialog(QDialog):
             box = QVBoxLayout(card)
             box.setContentsMargins(8, 5, 8, 5)
             header = QHBoxLayout()
-            label = QLabel(spec.label)
+            label = QLabel(tr(spec.label))
             information_heading(label, increase=0)
             header.addWidget(label)
             summary, _values = _batch_value_summary(self.paths, records, spec, self.priority)
@@ -1635,7 +1778,8 @@ class BatchEditDialog(QDialog):
             control_layout.setContentsMargins(0, 2, 0, 0)
             operation = QComboBox()
             operation.setObjectName(f"batch_operation_{spec.key}")
-            operation.addItems(["Leave unchanged", "Fill empty", "Replace", "Clear"])
+            for canonical_op in ("Leave unchanged", "Fill empty", "Replace", "Clear"):
+                operation.addItem(_operation_label(canonical_op), canonical_op)
             edit = _input_widget(spec, f"batch_value_{spec.key}")
             if isinstance(edit, QPlainTextEdit):
                 lines = 3 if spec.multiple else 4
@@ -1647,16 +1791,16 @@ class BatchEditDialog(QDialog):
                 edit.setMinimumHeight(height)
                 edit.setMaximumHeight(height)
                 edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            sync = QCheckBox("Sync IPTC and XMP")
+            sync = QCheckBox(tr("Sync IPTC and XMP"))
             sync.setChecked(False)
             sync.setEnabled(bool(spec.iim))
-            counterpart = QCheckBox("Create missing counterparts")
+            counterpart = QCheckBox(tr("Create missing counterparts"))
             counterpart.hide()
             sync.toggled.connect(counterpart.setVisible)
-            new_target = QCheckBox("Allow a new destination for images where this field is missing")
+            new_target = QCheckBox(tr("Allow a new destination for images where this field is missing"))
             byte_status = QLabel()
             byte_status.hide()
-            clear_note = QLabel("Clear removes applicable values from every eligible image in this batch.")
+            clear_note = QLabel(tr("Clear removes applicable values from every eligible image in this batch."))
             clear_note.setWordWrap(True)
             clear_note.hide()
             operation.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -1673,9 +1817,11 @@ class BatchEditDialog(QDialog):
 
             previous = self.existing.get(spec.key)
             if previous:
-                if previous.operation not in [operation.itemText(i) for i in range(operation.count())]:
-                    operation.addItem(previous.operation)
-                operation.setCurrentText(previous.operation)
+                prev_index = operation.findData(previous.operation)
+                if prev_index < 0:
+                    operation.addItem(_operation_label(previous.operation), previous.operation)
+                    prev_index = operation.findData(previous.operation)
+                operation.setCurrentIndex(prev_index)
                 _set_editor_text(edit, previous.value)
                 sync.setChecked(previous.sync)
                 counterpart.setChecked(previous.create_counterpart)
@@ -1690,11 +1836,13 @@ class BatchEditDialog(QDialog):
                 for control in (sync, counterpart, new_target):
                     control.setVisible(active and (control is not counterpart or sync.isChecked()))
                 self._update_batch_action()
-            operation.currentTextChanged.connect(update_operation)
+            operation.currentIndexChanged.connect(
+                lambda _index, op=operation, fn=update_operation: fn(op.currentData())
+            )
             edit.textChanged.connect(lambda *_args, s=spec, w=edit, label=byte_status:
                                      update_iptc_byte_status(s, _editor_text(w), label))
             edit.textChanged.connect(self._update_batch_action)
-            update_operation(operation.currentText())
+            update_operation(operation.currentData())
             self.controls[spec.key] = {
                 "spec": spec, "controls": controls,
                 "operation": operation, "edit": edit, "byte_status": byte_status,
@@ -1707,7 +1855,7 @@ class BatchEditDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         style_button_box(buttons)
-        add = buttons.addButton("Add batch changes", QDialogButtonBox.AcceptRole)
+        add = buttons.addButton(tr("Add batch changes"), QDialogButtonBox.AcceptRole)
         self.add_button = add
         add.setDefault(True)
         add.clicked.connect(self.accept)
@@ -1719,7 +1867,7 @@ class BatchEditDialog(QDialog):
         layout.addWidget(self.scope_summary)
         self.discard_requested = False
         if self.existing:
-            discard = buttons.addButton("Discard batch changes", QDialogButtonBox.DestructiveRole)
+            discard = buttons.addButton(tr("Discard batch changes"), QDialogButtonBox.DestructiveRole)
             discard.setIcon(QIcon.fromTheme("edit-delete"))
             discard.clicked.connect(self.discard_changes)
         self._update_batch_action()
@@ -1733,7 +1881,11 @@ class BatchEditDialog(QDialog):
             return
         fields = self.selected_fields()
         self.add_button.setEnabled(bool(fields) and len(set(self.paths)) >= 2)
-        self.scope_summary.setText(f"Selected images: {len(set(self.paths))} · Proposed fields: {len(fields)}")
+        self.scope_summary.setText(
+            tr("Selected images: {images} · Proposed fields: {fields}").format(
+                images=len(set(self.paths)), fields=len(fields)
+            )
+        )
 
     def accept(self):
         if not self.selected_fields() or len(set(self.paths)) < 2:
@@ -1746,7 +1898,7 @@ class BatchEditDialog(QDialog):
         result = {}
         for spec in FIELD_SPECS:
             control = self.controls[spec.key]
-            operation = control["operation"].currentText()
+            operation = control["operation"].currentData()
             if operation == "Leave unchanged":
                 continue
             value = "" if operation == "Clear" else _editor_text(control["edit"])
@@ -1761,14 +1913,14 @@ class BatchEditDialog(QDialog):
         from kim_metadata_profiles import available_metadata_profiles
         from kim_settings_file import read_metadata_profile_document
 
-        group = QGroupBox("Metadata profile")
+        group = QGroupBox(tr("Metadata profile"))
         box = QVBoxLayout(group)
         row = QHBoxLayout()
-        label = QLabel("&Profile:")
+        label = QLabel(tr("&Profile:"))
         row.addWidget(label)
         self.profile_choice = QComboBox()
         label.setBuddy(self.profile_choice)
-        self.profile_choice.addItem("Choose a profile…", None)
+        self.profile_choice.addItem(tr("Choose a profile…"), None)
         try:
             profiles = available_metadata_profiles(read_metadata_profile_document())
             problem = ""
@@ -1788,12 +1940,12 @@ class BatchEditDialog(QDialog):
         )
         row.addWidget(self.profile_choice)
 
-        self.profile_details = QPushButton("Edit profile…")
+        self.profile_details = QPushButton(tr("Edit profile…"))
         self.profile_details.clicked.connect(self._show_batch_profile_details)
         self.profile_details.setIcon(QIcon.fromTheme("document-edit"))
         row.addWidget(self.profile_details)
         self.profile_new = QPushButton(
-            QIcon.fromTheme("document-new"), "New profile…"
+            QIcon.fromTheme("document-new"), tr("New profile…")
         )
         self.profile_new.clicked.connect(self._new_batch_profile)
         row.addWidget(self.profile_new)
@@ -1801,16 +1953,16 @@ class BatchEditDialog(QDialog):
         box.addLayout(row)
 
         row = QHBoxLayout()
-        label = QLabel("&Operation:")
+        label = QLabel(tr("&Operation:"))
         row.addWidget(label)
         self.profile_operation = QComboBox()
-        self.profile_operation.addItem("Add missing", "Fill empty")
-        self.profile_operation.addItem("Add or replace", "Replace")
+        self.profile_operation.addItem(tr("Add missing"), "Fill empty")
+        self.profile_operation.addItem(tr("Add or replace"), "Replace")
         label.setBuddy(self.profile_operation)
         self.profile_operation.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.profile_operation.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         row.addWidget(self.profile_operation)
-        self.profile_load = QPushButton("Load values")
+        self.profile_load = QPushButton(tr("Load values"))
         self.profile_load.clicked.connect(self._load_profile_values)
         row.addWidget(self.profile_load)
         row.addStretch(1)
@@ -1832,7 +1984,7 @@ class BatchEditDialog(QDialog):
         self.profile_load.setEnabled(False)
         if profile is None:
             self.profile_notice.setText(
-                "Load profile values into the fields below, then review the proposed changes."
+                tr("Load profile values into the fields below, then review the proposed changes.")
             )
             return
         try:
@@ -1841,8 +1993,18 @@ class BatchEditDialog(QDialog):
             self.profile_notice.setText(str(exc))
             return
         self.profile_notice.setText(
-            f"{len(values)} fields with values; {unspecified} fields without values "
-            "will be left unchanged. Destination permissions remain explicit."
+            tr("{with_values}; {without_values} will be left unchanged. Destination permissions remain explicit.").format(
+                with_values=trn(
+                    "{count} field with a value",
+                    "{count} fields with values",
+                    len(values),
+                ).format(count=len(values)),
+                without_values=trn(
+                    "{count} field without a value",
+                    "{count} fields without values",
+                    unspecified,
+                ).format(count=unspecified),
+            )
         )
         self.profile_load.setEnabled(bool(values))
 
@@ -1866,14 +2028,19 @@ class BatchEditDialog(QDialog):
         for key, value in values.items():
             control = self.controls[key]
             _set_editor_text(control["edit"], value)
-            control["operation"].setCurrentText(self.profile_operation.currentData())
+            op_index = control["operation"].findData(self.profile_operation.currentData())
+            if op_index >= 0:
+                control["operation"].setCurrentIndex(op_index)
             update_iptc_byte_status(
                 control["spec"], value, control["byte_status"]
             )
         self._update_batch_action()
         self.profile_notice.setText(
-            f"Loaded {len(values)} fields. Check the values and target permissions "
-            "below before adding batch changes."
+            trn(
+                "Loaded {count} field. Check the values and target permissions below before adding batch changes.",
+                "Loaded {count} fields. Check the values and target permissions below before adding batch changes.",
+                len(values),
+            ).format(count=len(values))
         )
 
     def resizeEvent(self, event):
@@ -2013,7 +2180,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.worker = None
         self.close_after_worker = False
         self._refreshing = False
-        self.setWindowTitle("KIMng Metadata Editor")
+        self.setWindowTitle(tr("KIMng Metadata Editor"))
         self.resize(1120, 780)
         self.setMinimumSize(760, 560)
 
@@ -2023,10 +2190,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         layout.setContentsMargins(10, 7, 10, 5)
 
         top = QHBoxLayout()
-        self.image_heading = QLabel("Loading images…")
+        self.image_heading = QLabel(tr("Loading images…"))
         information_heading(self.image_heading)
         top.addWidget(self.image_heading, 1)
-        self.batch_button = QPushButton("Edit selected images…")
+        self.batch_button = QPushButton(tr("Edit selected images…"))
         self.batch_button.setEnabled(False)
         self.batch_button.hide()
         self.batch_button.clicked.connect(self.batch_edit_selected)
@@ -2041,7 +2208,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.image_list_panel = QWidget()
         image_list_layout = QVBoxLayout(self.image_list_panel)
         image_list_layout.setContentsMargins(0, 0, 0, 0)
-        image_list_layout.addWidget(QLabel("Images"))
+        image_list_layout.addWidget(QLabel(tr("Images")))
         self.file_list = EditorImageList()
         self.image_list = self.file_list
         self.file_list.setIconSize(QSize(48, 36))
@@ -2052,8 +2219,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.file_list.itemSelectionChanged.connect(self._selection_changed)
         image_list_layout.addWidget(self.file_list, 1)
         selection_actions = QHBoxLayout()
-        for text, callback in (("Select all", self.file_list.selectAll),
-                               ("Clear selection", self.file_list.clearSelection)):
+        for text, callback in ((tr("Select all"), self.file_list.selectAll),
+                               (tr("Clear selection"), self.file_list.clearSelection)):
             button = QPushButton(text)
             button.clicked.connect(callback)
             selection_actions.addWidget(button)
@@ -2064,10 +2231,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         image_list_layout.addWidget(self.batch_button)
         self.image_list_panel.setMinimumHeight(120)
 
-        from kim_metadata_browser import PreviewLabel
-
         self.preview = PreviewLabel(responsive=True)
-        self.preview.setText("Image preview")
+        self.preview.setText(tr("Image preview"))
         self.preview.setFrameShape(QFrame.StyledPanel)
         self.preview.setFrameShadow(QFrame.Sunken)
         self.preview.setAutoFillBackground(True)
@@ -2080,14 +2245,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.preview.setPalette(palette)
         left.addWidget(self.preview, 3)
         nav = QHBoxLayout()
-        self.previous_button = QPushButton("Previous")
+        self.previous_button = QPushButton(tr("Previous"))
         self.previous_button.clicked.connect(lambda: self.navigate(-1))
-        self.next_button = QPushButton("Next")
+        self.next_button = QPushButton(tr("Next"))
         self.next_button.clicked.connect(lambda: self.navigate(1))
         nav.addWidget(self.previous_button)
         nav.addWidget(self.next_button)
 
-        self.image_info = QLabel("Reading image information…")
+        self.image_info = QLabel(tr("Reading image information…"))
         self.image_info.setWordWrap(True)
         left.addWidget(self.image_info)
         left.addLayout(nav)
@@ -2114,7 +2279,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             Qt.TextSelectableByMouse
         )
         self.advanced_layout.addWidget(self.sources_targets_help)
-        self.sources_gps_section = QGroupBox('GPS location')
+        self.sources_gps_section = QGroupBox(tr('GPS location'))
         source_gps_layout = QVBoxLayout(self.sources_gps_section)
         self.sources_gps_status = QLabel()
         self.sources_gps_status.setTextFormat(Qt.PlainText)
@@ -2128,39 +2293,38 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         source_gps_layout.addLayout(self.sources_gps_representations)
         self.advanced_layout.addWidget(self.sources_gps_section)
         self.advanced_scroll.setWidget(advanced)
-        self.loading_label = QLabel('Loading metadata…')
+        self.loading_label = QLabel(tr('Loading metadata…'))
         self.loading_label.setTextFormat(Qt.PlainText)
         self.fields_layout.addWidget(self.loading_label)
-        self.retry_metadata = QPushButton('Retry metadata')
+        self.retry_metadata = QPushButton(tr('Retry metadata'))
         self.retry_metadata.setIcon(QIcon.fromTheme('view-refresh'))
         self.retry_metadata.clicked.connect(self._retry_metadata)
         self.retry_metadata.hide()
         self.fields_layout.addWidget(self.retry_metadata)
-        self.target_notice = QLabel('Changes require review and are saved to new image files.')
+        self.target_notice = QLabel(tr('Changes require review and are saved to new image files.'))
         self.target_notice.setWordWrap(True)
         self.fields_layout.addWidget(self.target_notice)
         pin_row = QVBoxLayout()
         pin_row.setSpacing(5)
         pin_help = QLabel(
-            "You can pin fields in the All Fields tab to "
-            "display them in both Browser and Editor."
+            tr("You can pin fields in the All Fields tab to display them in both Browser and Editor.")
         )
         pin_help.setTextFormat(Qt.PlainText)
         pin_help.setWordWrap(True)
         pin_row.addWidget(pin_help)
-        configure = QPushButton("Configure fields…")
+        configure = QPushButton(tr("Configure fields…"))
         configure.setIcon(QIcon.fromTheme("configure"))
         configure.clicked.connect(self._configure_editor_pins)
         pin_row.addWidget(configure, 0, Qt.AlignLeft)
 
         self.capture_section = QGroupBox(
-            'Camera, Capture and Location'
+            tr('Camera, Capture and Location')
         )
         self.capture_section.setTitle('')
         capture_layout = QVBoxLayout(self.capture_section)
 
         capture_heading = QLabel(
-            'Camera, Capture and Location'
+            tr('Camera, Capture and Location')
         )
         capture_heading_font = capture_heading.font()
         capture_heading_font.setBold(True)
@@ -2169,16 +2333,16 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.capture_values = {}
         capture_form = QFormLayout()
         for field in PERMANENT_FIELDS:
-            value = QLabel('Loading…')
+            value = QLabel(tr('Loading…'))
             value.setTextFormat(Qt.PlainText)
             value.setWordWrap(True)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            capture_form.addRow(field.label, value)
+            capture_form.addRow(tr(field.label), value)
             self.capture_values[field.key] = value
         capture_layout.addLayout(capture_form)
-        self.gps_section = QGroupBox('GPS location')
+        self.gps_section = QGroupBox(tr('GPS location'))
         gps_layout = QVBoxLayout(self.gps_section)
-        self.gps_status = QLabel('Checking GPS location…')
+        self.gps_status = QLabel(tr('Checking GPS location…'))
         self.gps_status.setTextFormat(Qt.PlainText)
         self.gps_status.setWordWrap(True)
         from kim_ui import information_summary
@@ -2210,17 +2374,17 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.view_gps_button.setIconSize(QSize(24, 24))
         self.view_gps_button.setMinimumSize(30, 30)
         self.view_gps_button.setAutoRaise(True)
-        self.view_gps_button.setToolTip('View the selected image GPS location on the map')
-        self.view_gps_button.setAccessibleName('View on map')
+        self.view_gps_button.setToolTip(tr('View the selected image GPS location on the map'))
+        self.view_gps_button.setAccessibleName(tr('View on map'))
         self.view_gps_button.setFocusPolicy(Qt.StrongFocus)
         self.view_gps_button.clicked.connect(self.view_gps_on_map)
         gps_actions.addWidget(self.view_gps_button)
-        self.add_gps_button = QPushButton('Add GPS location…')
+        self.add_gps_button = QPushButton(tr('Add GPS location…'))
         from kim_metadata_gps_actions import configure_gps_location_button
         configure_gps_location_button(self.add_gps_button, False)
         self.add_gps_button.clicked.connect(self.add_gps_location)
         gps_actions.addWidget(self.add_gps_button)
-        self.discard_gps_button = QPushButton('Discard change')
+        self.discard_gps_button = QPushButton(tr('Discard change'))
         self.discard_gps_button.clicked.connect(self.discard_gps_proposal)
         self.discard_gps_button.hide()
         gps_actions.addWidget(self.discard_gps_button)
@@ -2252,7 +2416,6 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             "keywords": (3, 0, 1, 2),
         }
         self.fields_layout.addWidget(self.editable_fields_host)
-        from kim_metadata_browser import OverviewSection
         self.readonly_fields_host = OverviewSection(self.form_content)
         self.fields_layout.addWidget(self.readonly_fields_host)
         self._build_fields()
@@ -2269,14 +2432,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.tabs.setCornerWidget(
             self.metadata_sources_button, Qt.TopRightCorner
         )
-        self.tabs.addTab(self.form_scroll, 'Edit metadata')
+        self.tabs.addTab(self.form_scroll, tr('Edit metadata'))
         self.overview = MetadataOverview(self.preferences, self.overview_preferences, self)
         self.overview.view_gps_on_map = self.view_gps_on_map
         self.overview.configuration_changed.connect(self._reload_overview_preferences)
         self.overview.retry.connect(self._retry_overview)
-        self.tabs.addTab(self.overview, 'Overview')
+        self.tabs.addTab(self.overview, tr('Overview'))
         self._build_all_fields()
-        self.tabs.addTab(self.advanced_scroll, 'Sources && targets')
+        self.tabs.addTab(self.advanced_scroll, tr('Sources && targets'))
         self.tabs.currentChanged.connect(self._editor_tab_changed)
         self.splitter.addWidget(self.tabs)
         self.splitter.setStretchFactor(0, 1)
@@ -2291,11 +2454,11 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.current_preview_path = None
 
         footer = QHBoxLayout()
-        self.pending_label = QLabel("Pending changes: 0")
+        self.pending_label = QLabel(tr("Pending changes: {count}").format(count=0))
         footer.addWidget(self.pending_label, 1)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         style_button_box(self.buttons)
-        self.review_button = self.buttons.addButton('Review changes', QDialogButtonBox.AcceptRole)
+        self.review_button = self.buttons.addButton(tr('Review changes'), QDialogButtonBox.AcceptRole)
         from kim_dialog_buttons import style_button
         style_button(self.review_button, 'review', workflow_colors=True)
         self.review_button.setDefault(True)
@@ -2303,7 +2466,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.buttons.rejected.connect(self.close)
         footer.addWidget(self.buttons)
         layout.addLayout(footer)
-        self.statusBar().showMessage("Metadata changes require review. New files only.")
+        self.statusBar().showMessage(tr("Metadata changes require review. New files only."))
 
         if self.paths:
             for path in self.paths:
@@ -2319,7 +2482,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                     initial_row = self._path_rows[target]
             self.file_list.setCurrentRow(initial_row)
         else:
-            self.image_heading.setText("No images selected")
+            self.image_heading.setText(tr("No images selected"))
             self.review_button.setEnabled(False)
             self.previous_button.setEnabled(False)
             self.next_button.setEnabled(False)
@@ -2330,12 +2493,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
     def _build_all_fields(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        self.all_status = QLabel('Open All fields to inspect complete metadata.')
+        self.all_status = QLabel(tr('Open All fields to inspect complete metadata.'))
         self.all_status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.all_status)
         controls = QHBoxLayout()
         self.all_search = QLineEdit()
-        self.all_search.setPlaceholderText('Search all tag names, values, groups or identifiers')
+        self.all_search.setPlaceholderText(tr('Search all tag names, values, groups or identifiers'))
         self.all_search.textChanged.connect(self._search_all_fields)
         controls.addWidget(self.all_search, 1)
         self.all_progress = QProgressBar()
@@ -2343,10 +2506,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.all_progress.setMaximumWidth(100)
         self.all_progress.hide()
         controls.addWidget(self.all_progress)
-        self.all_cancel = QPushButton('Cancel loading')
+        self.all_cancel = QPushButton(tr('Cancel loading'))
         self.all_cancel.clicked.connect(self._cancel_all_fields)
         controls.addWidget(self.all_cancel)
-        self.all_retry = QPushButton('Load all fields')
+        self.all_retry = QPushButton(tr('Load all fields'))
         self.all_retry.clicked.connect(lambda: self._editor_tab_changed(self.ALL_TAB))
         self.all_retry.hide()
         controls.addWidget(self.all_retry)
@@ -2368,7 +2531,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.all_details.setReadOnly(True)
         self.all_details.setMaximumHeight(160)
         layout.addWidget(self.all_details)
-        self.all_pin = QAction('Show in Browser overview', self)
+        self.all_pin = QAction(tr('Show in Browser overview'), self)
         self.all_pin.setIcon(QIcon.fromTheme('list-add'))
         self.all_pin.setEnabled(False)
         self.all_pin.triggered.connect(self._pin_entry)
@@ -2376,26 +2539,43 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.all_model.pin_destination = 'Browser overview'
         delegate = PinDelegate(self.all_table, self.overview_preferences, 'Browser overview')
         delegate.toggled.connect(lambda index: self._pin_entry(index.data(Qt.UserRole)))
-        details = QPushButton('Details')
+        details = QPushButton(tr('Details'))
         details.setIcon(QIcon.fromTheme('dialog-information'))
         details.clicked.connect(lambda: MetadataDetailsDialog(metadata_alternatives(self._inspected_entry, self._inspection_record), self).exec()
                                 if getattr(self, '_inspected_entry', None) else None)
         layout.addWidget(details, 0, Qt.AlignRight)
-        configure = QPushButton('Configure overview fields…')
+        configure = QPushButton(tr('Configure overview fields…'))
         configure.clicked.connect(lambda: OverviewFieldsDialog(self.overview_preferences, self).exec())
         layout.addWidget(configure, 0, Qt.AlignLeft)
-        self.tabs.addTab(panel, 'All fields')
+        self.tabs.addTab(panel, tr('All fields'))
 
     def _inspect_entry(self, current, _previous=None):
         entry = current.data(Qt.UserRole) if current.isValid() else None
         self._inspected_entry = entry
         self.all_pin.setEnabled(entry is not None)
-        text = (f'Structured value ({len(entry.value)} elements)' if isinstance(entry.value, (dict, list)) else value_text(entry.value)) if entry else ''
+        text = (
+            trn(
+                'Structured value ({count} element)',
+                'Structured value ({count} elements)',
+                len(entry.value),
+            ).format(count=len(entry.value))
+            if isinstance(entry.value, (dict, list))
+            else value_text(entry.value)
+        ) if entry else ''
         if len(text) > 1000:
             text = text[:999] + '…'
-        self.all_details.setPlainText((f'{entry.name}\nSource: {entry.source}\n{entry.group} · {entry.language or "No language qualification"}\n' + text) if entry else '')
+        self.all_details.setPlainText(
+            tr('{name}\nSource: {source}\n{group} · {language}\n{value}').format(
+                name=entry.name,
+                source=entry.source,
+                group=entry.group,
+                language=entry.language or tr("No language qualification"),
+                value=text,
+            )
+            if entry else ''
+        )
         pinned = entry is not None and self.overview_preferences.is_pinned(entry, self._inspection_record)
-        self.all_pin.setText('Remove from Browser overview' if pinned else 'Show in Browser overview')
+        self.all_pin.setText(tr('Remove from Browser overview') if pinned else tr('Show in Browser overview'))
 
     def _pin_entry(self, entry=None):
         entry = entry if isinstance(entry, MetadataEntry) else getattr(self, '_inspected_entry', None)
@@ -2409,9 +2589,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 self._update_overview()
                 self._refresh_editor_pins()
                 self._pump_load()
-                self.statusBar().showMessage('Removed from Browser overview' if pinned else 'Added to Browser overview', 3500)
+                self.statusBar().showMessage(
+                    tr('Removed from Browser overview') if pinned else tr('Added to Browser overview'),
+                    3500,
+                )
             except ValueError as exc:
-                QMessageBox.warning(self, 'Cannot change overview fields', str(exc))
+                QMessageBox.warning(self, tr('Cannot change overview fields'), str(exc))
 
     def _editor_tab_changed(self, index):
         self._reload_overview_preferences()
@@ -2462,7 +2645,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if self.worker is not None and self.worker.fields is None:
             self.worker.requestInterruption()
             self._load_generation += 1
-        self.all_status.setText('Complete metadata loading canceled.')
+        self.all_status.setText(tr('Complete metadata loading canceled.'))
         self.all_progress.hide()
         self.all_cancel.hide()
         self.all_retry.show()
@@ -2555,7 +2738,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 self.all_model.set_record(None)
                 self._inspection_record = None
             if self._all_requested:
-                self.all_status.setText('Loading all metadata…')
+                self.all_status.setText(tr('Loading all metadata…'))
                 self.all_progress.show()
                 self.all_cancel.show()
                 self.all_retry.hide()
@@ -2563,7 +2746,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.all_progress.hide()
         self.all_cancel.hide()
         self.all_retry.setVisible(bool(record.error))
-        self.all_status.setText(record.error or f'{len(record.entries)} complete metadata entries')
+        self.all_status.setText(
+            record.error
+            or trn(
+                '{count} complete metadata entry',
+                '{count} complete metadata entries',
+                len(record.entries),
+            ).format(count=len(record.entries))
+        )
         if record is not self._inspection_record:
             self._inspection_record = record
             self.all_model.set_record(record)
@@ -2589,7 +2779,13 @@ class MetadataEditor(QMainWindow, ListThumbnails):
     def _inspection_matches(self, worker, record, rows):
         if not self._closing and self.tabs.currentIndex() == self.ALL_TAB and not worker.isInterruptionRequested() and record is self._inspection_record:
             self.all_model.set_record(record, rows)
-            self.all_status.setText(f'{len(rows)} of {len(record.entries)} metadata entries')
+            self.all_status.setText(
+                trn(
+                    '{shown} of {total} metadata entry',
+                    '{shown} of {total} metadata entries',
+                    len(record.entries),
+                ).format(shown=len(rows), total=len(record.entries))
+            )
 
     def _inspection_finished(self, worker):
         self._inspection_filter = None
@@ -2824,7 +3020,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             record = self._record(path)
             if record is not None:
                 self._planning_records[path] = (_record_stamp(path, record.sidecars), record)
-        self.statusBar().showMessage('Loading metadata for the selected operation…')
+        self.statusBar().showMessage(tr('Loading metadata for the selected operation…'))
         self._pump_load()
         return True
 
@@ -2871,11 +3067,21 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 and snapshot['existing']['position'] is not None
             ))
         )
-        text = editor_gps_description(snapshot) if snapshot else 'Checking GPS location…' if path else 'Select an image to inspect its GPS location.'
+        text = (
+            editor_gps_description(snapshot)
+            if snapshot
+            else tr('Checking GPS location…')
+            if path
+            else tr('Select an image to inspect its GPS location.')
+        )
         if proposal:
             from kim_location_ui import position_text
-            text += '\nCurrent: ' + position_text(proposal['existing']['position']) if proposal.get('existing', {}).get('position') is not None else '\nCurrent: no embedded camera coordinates.'
-            text += '\nProposed: ' + position_text(proposal['proposed']['position'])
+            text += (
+                '\n' + tr('Current: {position}').format(position=position_text(proposal['existing']['position']))
+                if proposal.get('existing', {}).get('position') is not None
+                else '\n' + tr('Current: no embedded camera coordinates.')
+            )
+            text += '\n' + tr('Proposed: {position}').format(position=position_text(proposal['proposed']['position']))
             problem = proposal_problem(proposal)
             if problem: text += '\n' + problem
             if proposal.get('blocked'): text += '\n' + '\n'.join(proposal['blocked'])
@@ -2888,7 +3094,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             actions = field_actions(self, context)
             self.view_gps_button.setEnabled(True)
             self.view_gps_button.setToolTip(
-                "View the selected image GPS location on the map"
+                tr("View the selected image GPS location on the map")
             )
             self.add_gps_button.setVisible(True)
             self.add_gps_button.setToolTip(actions[1][3])
@@ -2922,17 +3128,21 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 for record in (info or {}).get('records', []):
                     if source == path and record['category'] == 'camera' and info.get('position') is not None:
                         continue  # The main camera action row already covers this record.
-                    provenance = ('Embedded image' if source == path else 'Sidecar ' + Path(source).name)
+                    provenance = (
+                        tr('Embedded image')
+                        if source == path
+                        else tr('Sidecar {name}').format(name=Path(source).name)
+                    )
                     provenance += ' · ' + record['category'] + ' · ' + record['source']
                     position = record['position'] if not info['categories'][record['category']]['issues'] else None
-                    fields.append(GPSField(path, position, False, provenance,
-                        'This representation is read-only. Only verified embedded camera GPS can be proposed.'))
+                    fields.append((False, GPSField(path, position, False, provenance,
+                        tr('This representation is read-only. Only verified embedded camera GPS can be proposed.'))))
         if proposal:
-            fields.append(GPSField(path, proposal['proposed']['position'], False,
-                                   'Proposed embedded camera GPS (unwritten)'))
+            fields.append((True, GPSField(path, proposal['proposed']['position'], False,
+                                   tr('Proposed embedded camera GPS (unwritten)'))))
         for layout in (self.gps_representation_actions, self.sources_gps_representations):
             MetadataOverview._clear_layout(layout)
-            for field in fields:
+            for is_proposed, field in fields:
                 row = QHBoxLayout()
                 value = QLabel(
                     kimng_source_display_text(field.provenance)
@@ -2940,15 +3150,15 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                     + (
                         position_text(field.position)
                         if field.position is not None
-                        else 'Incomplete coordinate pair'
+                        else tr('Incomplete coordinate pair')
                     )
                 )
                 value.setTextFormat(Qt.PlainText)
                 value.setWordWrap(True)
                 row.addWidget(value, 1)
-                if field.provenance.startswith('Proposed'):
+                if is_proposed:
                     button = QToolButton()
-                    button.setText('View on map')
+                    button.setText(tr('View on map'))
                     button.setIcon(QIcon.fromTheme('globe'))
                     button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
                     button.setAutoRaise(True)
@@ -2961,8 +3171,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
     def discard_gps_proposal(self):
         path = self._active_path()
         if path not in self.gps_drafts: return
-        answer = QMessageBox.question(self, 'Discard GPS proposal',
-                                      'Discard this unwritten GPS proposal? Other metadata drafts will be kept.',
+        answer = QMessageBox.question(self, tr('Discard GPS proposal'),
+                                      tr('Discard this unwritten GPS proposal? Other metadata drafts will be kept.'),
                                       QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
         if answer == QMessageBox.Discard:
             del self.gps_drafts[path]
@@ -2988,8 +3198,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             return False
         if target in self.gps_drafts:
             answer = QMessageBox.question(
-                self, 'Replace GPS proposal',
-                'Replace the existing GPS proposal with a newly inspected proposal?',
+                self, tr('Replace GPS proposal'),
+                tr('Replace the existing GPS proposal with a newly inspected proposal?'),
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Yes:
                 self.focus_image_path(target)
@@ -3019,8 +3229,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         existing = self.gps_drafts.get(path)
         if existing is not None:
             answer = QMessageBox.question(
-                self, 'Replace GPS proposal',
-                'Replace the existing GPS proposal with a newly inspected proposal?',
+                self, tr('Replace GPS proposal'),
+                tr('Replace the existing GPS proposal with a newly inspected proposal?'),
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Yes: return
         initial = None
@@ -3046,12 +3256,12 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             accepted = dialog.exec() == QDialog.Accepted
             if accepted and not self._closing and dialog.proposal is not None:
                 if dialog.proposal.get('source') != path:
-                    QMessageBox.warning(self, 'GPS proposal mismatch',
-                                        'GPS proposal belongs to a different image.')
+                    QMessageBox.warning(self, tr('GPS proposal mismatch'),
+                                        tr('GPS proposal belongs to a different image.'))
                 else:
                     problem = proposal_problem(dialog.proposal)
                     if problem:
-                        QMessageBox.warning(self, 'GPS proposal changed', problem)
+                        QMessageBox.warning(self, tr('GPS proposal changed'), problem)
                     else:
                         self.gps_drafts[path] = dialog.proposal
                         self._refresh_pending()
@@ -3093,7 +3303,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         path = self._active_path()
         if not path:
             QMessageBox.information(
-                self, "View on map", "Select an image first."
+                self, tr("View on map"), tr("Select an image first.")
             )
             return
 
@@ -3106,8 +3316,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             dialog.exec()
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             QMessageBox.warning(
-                self, "View on map",
-                "Could not open the GPS viewer: " + str(exc)
+                self, tr("View on map"),
+                tr("Could not open the GPS viewer: {error}").format(error=exc)
             )
 
     def _configure_editor_pins(self):
@@ -3160,8 +3370,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             self.style().standardIcon(QStyle.SP_MessageBoxInformation)
         ))
         details.setAutoRaise(False)
-        details.setToolTip(f"View {field.label} details")
-        details.setAccessibleName(f"View {field.label} details")
+        details.setToolTip(tr("View {field} details").format(field=field.label))
+        details.setAccessibleName(tr("View {field} details").format(field=field.label))
         details.setEnabled(False)
         details.clicked.connect(
             lambda _checked=False, selected=field:
@@ -3177,7 +3387,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             "pin", QIcon.fromTheme("emblem-favorite")
         ))
         pin.setAutoRaise(True)
-        pin.setToolTip("Unpin from Browser and Editor")
+        pin.setToolTip(tr("Unpin from Browser and Editor"))
         pin.clicked.connect(
             lambda _checked=False, selected=field:
             self._unpin_editor_field(selected)
@@ -3187,7 +3397,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         heading.addStretch(1)
         layout.addLayout(heading)
 
-        value = QLabel("Not present")
+        value = QLabel(tr("Not present"))
         value.setObjectName("readonlyMetadataValue")
         value.setTextFormat(Qt.PlainText)
         value.setWordWrap(True)
@@ -3295,14 +3505,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         for field in PERMANENT_FIELDS:
             value = self.capture_values[field.key]
             if not record:
-                text = 'Loading…'
+                text = tr('Loading…')
             elif record.error:
-                text = 'Metadata unavailable'
+                text = tr('Metadata unavailable')
             else:
                 formatted = self.overview._camera_values(field.label, field.selectors, record)
                 entries = field.entries(record)
                 sources = list(dict.fromkeys(overview_source(entry, record) for entry in entries))
-                text = ' | '.join(formatted) if formatted else 'Not present'
+                text = ' | '.join(formatted) if formatted else tr('Not present')
             value.setText(text)
 
         for field, card, key in self._pin_order:
@@ -3322,18 +3532,18 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             value.setToolTip("")
 
             if not base or not record:
-                value.setText("Loading…")
+                value.setText(tr("Loading…"))
                 continue
             if record.error:
-                value.setText("Metadata unavailable")
+                value.setText(tr("Metadata unavailable"))
                 continue
             if any(name in missing for name in field.selectors):
-                value.setText("Loading pinned value…")
+                value.setText(tr("Loading pinned value…"))
                 continue
 
             entries = field.entries(record)
             if not entries:
-                value.setText("Not present")
+                value.setText(tr("Not present"))
                 # Camera GPS actions remain available in the
                 # permanent GPS location section, including Add GPS.
                 continue
@@ -3369,13 +3579,13 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                     if formatted
                     else _entry_value(chosen)
                     if chosen is not None
-                    else "Multiple representations. See Details."
+                    else tr("Multiple representations. See Details.")
                 )
             else:
                 text = (
                     _entry_value(chosen)
                     if chosen is not None
-                    else "Multiple representations. See Details."
+                    else tr("Multiple representations. See Details.")
                 )
             text = str(text)
             value.setText(
@@ -3392,7 +3602,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             gps_entries = [item for item in entries if is_gps_entry(item)]
             if gps_entries:
                 context = gps_field(record, chosen) if chosen is not None else GPSField(path, None, False,
-                    'Multiple GPS representations', 'Choose an exact representation in All fields to inspect its coordinates. Editing is unavailable for this ambiguous field.')
+                    tr('Multiple GPS representations'),
+                    tr('Choose an exact representation in All fields to inspect its coordinates. Editing is unavailable for this ambiguous field.'))
                 if context is not None and not context.camera:
                     add_field_controls(actions, self, context)
                     actions.addStretch(1)
@@ -3406,7 +3617,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             box.setContentsMargins(8, 4, 8, 5)
             box.setSpacing(3)
             heading = QHBoxLayout()
-            title = QLabel(spec.label)
+            title = QLabel(tr(spec.label))
             information_heading(title, increase=0)
             heading.addWidget(title)
             pin = QToolButton()
@@ -3414,7 +3625,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 "pin", QIcon.fromTheme("emblem-favorite")
             ))
             pin.setAutoRaise(True)
-            pin.setToolTip("Unpin from Browser and Editor")
+            pin.setToolTip(tr("Unpin from Browser and Editor"))
             pin.clicked.connect(
                 lambda _checked=False, key=spec.key:
                 self._unpin_supported_field(key)
@@ -3423,20 +3634,20 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             state = QLabel()
             state.setWordWrap(True)
             heading.addStretch(1)
-            sync = QCheckBox("Sync IPTC and XMP")
+            sync = QCheckBox(tr("Sync IPTC and XMP"))
             sync.setChecked(self.preferences.sync_default and bool(spec.iim))
             sync.setEnabled(bool(spec.iim))
 
-            clear = QPushButton("Clear…")
+            clear = QPushButton(tr("Clear…"))
             clear.setMaximumWidth(82)
             clear.hide()
             heading.addWidget(clear)
-            details = QPushButton("Other metadata sources (0)")
+            details = QPushButton(tr("Other metadata sources (0)"))
             details.setMaximumWidth(230)
 
             heading.addWidget(details)
             box.addLayout(heading)
-            advanced = QGroupBox(spec.label)
+            advanced = QGroupBox(tr(spec.label))
             advanced_box = QVBoxLayout(advanced)
             advanced_box.addWidget(state)
             advanced_box.addWidget(sync)
@@ -3472,10 +3683,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             byte_status.setWordWrap(True)
             byte_status.hide()
             advanced_box.addWidget(byte_status)
-            create_target = QCheckBox("Create a new Embedded XMP value")
+            create_target = QCheckBox(tr("Create a new Embedded XMP value"))
             create_target.hide()
             advanced_box.addWidget(create_target)
-            create_counterpart = QCheckBox("Create the missing IPTC or XMP counterpart")
+            create_counterpart = QCheckBox(tr("Create the missing IPTC or XMP counterpart"))
             create_counterpart.hide()
             advanced_box.addWidget(create_counterpart)
             control = {"spec": spec, "card": card, "state": state, "clear": clear,
@@ -3527,7 +3738,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
         if image.isNull():
             self.preview.set_image(image)
-            self.preview.setText("Preview unavailable")
+            self.preview.setText(tr("Preview unavailable"))
             return
 
         self.preview.set_image(image)
@@ -3549,9 +3760,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             if selected != set(self._load_paths):
                 self._pending_action = None
                 self._load_paths = []
-        self.selection_summary.setText(f"{count} images selected" if count != 1 else "1 image selected")
-        self.batch_button.setToolTip(f"Edit {count} selected images" if count >= 2 else
-                                     "Select two or more images with Ctrl+click or Shift+click")
+        self.selection_summary.setText(
+            trn("{count} image selected", "{count} images selected", count).format(count=count)
+        )
+        self.batch_button.setToolTip(
+            tr("Edit {count} selected images").format(count=count)
+            if count >= 2
+            else tr("Select two or more images with Ctrl+click or Shift+click")
+        )
         self.batch_button.setEnabled(count >= 2)
         self.batch_button.setVisible(True)
 
@@ -3625,7 +3841,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         from kim_dialog_buttons import style_button_box
         self.preferences.reload()
         dialog = QDialog(self)
-        dialog.setWindowTitle("KIMng - Metadata sources")
+        dialog.setWindowTitle(tr("KIMng - Metadata sources"))
         dialog.resize(460, 340)
         layout = QVBoxLayout(dialog)
         tab = MetadataSettingsTab(
@@ -3673,11 +3889,16 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         draft = self._field_draft(path, spec)
         if draft and draft.operation != "Leave unchanged":
             box = QMessageBox(self)
-            box.setWindowTitle("Pending edit for this source")
-            box.setText(f"Keep the pending {spec.label} edit for {draft.target.display if draft.target else 'the current source'}?")
-            keep = box.addButton("Keep original draft", QMessageBox.AcceptRole)
-            discard = box.addButton("Discard and switch", QMessageBox.DestructiveRole)
-            cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+            box.setWindowTitle(tr("Pending edit for this source"))
+            box.setText(
+                tr("Keep the pending {field} edit for {source}?").format(
+                    field=tr(spec.label),
+                    source=draft.target.display if draft.target else tr("the current source"),
+                )
+            )
+            keep = box.addButton(tr("Keep original draft"), QMessageBox.AcceptRole)
+            discard = box.addButton(tr("Discard and switch"), QMessageBox.DestructiveRole)
+            cancel = box.addButton(tr("Cancel"), QMessageBox.RejectRole)
             style_button(cancel)
             box.exec()
             clicked = box.clickedButton()
@@ -3759,35 +3980,41 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if path:
             if self._preview_image(path) is None and self.thumbnails.get(path) is None:
                 self.preview.set_image(QImage())
-                self.preview.setText("Loading preview…")
+                self.preview.setText(tr("Loading preview…"))
             else:
                 self._refresh_preview()
             record = self._record(path)
             if record is None:
-                self.image_info.setText(f"{Path(path).name}\nReading image information…")
-                fmt, dims = "Reading…", ""
+                self.image_info.setText(
+                    tr("{name}\nReading image information…").format(name=Path(path).name)
+                )
+                fmt, dims = tr("Reading…"), ""
             else:
-                fmt = detected_file_type(record) or "Unknown format"
+                fmt = detected_file_type(record) or tr("Unknown format")
                 width = _metadata_value(record, ("ImageWidth", "ExifImageWidth", "SourceImageWidth"))
                 height = _metadata_value(record, ("ImageHeight", "ExifImageHeight", "SourceImageHeight"))
-                dims = f"{width} × {height}" if width and height else "Dimensions unavailable"
+                dims = f"{width} × {height}" if width and height else tr("Dimensions unavailable")
                 if record.error:
-                    dims += " · Could not read metadata"
+                    dims += tr(" · Could not read metadata")
                 elif not metadata_write_format(record):
-                    dims += " · Read-only inspection"
+                    dims += tr(" · Read-only inspection")
                 self.image_info.setText(f"{Path(path).name}\n{fmt} · {dims}")
-            self.image_heading.setText(f"Editing image {row + 1} of {len(self.paths)}")
+            self.image_heading.setText(
+                tr("Editing image {current} of {total}").format(
+                    current=row + 1, total=len(self.paths)
+                )
+            )
             self.previous_button.setEnabled(row > 0)
             self.next_button.setEnabled(row < len(self.paths) - 1)
         else:
-            self.image_heading.setText("No images selected")
+            self.image_heading.setText(tr("No images selected"))
             self.image_info.setText("")
             self.preview.set_image(QImage())
-            self.preview.setText("Image preview")
+            self.preview.setText(tr("Image preview"))
         self._refresh_individual(path)
         self._refresh_pending()
         record = self._record(path)
-        self.loading_label.setText(record.error if record and record.error else 'Loading metadata…')
+        self.loading_label.setText(record.error if record and record.error else tr('Loading metadata…'))
         self.loading_label.setVisible(record is None or bool(record.error))
         self.retry_metadata.setVisible(bool(record and record.error))
         self._refresh_editor_pins()
@@ -3815,7 +4042,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if not record or state != "Conflicting":
             control["conflict"].hide()
             return
-        label = QLabel("Choose a stored value or type an intended replacement.")
+        label = QLabel(tr("Choose a stored value or type an intended replacement."))
         label.setWordWrap(True)
         layout.addWidget(label)
         entries = candidate_conflict_entries(record, spec)
@@ -3827,12 +4054,20 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             representations[key] = representations.get(key, 0) + 1
         for (source, text), occurrences in representations.items():
             row = QHBoxLayout()
-            repeated = f" ({occurrences} entries)" if occurrences > 1 else ""
+            repeated = (
+                trn(
+                    " ({count} entry)",
+                    " ({count} entries)",
+                    occurrences,
+                ).format(count=occurrences)
+                if occurrences > 1
+                else ""
+            )
             value = QLabel(f"{source}{repeated}: {text}")
             value.setWordWrap(True)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)
             row.addWidget(value, 1)
-            use = QPushButton("Use this value")
+            use = QPushButton(tr("Use this value"))
             use.clicked.connect(lambda _checked=False, s=spec, v=text:
                                 self.choose_conflict_value(s, v))
             row.addWidget(use)
@@ -3848,13 +4083,11 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
         if record and not record.error and not editable:
             self.target_notice.setText(
-                "Read-only: metadata writing is not supported "
-                "for this image format."
+                tr("Read-only: metadata writing is not supported for this image format.")
             )
         else:
             self.target_notice.setText(
-                "Changes require review and are saved "
-                "to new image files."
+                tr("Changes require review and are saved to new image files.")
             )
 
         for spec in FIELD_SPECS:
@@ -3866,24 +4099,28 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             if record:
                 value = self._field_value(path, spec)
                 if record.error:
-                    label = "Could not read"
+                    label = tr("Could not read")
                 elif not editable:
-                    label = "Read only"
+                    label = tr("Read only")
                 elif representation and representation.editable:
-                    label = f"Editing: {representation.source}" + (
+                    label = tr("Editing: {source}").format(source=representation.source) + (
                         f" · {representation.language}" if representation.language else "")
                 elif representation:
-                    label = f"From: {representation.source} · read only"
+                    label = tr("From: {source} · read only").format(source=representation.source)
                 elif representations:
-                    label = "Choose a metadata source with a single value"
+                    label = tr("Choose a metadata source with a single value")
                 else:
-                    label = f"Target: {target.source}" if target else "Not present"
+                    label = tr("Target: {source}").format(source=target.source) if target else tr("Not present")
             else:
-                value, label = "", "Loading…"
+                value, label = "", tr("Loading…")
             control["state"].setText(label)
-            control["details"].setText("Sources…")
+            control["details"].setText(tr("Sources…"))
             control["details"].setToolTip(
-                f"Inspect or choose among {len(representations)} metadata representations"
+                trn(
+                    "Inspect or choose among {count} metadata representation",
+                    "Inspect or choose among {count} metadata representations",
+                    len(representations),
+                ).format(count=len(representations))
             )
             control["details"].setEnabled(bool(representations))
             control["details"].setVisible(bool(representations))
@@ -3895,15 +4132,15 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             control["clear"].setVisible(editable and has_target)
             draft = self._field_draft(path, spec) if path else None
             if draft and draft.operation == "Clear":
-                note = "Marked to clear. The change remains pending until Review changes."
+                note = tr("Marked to clear. The change remains pending until Review changes.")
             elif not representation and representations:
-                note = "The preferred source has multiple values. Inspect the alternatives before editing."
+                note = tr("The preferred source has multiple values. Inspect the alternatives before editing.")
             elif not representation and record and not record.error:
-                note = "Choose where to store this field in Sources & targets before reviewing."
+                note = tr("Choose where to store this field in Sources & targets before reviewing.")
             elif value == "" and representation and representation.value not in ("", None, [], {}):
-                note = "A blank input will not clear metadata. Use Clear to remove it."
+                note = tr("A blank input will not clear metadata. Use Clear to remove it.")
             elif record and not editable:
-                note = "Editing requires a qualified image format."
+                note = tr("Editing requires a qualified image format.")
             else:
                 note = ""
             control["note"].setText(note)
@@ -3912,7 +4149,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                            representation.source in ("Embedded XMP", "IPTC-IIM")))
             control["sync"].setEnabled(bool(spec.iim) and editable and sync_allowed)
             if not sync_allowed:
-                control["sync"].setToolTip("Sync applies to embedded XMP and IPTC-IIM only.")
+                control["sync"].setToolTip(tr("Sync applies to embedded XMP and IPTC-IIM only."))
             else:
                 control["sync"].setToolTip("")
             if draft and draft.operation != "Leave unchanged":
@@ -3927,7 +4164,9 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             is_new = bool(draft and draft.target and draft.target.is_new) or (not representation and not representations)
             proposed_target = draft.target if draft and draft.target and draft.target.is_new else target
             control["create_target"].setText(
-                f"Allow new {proposed_target.source} target" if proposed_target else "Allow new target")
+                tr("Allow new {source} target").format(source=proposed_target.source)
+                if proposed_target else tr("Allow new target")
+            )
             control["create_target"].setVisible(editable and is_new)
             create_authorized = (draft.authorize_new_target if draft and draft.target and draft.target.key == proposed_target.key
                                  else self.creation_authorizations.get(path, {}).get(spec.key, {}).get(proposed_target.key, False)
@@ -3986,7 +4225,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             authorize_new)
         note = self.field_controls[spec.key]["note"]
         if not value and baseline:
-            note.setText("A blank input will not clear metadata. Use Clear to remove it.")
+            note.setText(tr("A blank input will not clear metadata. Use Clear to remove it."))
             note.show()
         else:
             note.clear()
@@ -4006,8 +4245,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if not path or path not in self.records:
             return
         answer = QMessageBox.question(
-            self, "Clear metadata",
-            f"Clear {spec.label} for {Path(path).name}? This creates a pending proposal for review.",
+            self, tr("Clear metadata"),
+            tr("Clear {field} for {name}? This creates a pending proposal for review.").format(
+                field=tr(spec.label), name=Path(path).name
+            ),
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         if answer != QMessageBox.Yes:
             return
@@ -4027,10 +4268,10 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         if not record:
             return
         state, details, sources = field_state(record, spec)
-        text = details or f"{state}: no stored value"
-        text += f"\n\nSources: {sources or 'None'}"
-        text += f"\nCanonical targets: {', '.join(intended_targets(spec))}"
-        FieldDetailsDialog(spec.label, text, self).exec()
+        text = details or tr("{state}: no stored value").format(state=_user_state(state))
+        text += "\n\n" + tr("Sources: {sources}").format(sources=sources or tr('None'))
+        text += "\n" + tr("Canonical targets: {targets}").format(targets=', '.join(intended_targets(spec)))
+        FieldDetailsDialog(tr(spec.label), text, self).exec()
 
     def batch_edit_selected(self):
         if self._closing:
@@ -4110,7 +4351,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             control["advanced"].setVisible(pending)
 
             if pending:
-                changed.append(spec.label)
+                changed.append(tr(spec.label))
 
             if record is None or record.error:
                 continue
@@ -4123,81 +4364,78 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 if active.language:
                     description += f" ({active.language})"
                 if not active.editable:
-                    description += " (read-only)"
+                    description += tr(" (read-only)")
                 if len(available) > 1:
                     other = len(available) - 1
-                    description += (
-                        f", {other} other representation"
-                        + ("s" if other != 1 else "")
-                    )
+                    description += trn(
+                        ", {count} other representation",
+                        ", {count} other representations",
+                        other,
+                    ).format(count=other)
             elif available:
                 sources = ", ".join(sorted({
                     item.source for item in available
                 }))
-                description = (
-                    f"Multiple values ({sources}), "
-                    "choose a source on Edit metadata"
-                )
+                description = tr(
+                    "Multiple values ({sources}), choose a source on Edit metadata"
+                ).format(sources=sources)
             else:
-                description = "Not present"
+                description = tr("Not present")
 
             if pending:
                 if draft.target is not None:
-                    description += f" | Proposed target: {draft.target.source}"
+                    description += tr(" | Proposed target: {source}").format(source=draft.target.source)
                     if draft.target.language:
                         description += f" ({draft.target.language})"
                     if draft.target.is_new and not draft.authorize_new_target:
-                        description += " (authorization required)"
+                        description += tr(" (authorization required)")
                 else:
-                    description += " | Change proposed"
+                    description += tr(" | Change proposed")
 
-            descriptions.append(f"{spec.label}: {description}")
+            descriptions.append(f"{tr(spec.label)}: {description}")
 
         lines = [
-            "Changes require review and are saved to new image files.",
+            tr("Changes require review and are saved to new image files."),
             "",
         ]
 
         if path is None:
-            lines.append("Select an image to inspect its metadata sources.")
+            lines.append(tr("Select an image to inspect its metadata sources."))
         elif record is None:
-            lines.append("Loading metadata for this image…")
+            lines.append(tr("Loading metadata for this image…"))
         elif record.error:
-            lines.append("Metadata could not be read for this image.")
+            lines.append(tr("Metadata could not be read for this image."))
         else:
             priority = " > ".join(
                 str(item) for item in self.preferences.priority
             )
             lines.extend([
-                "Metadata reading priority",
-                priority or "Not configured",
+                tr("Metadata reading priority"),
+                priority or tr("Not configured"),
                 "",
-                "Common metadata fields",
+                tr("Common metadata fields"),
                 *descriptions,
                 "",
-                "Camera, GPS, and other technical metadata are "
-                "available in Overview and All fields.",
+                tr("Camera, GPS, and other technical metadata are available in Overview and All fields."),
             ])
 
             if changed:
                 lines.extend([
                     "",
-                    "Proposed changes: " + ", ".join(changed),
-                    "Review the storage targets and any required "
-                    "permissions below before opening Review changes.",
+                    tr("Proposed changes: {fields}").format(fields=", ".join(changed)),
+                    tr("Review the storage targets and any required permissions below before opening Review changes."),
                 ])
             elif path in self._proposal_paths():
                 lines.extend([
                     "",
-                    "Additional changes are pending for this image.",
-                    "Their exact targets appear in Review changes.",
+                    tr("Additional changes are pending for this image."),
+                    tr("Their exact targets appear in Review changes."),
                 ])
             else:
                 lines.extend([
                     "",
-                    "No changes proposed for this image.",
-                    "Edit a field on Edit metadata to review its "
-                    "storage target here.",
+                    tr("No changes proposed for this image."),
+                    tr("Edit a field on Edit metadata to review its storage target here."),
                 ])
 
         self.sources_targets_help.setText("\n".join(lines))
@@ -4210,7 +4448,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._prune_record_working_set()
         paths = self._proposal_paths()
         if not paths:
-            self.pending_label.setText('Pending changes: 0')
+            self.pending_label.setText(tr('Pending changes: {count}').format(count=0))
             self.review_button.setEnabled(False)
             return
         plan = [row for row in self._combined_plan() if not row.get("gps_detail")]
@@ -4219,12 +4457,16 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         count = valid + blocked + sum(bool(row.get('gps')) and row.get('status') == 'noop' for row in plan)
         self.review_button.setEnabled(count > 0)
         if not count:
-            self.pending_label.setText("Pending changes: 0")
+            self.pending_label.setText(tr("Pending changes: {count}").format(count=0))
             return
-        change_label = "change" if count == 1 else "changes"
-        self.pending_label.setText(
-            f"Pending changes: {count} {change_label}"
-            + (f" · {blocked} blocked" if blocked else ""))
+        summary = trn(
+            "Pending changes: {count} change",
+            "Pending changes: {count} changes",
+            count,
+        ).format(count=count)
+        if blocked:
+            summary += tr(" · {count} blocked").format(count=blocked)
+        self.pending_label.setText(summary)
 
     def _scan_complete(self, records, previews):
         # Records are extraction snapshots. A refresh can reuse an object, so
@@ -4235,7 +4477,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self.previews.update(previews)
         self._image_changed(self.file_list.editing_row)
         self._selection_changed()
-        self.statusBar().showMessage("Metadata changes require review. New files only.")
+        self.statusBar().showMessage(tr("Metadata changes require review. New files only."))
 
     def _worker_finished(self, worker=None):
         worker = worker or self.worker
@@ -4350,8 +4592,9 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                                 image.identity, image.sidecars
                             ):
                                 raise ValueError(
-                                    "Image or sidecars changed during "
-                                    "review preparation: " + image.source
+                                    tr("Image or sidecars changed during review preparation: {source}").format(
+                                        source=image.source
+                                    )
                                 )
 
                         contract = qualify_editor_review(contract)
@@ -4370,15 +4613,15 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             worker = PrepareWorker()
 
             progress_dialog = create_job_progress_dialog(
-                "Preparing metadata review…",
-                "Cancel", 0, 0, self,
+                tr("Preparing metadata review…"),
+                tr("Cancel"), 0, 0, self,
             )
 
             run_progress_worker(progress_dialog, worker)
 
             if worker.error:
                 QMessageBox.warning(
-                    self, "Metadata review", worker.error
+                    self, tr("Metadata review"), worker.error
                 )
                 return
 
@@ -4485,7 +4728,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         batch = {"entries": entries}
 
         results, error, active = run_metadata_worker(
-            "Write metadata", batch, work
+            tr("Write metadata"), batch, work
         )
 
         completed = {
@@ -4524,7 +4767,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         self._refresh_pending()
 
         finish_metadata_batch(
-            "Write metadata", batch, excluded, results, error, active
+            tr("Write metadata"), batch, excluded, results, error, active
         )
 
     def closeEvent(self, event):
@@ -4532,8 +4775,8 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         plan = self._combined_plan() if paths else []
         if self.gps_drafts or any(row.get("status") in ("valid", "blocked") for row in plan):
             answer = QMessageBox.question(
-                self, "Pending changes",
-                "Your proposed changes have not been written. Keep editing or discard them?",
+                self, tr("Pending changes"),
+                tr("Your proposed changes have not been written. Keep editing or discard them?"),
                 QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Discard:
                 event.ignore()
@@ -4630,7 +4873,7 @@ def main(argv=None):
 
     if not argv:
         raise ValueError(
-            "Select at least one image."
+            tr("Select at least one image.")
         )
 
     shutdown_requested = False

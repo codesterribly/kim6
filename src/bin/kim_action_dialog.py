@@ -3228,18 +3228,19 @@ def _validate_transform_preview_sources(self):
     return self._validate_inventory_sources()
 
 
+from kim_translation import tr, trn
 from kim_transform_inventory import VirtualTransformSettings
 
 class TransformBatchDialog(VirtualTransformSettings, QDialog):
     CHOICES = (
-        ('90° CCW', '270', 'Rotate 90° counterclockwise'),
-        ('90° CW', '90', 'Rotate 90° clockwise'),
-        ('180°', '180', 'Rotate 180°'),
-        ('Custom', 'custom', 'Custom rotation'),
-        ('EXIF', 'EXIF', 'EXIF auto-rotation'),
-        ('Flip Vertically', 'flip', 'Flip Vertically'),
-        ('Flop Horizontally', 'flop', 'Flop Horizontally'),
-        ('Skip', 'SKIP', 'Skip'),
+        (tr('90° CCW'), '270', tr('Rotate 90° counterclockwise')),
+        (tr('90° CW'), '90', tr('Rotate 90° clockwise')),
+        (tr('180°'), '180', tr('Rotate 180°')),
+        (tr('Custom'), 'custom', tr('Custom rotation')),
+        (tr('EXIF'), 'EXIF', tr('EXIF auto-rotation')),
+        (tr('Flip Vertically'), 'flip', tr('Flip Vertically')),
+        (tr('Flop Horizontally'), 'flop', tr('Flop Horizontally')),
+        (tr('Skip'), 'SKIP', tr('Skip')),
     )
     VALID_PRESETS = ('90', '270', '180', 'EXIF', 'custom', 'flip', 'flop', 'SKIP')
 
@@ -3252,7 +3253,7 @@ class TransformBatchDialog(VirtualTransformSettings, QDialog):
             naming=naming, candidates=candidates,
         )
 
-    destination_chooser_title = 'Choose transformation destination'
+    destination_chooser_title = tr('Choose transformation destination')
 
     selected_policy = lambda self: 'create'
     validate_destination = _shared_transform_validate_destination
@@ -3299,27 +3300,27 @@ class TransformBatchDialog(VirtualTransformSettings, QDialog):
     @staticmethod
     def _describe_action(mode, action):
         if action == 'SKIP':
-            return 'No change (0°)' if mode == 'custom' else 'Skipped'
+            return tr('No change (0°)') if mode == 'custom' else tr('Skipped')
         if mode == 'EXIF' or action == 'EXIF':
-            return 'Auto-rotate using EXIF orientation'
+            return tr('Auto-rotate using EXIF orientation')
         if action == 'flip':
-            return 'Flip vertically'
+            return tr('Flip vertically')
         if action == 'flop':
-            return 'Flop horizontally'
+            return tr('Flop horizontally')
         val = str(action).strip()
         if val in ('90', '+90', '-270'):
-            return 'Rotate 90° clockwise'
+            return tr('Rotate 90° clockwise')
         if val in ('270', '+270', '-90'):
-            return 'Rotate 90° counterclockwise'
+            return tr('Rotate 90° counterclockwise')
         if val in ('180', '+180', '-180'):
-            return 'Rotate 180°'
+            return tr('Rotate 180°')
         try:
             deg = float(val)
             if deg < 0:
-                return f'Rotate {abs(deg):g}° counterclockwise'
-            return f'Rotate {deg:g}° clockwise'
+                return tr('Rotate {deg}° counterclockwise').format(deg=f'{abs(deg):g}')
+            return tr('Rotate {deg}° clockwise').format(deg=f'{deg:g}')
         except ValueError:
-            return f'Rotate {val}°'
+            return tr('Rotate {val}°').format(val=val)
 
     @staticmethod
     def _planned_dimensions(orig_dims, action, loss_plan=None):

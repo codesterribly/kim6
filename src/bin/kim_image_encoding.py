@@ -13,7 +13,7 @@ import subprocess
 import sys
 from types import MappingProxyType
 
-from kim_process import trace_count, trace_span
+from kim_process import trace_clock, trace_count, trace_interval, trace_span
 
 
 _CODER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]*\*?")
@@ -3074,6 +3074,186 @@ _OBSERVATION_PROJECTIONS = {
 }
 
 
+def inspect_still_image_header(
+    path,
+    fd,
+    *,
+    allowed=("JPEG", "PNG", "WEBP", "AVIF", "TIFF", "BMP", "PPM", "HEIC", "PSD", "GIF", "JP2", "JXL"),
+    error_type=ValueError,
+):
+    """Protected single-frame header/dimension inspection without Recipe coupling."""
+    import json
+    import os
+    from pathlib import Path
+    from kim_process import (
+        PNGInspectionError,
+        has_psd_signature,
+        inspect_still_png,
+        run_process,
+        source_token,
+        webp_chunks,
+        webp_extended_flags,
+    )
+    from kim_psd_source import PSDError, prepared_read
+
+    path = Path(path)
+    try:
+        with prepared_read(
+            [
+                "exiftool", "-json", "-G1", "-a", "-n",
+                "-FileType", "-ImageWidth", "-ImageHeight",
+                "-Orientation", "-MajorBrand", "-AnimationIterations", "-",
+            ],
+            str(path),
+            fd,
+        ) as (resolved, stdin):
+            res = run_process(resolved, timeout=120, text=True, stdin=stdin)
+    except (OSError, PSDError) as exc:
+        raise error_type(str(exc)) from exc
+    if res.returncode or "Error:" in (res.stderr or ""):
+        raise error_type("exiftool: " + (res.stderr or res.stdout)[-1500:])
+    grouped = json.loads(res.stdout)[0]
+    info = {key.split(":")[-1]: value for key, value in grouped.items()}
+    if "IFD0:Orientation" in grouped:
+        info["Orientation"] = grouped["IFD0:Orientation"]
+    file_type = canonical_file_type(grouped.get("File:FileType"))
+    info["FileType"] = file_type
+
+    if has_psd_signature(fd) != (file_type == "PSD"):
+        raise error_type("Photoshop signature and container type disagree")
+    if file_type == "APNG":
+        raise error_type("Animated PNG is unavailable; use the existing animation menus.")
+    if file_type not in allowed:
+        raise error_type("Unsupported input image format: " + str(file_type))
+    if info.get("AnimationIterations") is not None:
+        raise error_type("Animated images are unavailable; use the existing animation menus.")
+    if info.get("MajorBrand") in ("avis", "msf1", "hevs", "hevm", "heis"):
+        raise error_type("Image sequences are unavailable; select a single still image.")
+    if file_type == "WEBP":
+        try:
+            animated = any(
+                tag in (b"ANIM", b"ANMF")
+                or (tag == b"VP8X" and webp_extended_flags(fd, offset, length) & 2)
+                for tag, offset, length in webp_chunks(fd)
+            )
+        except ValueError as exc:
+            raise error_type(str(exc)) from exc
+        if animated:
+            raise error_type("Animated WebP is unavailable; use the existing animation menus.")
+    if file_type == "PNG":
+        try:
+            inspect_still_png(fd)
+        except PNGInspectionError as exc:
+            raise error_type(str(exc)) from exc
+
+    if file_type == "JXL":
+        stamp = source_token(os.fstat(fd))
+        header = _inspect_protected_jxl_header(path, stamp, 60)
+        if header.orientation != 1 or header.depth not in (8, 16):
+            raise error_type("JPEG XL requires normalized 8-bit or 16-bit still images.")
+        info["_magick_depth"] = header.depth
+        info["_magick_colorspace"] = "srgb" if header.channels.startswith("RGB") else "gray"
+        info["_jbrd"] = header.has_jbrd
+        return info, "jxl", header.width, header.height
+
+    frames = inspect_image_fields(
+        path,
+        fd=fd,
+        fields="%m %w %h\n",
+        file_type=file_type,
+        error_type=error_type,
+    ).splitlines()
+    if len(frames) != 1:
+        raise error_type("Only single-frame images are supported")
+    fmt, width, height = frames[0].split()
+    fmt = canonical_file_type(fmt)
+    if fmt.upper() not in allowed:
+        raise error_type("Unsupported input image format: " + fmt)
+    return info, fmt.lower(), int(width), int(height)
+
+
+def inspect_image_fields(
+    path,
+    *,
+    fd=None,
+    fields,
+    file_type=None,
+    full_decode=False,
+    limits=(),
+    timeout=120,
+    error_type=ValueError,
+):
+    """Inspect image fields through a protected descriptor with PSD support."""
+    import os
+    import subprocess
+    from pathlib import Path
+    from kim_process import (
+        check_source,
+        inspection_identity,
+        open_inspection_fd,
+        source_token,
+    )
+    from kim_psd_source import PSDError, prepared_read
+
+    path = os.path.abspath(path)
+    operand = magick_input(file_type) if file_type is not None else "-"
+    owned = fd is None
+    if owned:
+        fd = open_inspection_fd(path)
+
+    try:
+        before = inspection_identity(os.fstat(fd))
+        expected = source_token(os.fstat(fd))
+        check_source(Path(path), expected)
+
+        args = ["magick", "identify", operand]
+        with prepared_read(args, path, fd) as (resolved, stdin):
+            if stdin is None:
+                composite = resolved[-1]
+                composite_fd = open_inspection_fd(composite)
+                try:
+                    result = inspect_image_descriptor(
+                        composite_fd,
+                        fields=fields,
+                        full_decode=full_decode,
+                        limits=limits,
+                        timeout=timeout,
+                        regard_warnings=False,
+                    )
+                finally:
+                    os.close(composite_fd)
+            else:
+                result = inspect_image_descriptor(
+                    stdin,
+                    fields=fields,
+                    full_decode=full_decode,
+                    operand=resolved[-1],
+                    limits=limits,
+                    timeout=timeout,
+                    regard_warnings=False,
+                )
+
+        if (
+            inspection_identity(os.fstat(fd)) != before
+            or inspection_identity(os.stat(path, follow_symlinks=False)) != before
+        ):
+            raise error_type("Source changed during image inspection")
+
+        check_source(Path(path), expected)
+        diagnostic = result.stderr.decode("utf-8", errors="replace")
+        if result.returncode or "Warning:" in diagnostic or "Error:" in diagnostic:
+            raise error_type(
+                "identify: "
+                + (diagnostic or result.stdout.decode("utf-8", errors="replace"))[-1500:]
+            )
+        return result.stdout.decode("utf-8")
+    except (OSError, subprocess.TimeoutExpired, PSDError) as exc:
+        raise error_type(str(exc)) from exc
+    finally:
+        if owned:
+            os.close(fd)
+
+
 def inspect_image_descriptor(
     fd,
     *,
@@ -3131,9 +3311,20 @@ def inspect_image_descriptor(
         or env is not None
         or not regard_warnings
     ):
-        return _decode_image_descriptor(fd, **options)
+        trace_started = trace_clock()
+        if full_decode:
+            trace_count("image.header.full_decode")
+            span_name = "image.inspect.full_decode"
+        else:
+            trace_count("image.header.uncached")
+            span_name = "image.inspect.header_only"
+        try:
+            return _decode_image_descriptor(fd, **options)
+        finally:
+            trace_interval(span_name, trace_started, detail=False)
 
     expected = _descriptor_stamp(fd)
+    trace_started = trace_clock()
 
     with _IMAGE_OBSERVATION_LOCK:
         observed = _IMAGE_OBSERVATIONS.get(expected)
@@ -3148,6 +3339,7 @@ def inspect_image_descriptor(
             fields=_OBSERVATION_FORMAT,
             timeout=timeout,
         )
+        trace_interval("image.inspect.header_only", trace_started, detail=False)
 
         if _descriptor_stamp(fd) != expected:
             raise ValueError(
@@ -3210,6 +3402,8 @@ def inspect_image_descriptor(
                 ):
                     _IMAGE_OBSERVATIONS.popitem(last=False)
                     trace_count("cache.header.eviction")
+    else:
+        trace_interval("image.inspect.header_reuse", trace_started, detail=False)
 
     checkpoint()
 
@@ -8611,6 +8805,7 @@ def _execute_validated_image_batch(
             workers=workers,
             settle_started=True,
             completion_order=workers > 1,
+            span_name="execution.worker",
         ) as outcomes:
 
             indexed_results = []

@@ -1433,6 +1433,7 @@ def execute_compression(
             workers=workers,
             settle_started=True,
             completion_order=workers > 1,
+            span_name="execution.worker",
         ) as outcomes:
             for index, outcome in outcomes:
                 indexed_results[index] = outcome

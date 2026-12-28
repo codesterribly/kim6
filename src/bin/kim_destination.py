@@ -3,9 +3,30 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import Literal, TypedDict
 
 from kim_process import checkpoint, identity, trace_span
 from kim_review_classification import classify_preservation
+
+
+class TargetSnapshot(TypedDict):
+    """Filesystem parent/target snapshot captured at planning time."""
+
+    parent: list[int]
+    entry: list[int] | None
+
+
+class DestinationEntry(TypedDict, total=False):
+    """Entry fields consumed by destination verification and publication."""
+
+    source: str
+    identity: list[int]
+    status: Literal["change", "skip", "error"]
+    target: str
+    destination: TargetSnapshot
+    publication: Literal["create", "overwrite"]
+    error: str
+    warnings: list[str]
 
 
 PATH_CONTROL_CHARACTERS = ("\r", "\n", "\0")
@@ -117,7 +138,7 @@ def split_name(path):
     return name,''
 
 
-def target_snapshot(target):
+def target_snapshot(target: str | os.PathLike[str]) -> TargetSnapshot:
     if isinstance(target, str) and target.startswith("/") and not target.endswith("/"):
         parent = target.rsplit("/", 1)[0] or "/"
     else:
@@ -220,7 +241,7 @@ def allocate(source, candidate, policy, reserved, separator='_',
     return target
 
 
-def verify_entry(entry):
+def verify_entry(entry: DestinationEntry) -> None:
     if entry['status']=='error': raise ValueError(entry.get('error','Blocking error'))
     if identity(entry['source'])!=entry['identity']: raise ValueError('Source changed after preview: '+entry['source'])
     if target_snapshot(entry['target'])!=entry['destination']: raise ValueError('Destination changed after preview: '+entry['target'])
@@ -232,7 +253,10 @@ class PostPublicationDurabilityError(RuntimeError):
 
 @trace_span("output.publication", detail=False)
 def publish_reviewed_derivative(
-    entry, stage, *, revalidate=lambda: None
+    entry: DestinationEntry,
+    stage: str | os.PathLike[str],
+    *,
+    revalidate=lambda: None,
 ):
     """Publish an approved derivative through a verified directory fd."""
     from kim_process import (
@@ -351,10 +375,17 @@ def derivative_filename_seed(source, affix, position):
     return name + extension
 
 
+CollisionPolicy = Literal["number", "skip", "block"]
+
+
 def allocate_derivative(
-    source, seed, destination, reserved, *,
-    collision_policy="number",
-):
+    source: str | os.PathLike[str],
+    seed: str,
+    destination: str | os.PathLike[str] | None,
+    reserved: "DestinationReservations",
+    *,
+    collision_policy: CollisionPolicy = "number",
+) -> tuple[str, bool]:
     """Allocate an unused name using the existing physical allocator."""
     if not isinstance(seed, str) or not seed or "/" in seed or seed in (".", ".."):
         if not seed or Path(seed).name != seed:

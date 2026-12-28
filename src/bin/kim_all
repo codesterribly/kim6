@@ -308,6 +308,9 @@ Commands:
       Graphical creation requires Settings and Review Changes.
       All video utilities preserve selected source media.
 
+  live-photo -- <still> <movie>
+      Review and create copies of a verified JPEG or HEIC and MOV Live Photo pair.
+
   inspectintegrity -- <files...>
       Open Check Image Health with integrity checks enabled.
 
@@ -365,6 +368,7 @@ main() {
     pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
     pdf-extract)     python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;
     photo-story)     python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
+    live-photo)      python3 -B "$DISPATCHER_DIR/kim_live_photo_dialog.py" "$@" ;;
     icons)
       if [ "${1:-}" = -- ]; then shift; fi
       python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"

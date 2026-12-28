@@ -2019,6 +2019,7 @@ def execute_location(
                 snapshot, output, pixels, profiles,
                 encoded_format=None if jpeg_verification else coder,
                 opaque_gopro=opaque_gopro,
+                opaque_dji=opaque_dji,
             )
 
             if jpeg_verification:

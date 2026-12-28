@@ -13,8 +13,10 @@ from pathlib import Path
 import re
 from functools import lru_cache
 import sys
+from typing import Any, Literal, TypedDict
 from kim_review_classification import BLOCKED, FULL, PARTIAL, classify_preservation
 from kim_destination import (
+    DestinationEntry,
     DestinationReservations,
     absolute,
     allocate,
@@ -41,7 +43,7 @@ def logical_convert_plan(plan):
 
 
 
-def approved_path(plan, path):
+def approved_path(plan: "ReviewPlan", path: str | os.PathLike[str]) -> str:
     if (
         logical_convert_plan(plan)
         or plan.get('operation') in ('resize', 'compress')
@@ -82,14 +84,55 @@ def field(data, tag):
     return text(values[0]) if values else ''
 
 
-def finish_entry(entry, target, policy):
+class BasePlanEntry(DestinationEntry, total=False):
+    """Shared planning entry dictionary; workflows extend with operation fields."""
+
+    rows: list[Any]
+    args: list[str]
+    metadata_format: str
+    skip_reason: str
+    preservation_class: Literal["Ready", "Partial", "Blocked"]
+    preservation: dict[str, Any]
+    action: str
+    method: Literal["lossless", "preserved", "reencode"]
+    method_summary: str
+    method_reason: str
+    exif_orientation: Any
+    atime_ns: int
+    preview_source: dict[str, Any]
+
+
+class ExcludedPlanEntry(TypedDict, total=False):
+    """Excluded, skipped, or blocked source recorded alongside active entries."""
+
+    source: str
+    identity: list[int]
+    status: Literal["skip", "error"]
+    reason: str
+    collision_skip: bool
+
+
+class ReviewPlan(TypedDict, total=False):
+    """Invocation-private plan dictionary shared by verification and execution."""
+
+    operation: str
+    policy: Literal["create", "overwrite"]
+    total: int
+    config: dict[str, Any]
+    entries: list[BasePlanEntry]
+    excluded_entries: list[ExcludedPlanEntry]
+    destination: str
+    preservation_digest: str
+
+
+def finish_entry(entry: BasePlanEntry, target: str, policy: str) -> None:
     entry['target']=target; entry['destination']=target_snapshot(target)
     entry['publication']='overwrite' if policy=='overwrite' and entry['destination']['entry'] is not None else 'create'
     if entry['publication']=='overwrite' and target!=entry['source']:
         entry['warnings'].append('Replace existing derived output (explicitly approved).')
 
 
-def base_entry(path, *, preserve_alias=False):
+def base_entry(path: str | os.PathLike[str], *, preserve_alias: bool = False) -> BasePlanEntry:
     source = logical_absolute(path) if preserve_alias else absolute(path)
     return dict(source=source,identity=identity(source),status='change',warnings=[],rows=[],args=[])
 
@@ -1792,7 +1835,7 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
         trace_interval("review.convert.settings_replan", replan_started, detail=False)
 
 
-def verify_dependencies(plan):
+def verify_dependencies(plan: ReviewPlan) -> None:
     config = plan.get('config') or {}
 
     if config.get('kind') in (
@@ -1833,11 +1876,19 @@ def verify_dependencies(plan):
         verify_location(plan)
 
 
-def _preservation_approval_digest(plan):
+class PreservationDigestRecord(TypedDict):
+    """Canonical per-entry preservation fields bound into approval digests."""
+
+    source: str | None
+    preservation_class: str | None
+    warnings: list[str]
+
+
+def _preservation_approval_digest(plan: ReviewPlan) -> str:
     """Hash reviewed preservation classifications and warning disclosures."""
     import hashlib
 
-    frozen = [
+    frozen: list[PreservationDigestRecord] = [
         {
             'source': entry.get('source'),
             'preservation_class': entry.get('preservation_class'),
@@ -1851,7 +1902,7 @@ def _preservation_approval_digest(plan):
 
 
 @trace_span("review.validation", detail=False)
-def verify_plan(plan):
+def verify_plan(plan: ReviewPlan) -> None:
     if not plan['entries']: raise ValueError('No selected images.')
     verify_dependencies(plan)
     if 'preservation_digest' in plan:

@@ -6,6 +6,7 @@ menu_names=(
   kim_convertcompress.desktop
   kim_createpublish.desktop
   kim_cropresizerotateflipflop.desktop
+  kim_livephoto.desktop
   kim_locationgps.desktop
   kim_metadataorganize.desktop
   kim_recipes.desktop
@@ -86,6 +87,7 @@ src/bin/kim_compress_preview.py|bin/kim_compress_preview.py|0644
 src/bin/kim_compress_artifact.py|bin/kim_compress_artifact.py|0644
 src/bin/kim_image_cache.py|bin/kim_image_cache.py|0644
 src/bin/kim_metadata_browser.py|bin/kim_metadata_browser.py|0644
+src/bin/kim_metadata_inspection_ui.py|bin/kim_metadata_inspection_ui.py|0644
 src/bin/kim_metadata_gps_actions.py|bin/kim_metadata_gps_actions.py|0644
 src/bin/kim_metadata_compare.py|bin/kim_metadata_compare.py|0644
 src/bin/kim_metadata_editor.py|bin/kim_metadata_editor.py|0644
@@ -134,6 +136,10 @@ src/bin/kim_jpeg_lossless.py|bin/kim_jpeg_lossless.py|0644
 src/bin/kim_jpeg_gainmap.py|bin/kim_jpeg_gainmap.py|0644
 src/bin/kim_jpeg_descriptive.py|bin/kim_jpeg_descriptive.py|0644
 src/bin/kim_live_photo.py|bin/kim_live_photo.py|0644
+src/bin/kim_live_photo_dialog.py|bin/kim_live_photo_dialog.py|0644
+src/bin/kim_live_photo_plan.py|bin/kim_live_photo_plan.py|0644
+src/bin/kim_live_photo_publication.py|bin/kim_live_photo_publication.py|0644
+src/bin/kim_live_photo_stage.py|bin/kim_live_photo_stage.py|0644
 src/bin/kim_samsung_sef.py|bin/kim_samsung_sef.py|0644
 src/bin/kim_gif_metadata.py|bin/kim_gif_metadata.py|0644
 src/bin/kim_tiff_verify.py|bin/kim_tiff_verify.py|0644
