@@ -25,7 +25,7 @@ from kim_location import (build_manual_proposal, proposal_problem, inspect_edito
 from kim_preview import verify_plan, save_plan, identity, absolute
 from kim_location_ui import (preferred_units, unit_preference, persist_units, altitude_to_metres,
     altitude_from_metres, distance, position_text, reference_caption, location_unit_choices,
-    open_camera_map, output_description, location_result_message, camera_status, destination_status, blocked_destination, gps_metadata_changes, gps_summary_changes,
+    open_camera_map, output_description, camera_status, destination_status, blocked_destination, gps_metadata_changes, gps_summary_changes,
     LocationInspector, ElidedImageLabel, operation_inspector_rows, privacy_inspector_rows, gps_review_warnings)
 from kim_photo_selection import choose_images, ThumbnailWorker, PhotoPreview, ImageList, photo_extensions
 from kim_photo_selection import start_thumbnail_worker
@@ -392,6 +392,9 @@ class LocationDialog(QDialog):
         self.image_list.selection_changed.connect(
             self.refresh_manual_selection
         )
+        self.image_list.selection_changed.connect(
+            self.refresh_map_selection
+        )
         self.photo_preview.idle.connect(self.visual_idle)
         self.image_list.set_entries([dict(source=p, caption='Inspecting') for p in self.files])
         if self.selection_only:
@@ -603,7 +606,7 @@ class LocationDialog(QDialog):
         self.map_button = QPushButton('Choose on Map…')
         self.map_button.setAutoDefault(False)
         self.map_button.setToolTip(
-            'Choose a new location for the selected image.'
+            'Choose a location for the selected images.'
         )
         self.map_button.clicked.connect(self.open_map)
         source_actions.addWidget(self.map_button)
@@ -642,6 +645,10 @@ class LocationDialog(QDialog):
             QSizePolicy.Preferred, QSizePolicy.Fixed
         )
         map_layout.addWidget(self.map_label)
+        if self.selection_only:
+            map_layout.addWidget(self.label(
+                'Select images with Ctrl or Shift, then set a GPS point on the map.'
+            ))
 
         self.build_advanced_gps_controls(map_layout)
 
@@ -1038,8 +1045,9 @@ class LocationDialog(QDialog):
         self.method_pages.setCurrentIndex(index)
 
         if self.selection_only:
+            method = self.method.currentData()
             self.image_list.set_batch_selection(
-                self.method.currentData() == 'manual'
+                method in ('manual', 'map'), select_all=method == 'manual'
             )
 
         map_mode = self.method.currentData() == 'map'
@@ -1129,36 +1137,20 @@ class LocationDialog(QDialog):
         )
 
         if individual:
-            if not path or not entry or not self.plan:
-                QMessageBox.information(
-                    self, 'Choose an image',
-                    'Select an inspected image first.'
-                )
+            entries, error = self.map_targets()
+            if error:
+                QMessageBox.information(self, 'Choose images', error)
                 return
 
-            blocked = blocked_destination(entry, True)
-
-            if blocked:
-                QMessageBox.information(
-                    self, 'GPS editing unavailable', blocked
-                )
-                return
-
-            info = entry.get('location_before') or {}
-            recorded = info.get('position')
-
+            anchor = next((e for e in entries if e['source'] == path), entries[0])
             if initial is None:
-                initial = self.draft_position(path)
-
+                initial = self.draft_position(anchor['source'])
             if initial is None:
-                initial = recorded
+                initial = (anchor.get('location_before') or {}).get('position')
 
             point = choose_location(self, initial, self.units)
-
-            if point is None:
-                return
-
-            self.apply_individual_map_point(path, entry, point)
+            if point is not None:
+                self.apply_selected_map_point(point)
             return
 
         if initial is None:
@@ -2565,7 +2557,7 @@ class LocationDialog(QDialog):
 
         self.refresh_inspector()
 
-    def apply_individual_map_point(self, path, entry, point):
+    def apply_individual_map_point(self, path, entry, point, *, refresh=True):
         """Register an individual GPS proposal without writing metadata."""
         from kim_location import same_position
 
@@ -2599,10 +2591,56 @@ class LocationDialog(QDialog):
                 direction_ref='T',
             )
 
-        self.refresh_draft_controls()
-        self.schedule_plan()
-        self.update_visual()
+        if refresh:
+            self.refresh_draft_controls()
+            self.schedule_plan()
+            self.update_visual()
         return True
+
+    def map_targets(self):
+        if not self.plan or self.worker is not None:
+            return [], 'Wait for image inspection to finish.'
+
+        paths = self.image_list.selected_paths()
+        if not paths:
+            return [], 'Select one or more images first.'
+
+        by_path = {entry['source']: entry for entry in self.display_entries}
+        entries = []
+        for path in paths:
+            entry = by_path.get(path)
+            if entry is None:
+                return [], 'Wait for image inspection to finish.'
+            reason = blocked_destination(entry, True)
+            if reason:
+                return [], Path(path).name + ': ' + reason
+            entries.append(entry)
+        return entries, ''
+
+    def apply_selected_map_point(self, point):
+        if point is None or not self.selection_only or not self.individual_map_mode():
+            return False
+
+        entries, error = self.map_targets()
+        if error:
+            return False
+
+        changed = False
+        for entry in entries:
+            changed = self.apply_individual_map_point(
+                entry['source'], entry, point, refresh=False
+            ) or changed
+
+        if changed:
+            self.refresh_draft_controls()
+            self.schedule_plan()
+            self.update_visual()
+        return changed
+
+    def refresh_map_selection(self):
+        if self.selection_only and self.individual_map_mode():
+            self.refresh_draft_controls()
+            self.update_visual()
 
     def select_inline_map_point(self, point):
         if (
@@ -2614,15 +2652,7 @@ class LocationDialog(QDialog):
             self.update_visual()
             return
 
-        path = self.image_list.current_path()
-
-        entry = next(
-            (item for item in self.display_entries
-             if item['source'] == path),
-            None,
-        )
-
-        if not self.apply_individual_map_point(path, entry, point):
+        if not self.apply_selected_map_point(point):
             self.update_visual()
 
     def individual_map_mode(self):
@@ -2649,10 +2679,16 @@ class LocationDialog(QDialog):
         path = self.image_list.current_path()
         point = self.draft_position(path)
 
+        count = len(self.image_list.selected_paths())
         self.map_label.setText(
-            'Proposed location: ' + position_text(point)
-            if point is not None
-            else 'No location change selected.'
+            f'{count} selected · ' + (
+                'Proposed: ' + position_text(point)
+                if point is not None else 'Choose a map point'
+            )
+        )
+        self.map_label.setToolTip(
+            'Select images with Ctrl or Shift. The map point applies to all selected images. '
+            'The preview and proposed coordinates follow the focused image.'
         )
 
         self.refresh_advanced_gps_controls()
@@ -2760,12 +2796,7 @@ class LocationDialog(QDialog):
         self.location_map.canvas.set_interactive(interactive)
 
         selection_available = bool(
-            interactive
-            and self.plan
-            and self.worker is None
-            and path
-            and entry
-            and not blocked_destination(entry, True)
+            interactive and self.map_targets()[0]
         )
 
         self.location_map.canvas.selection_available = (
@@ -2855,30 +2886,6 @@ class LocationDialog(QDialog):
                 self.visual_splitter.setSizes([420, 420])
 
 
-def show_location_result(fields, plan):
-    ok, failed, cancelled, skipped, interrupted, count = map(int, fields[:6])
-    message, incomplete = location_result_message(plan, ok, failed, cancelled, skipped,
-                                                 interrupted, fields[6:6 + count])
-    dialog = QMessageBox()
-    dialog.setWindowTitle(tr('KIMng - Location results')); dialog.setTextFormat(Qt.PlainText)
-    dialog.setStandardButtons(QMessageBox.Close); dialog.setDefaultButton(QMessageBox.Close)
-    dialog.setText(message)
-    dialog.setIcon(QMessageBox.Warning if incomplete else QMessageBox.Information)
-    saved = fields[6 + count:6 + count + ok]
-    details = '\n'.join(fields[6 + count + ok:])
-    if saved: details += '\n\nSuccessfully saved images:\n' + '\n'.join(saved)
-    if details: dialog.setDetailedText(details)
-    folders = {str(Path(path).parent) for path in saved}
-    if plan['policy'] == 'create' and len(folders) == 1:
-        folder = folders.pop()
-        open_folder = dialog.addButton('Open output folder', QMessageBox.ActionRole)
-        open_folder.setIcon(QIcon.fromTheme('folder-open'))
-        open_folder.setToolTip(folder)
-        def reveal_output():
-            if not QDesktopServices.openUrl(QUrl.fromLocalFile(folder)):
-                QMessageBox.warning(None, 'Open output folder', 'The file manager could not be opened. Open this folder manually:\n' + folder)
-        open_folder.clicked.connect(reveal_output)
-    dialog.exec()
 
 
 
@@ -3058,9 +3065,11 @@ class GPSReviewDialog(QDialog):
         )
         layout.addWidget(self.policy_notice)
 
-        from kim_review_ui import DestinationControls
+        from kim_review_ui import DestinationControls, DestinationReviewLifecycle
 
-        self.destination_directory = ''
+        directory, digest = getattr(owner, '_gps_review_destination', ('', None))
+        if digest != owner.plan.get('approval_digest'):
+            directory = ''
         self.destination_seeds = {
             entry['source']: entry['target']
             for entry in self.entries
@@ -3072,19 +3081,12 @@ class GPSReviewDialog(QDialog):
         ))
 
         self.destination_controls = DestinationControls(
-            '',
+            directory,
             str(Path(self.entries[0]['source']).parent),
             'Choose destination',
             editable=False,
             parent=self,
             preserve_alias=True,
-        )
-        self.destination = self.destination_controls.entry
-        self.destination_controls.submitted.connect(
-            self.change_destination
-        )
-        self.destination_controls.validation_failed.connect(
-            self.destination_failed
         )
         self.destination_controls.setVisible(owner.policy == 'create')
         layout.addWidget(self.destination_controls)
@@ -3100,15 +3102,18 @@ class GPSReviewDialog(QDialog):
 
         apply = QPushButton('Apply Changes')
         style_button(apply, 'apply', workflow_colors=True)
-        apply.setEnabled(
-            any(e['status'] == 'change' for e in self.entries)
-            and (
-                (owner.kind == 'reduce' and owner.policy == 'create')
-                or not any(e['status'] == 'error' for e in self.entries)
-            )
-        )
+        self.apply_button = apply
+        apply.setEnabled(self._can_apply())
         apply.clicked.connect(self.accept)
         buttons.addWidget(apply)
+
+        if owner.policy == 'create':
+            self.destination_lifecycle = DestinationReviewLifecycle(
+                self.destination_controls, self,
+                invalidate=lambda: apply.setEnabled(False),
+                replan=self.change_destination,
+                unchanged=self.change_destination,
+            )
 
         cancel = QPushButton('Cancel')
         style_button(cancel, 'cancel', workflow_colors=True)
@@ -3246,66 +3251,69 @@ class GPSReviewDialog(QDialog):
             or 'No additional GPS metadata changes.'
         )
 
-    def destination_failed(self, message):
-        self.destination_controls.set_current(self.destination_directory)
-        QMessageBox.warning(self, 'Change Destination', str(message))
+    def _can_apply(self):
+        return any(e['status'] == 'change' for e in self.entries) and (
+            (self.owner.kind == 'reduce' and self.owner.policy == 'create')
+            or not any(e['status'] == 'error' for e in self.entries)
+        )
 
-    def change_destination(self, folder):
-        if self.owner.policy != 'create':
-            return
-
-        from kim_destination import DestinationReservations
-        from kim_preview import allocate, finish_entry
-        from kim_location import approval_digest
+    def change_destination(self, folder=None):
+        """Rebind a changed directory, or revalidate the exact existing plan."""
+        from kim_destination import DestinationReservations, allocate
+        from kim_preview import finish_entry
+        from kim_location import approval_digest, location_execution_plan
         import copy
 
+        plan = self.owner.plan
         try:
-            plan = copy.deepcopy(self.owner.plan)
-            reserved = DestinationReservations()
+            if folder is not None:
+                plan = copy.deepcopy(plan)
+                reserved = DestinationReservations()
 
-            for entry in plan['entries']:
-                if entry['status'] != 'change':
-                    continue
+                for entry in plan['entries']:
+                    if entry['status'] != 'change':
+                        continue
 
-                seed = self.destination_seeds[entry['source']]
-                directory = (
-                    Path(folder) if folder
-                    else Path(entry['source']).parent
-                )
-                candidate = str(directory / Path(seed).name)
+                    seed = self.destination_seeds[entry['source']]
+                    directory = (
+                        Path(folder) if folder
+                        else Path(entry['source']).parent
+                    )
+                    candidate = str(directory / Path(seed).name)
 
-                target = allocate(
-                    entry['source'],
-                    candidate,
-                    'create',
-                    reserved,
-                    '-',
-                )
+                    target = allocate(
+                        entry['source'],
+                        candidate,
+                        'create',
+                        reserved,
+                        '-',
+                        preserve_alias=True,
+                    )
 
-                finish_entry(entry, target, 'create')
+                    finish_entry(entry, target, 'create')
 
-                for row in entry['rows']:
-                    if row[1] == 'Output policy / destination':
-                        row[3] = Path(target).name
-                        row[4] = str(Path(target).parent)
+                    for row in entry['rows']:
+                        if row[1] == 'Output policy / destination':
+                            row[3] = Path(target).name
+                            row[4] = str(Path(target).parent)
 
-            plan['approval_digest'] = approval_digest(plan)
-            from kim_location import location_execution_plan
+                plan['approval_digest'] = approval_digest(plan)
             location_execution_plan(plan)
-
         except Exception as exc:
-            self.destination_failed(exc)
-            return
+            self.destination_controls.feedback.setText(str(exc))
+            return False
 
-        self.destination_directory = folder
-        self.destination_controls.set_current(folder)
+        if folder is not None:
+            self.owner.plan = plan
+            self.owner._gps_review_destination = (folder, plan['approval_digest'])
+            self.entries = plan['entries']
+            self.refresh_planned_names()
+            self.show_entry(self.table.currentRow())
+        self.apply_button.setEnabled(self._can_apply())
 
-        # The changed destination is part of the exact plan
-        # shown by this review and subsequently executed.
-        self.owner.plan = plan
-        self.entries = plan['entries']
-        self.refresh_planned_names()
-        self.show_entry(self.table.currentRow())
+    def accept(self):
+        if self.apply_button.isEnabled():
+            super().accept()
 
     def done(self, result):
         for location_map, _label in self.map_panels:
@@ -3336,76 +3344,24 @@ def execute_approved_location(plan, policy):
         ),
     )
 
-    saved = [
-        row['output'] for row in results if row.get('ok')
-    ]
+    from kim_metadata_workflow import finish_metadata_batch
 
-    unchanged = [
-        row['source'] for row in results if row.get('skipped')
-    ]
-
-    failed = [
-        row['source'] + ': ' + row.get('error', 'GPS update failed')
-        for row in results
-        if not any(row.get(key) for key in ('ok', 'skipped', 'cancelled'))
-    ]
-
-    cancelled = [
-        row['source'] for row in results if row.get('cancelled')
-    ]
-
-    observed = {row['source'] for row in results}
-
-    unprocessed = [
-        entry['source'] for entry in plan['entries']
-        if entry['source'] not in observed
-    ]
-
-    stopped = bool(
-        failed or cancelled or unprocessed or error
+    title = (
+        "Reduce GPS accuracy"
+        if plan["config"].get("kind") == "reduce"
+        else "Edit GPS metadata"
     )
-
-    excluded = plan.get('excluded_entries', [])
-    details = []
-    if excluded:
-        details.append('Excluded images, no output created:')
-        details.extend(
-            e['source'] + ': ' + e.get('error', 'Blocked')
-            for e in excluded
-        )
-
-    for heading, items in (
-        ('Images that could not be saved:', failed),
-        ('Cancelled images:', cancelled),
-        ('Unprocessed images:', unprocessed),
-    ):
-        if items:
-            details.extend([heading, *items])
-
-    if error:
-        details.extend(['Execution error:', error])
-
-    warnings = [
-        row['source'] + ': ' + row['warning']
-        for row in results if row.get('warning')
-    ]
-
-    if warnings:
-        details.extend(['Publication warnings:', *warnings])
-
-    fields = [
-        str(len(saved)),
-        str(len(failed)),
-        str(len(cancelled)),
-        str(len(unchanged) + len(unprocessed) + len(excluded)),
-        str(int(stopped)),
-        str(len(unchanged)),
-        *unchanged, *saved, *details,
-    ]
-
-    show_location_result(fields, plan)
-
-    return int(bool(stopped or warnings))
+    summary = finish_metadata_batch(
+        title, plan,
+        [*plan["entries"], *plan.get("excluded_entries", [])],
+        results, error, _active,
+    )
+    if summary["stopped"]:
+        return 130
+    return int(bool(
+        summary["failed"] or summary["excluded"]
+        or summary["groups"]["diagnostic"]
+    ))
 
 
 def run_location_dialog(kind, files, policy, seeds, initial):

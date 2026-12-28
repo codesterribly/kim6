@@ -274,3 +274,142 @@ class GPSReviewNavigationTests(unittest.TestCase):
         self.assertFalse(self.owner.accept_after_thumbnails)
         self.assertTrue(self.owner.isVisible())
         execute.assert_not_called()
+
+    def _destination_review(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from kim_location import approval_digest
+        from kim_preview import base_entry, finish_entry
+
+        workspace = TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        root = Path(workspace.name)
+        entries = []
+        for directory in (root / "first", root / "second"):
+            directory.mkdir()
+            source = directory / "image.jpg"
+            source.write_bytes(b"original")
+            entry = base_entry(str(source))
+            finish_entry(entry, str(directory / "image-location.jpg"), "create")
+            entry["rows"] = [["", "Output policy / destination", "", "", ""]]
+            entries.append(entry)
+        self.owner.plan = {
+            "operation": "location", "total": len(entries), "policy": "create",
+            "config": {"kind": "reduce"}, "entries": entries, "dependencies": [],
+        }
+        self.owner.plan["approval_digest"] = approval_digest(self.owner.plan)
+        self.owner.display_entries = entries
+        return root, self._track(gps.GPSReviewDialog(self.owner))
+
+    def _choose_directory(self, review, path):
+        with patch.object(gps.QFileDialog, "getExistingDirectory", return_value=str(path)):
+            review.destination_controls.choose.click()
+
+    def _button(self, review, label):
+        return next(button for button in review.findChildren(QPushButton) if button.text() == label)
+
+    def test_invalid_directory_disables_apply_until_valid_destination_is_submitted(self):
+        root, review = self._destination_review()
+        original = self.owner.plan
+        apply = self._button(review, "Apply Changes")
+        self.assertTrue(apply.isEnabled())
+        with patch.object(gps.QMessageBox, "warning"):
+            self._choose_directory(review, root / "missing")
+        self.assertFalse(apply.isEnabled())
+        self.assertIn("existing writable directory", review.destination_controls.feedback.text())
+        self.assertIs(self.owner.plan, original)
+        review.accept()
+        self.assertEqual(review.result(), QDialog.Rejected)
+
+        self._choose_directory(review, root)
+        self.assertTrue(apply.isEnabled())
+        self.assertIsNot(self.owner.plan, original)
+
+    def test_changed_alias_numbers_collisions_and_beside_restores_mixed_sources(self):
+        from kim_location import location_execution_plan
+
+        root, review = self._destination_review()
+        original = self.owner.plan
+        physical = root / "shared destination"
+        physical.mkdir()
+        alias = root / "shared alias"
+        alias.symlink_to(physical, target_is_directory=True)
+        contender = physical / "image-location.jpg"
+        contender.write_bytes(b"occupied")
+
+        self._choose_directory(review, alias)
+        targets = [str(alias / f"image-location-{number}.jpg") for number in (1, 2)]
+        changed = location_execution_plan(self.owner.plan)
+        self.assertEqual([entry["target"] for entry in changed["entries"]], targets)
+        self.assertEqual([entry["publication"] for entry in changed["entries"]], ["create", "create"])
+        self.assertEqual([review.table.item(i, 1).toolTip() for i in (0, 1)], targets)
+        self.assertNotEqual(changed["approval_digest"], original["approval_digest"])
+        self.assertEqual(contender.read_bytes(), b"occupied")
+
+        redirected = root / "different directory"
+        redirected.mkdir()
+        alias.unlink()
+        alias.symlink_to(redirected, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Destination changed after preview"):
+            location_execution_plan(changed)
+
+        review.destination_controls.beside.click()
+        self.assertEqual(review.destination_controls.entry.text(), "")
+        restored = location_execution_plan(self.owner.plan)
+        self.assertEqual(restored["approval_digest"], original["approval_digest"])
+        self.assertEqual(restored["entries"][0]["target"], str(root / "first/image-location.jpg"))
+        self.assertEqual(restored["entries"][1]["target"], str(root / "second/image-location.jpg"))
+        self._button(review, "Apply Changes").click()
+        self.assertEqual(review.result(), QDialog.Accepted)
+
+    def test_unchanged_destination_preserves_reviewed_paths_and_detects_late_collision(self):
+        from pathlib import Path
+
+        root, review = self._destination_review()
+        self._choose_directory(review, root)
+        plan = self.owner.plan
+        self._choose_directory(review, root)
+        self.assertIs(self.owner.plan, plan)
+        apply = self._button(review, "Apply Changes")
+        self.assertTrue(apply.isEnabled())
+        target = Path(plan["entries"][0]["target"])
+        target.write_bytes(b"late collision")
+        self._choose_directory(review, root)
+        self.assertFalse(apply.isEnabled())
+        self.assertIn("Destination changed after preview", review.destination_controls.feedback.text())
+        self.assertEqual(target.read_bytes(), b"late collision")
+        self.assertIs(self.owner.plan, plan)
+
+    def test_failed_replan_keeps_the_old_plan_and_blocks_apply(self):
+        from pathlib import Path
+
+        root, review = self._destination_review()
+        original = self.owner.plan
+        Path(original["entries"][1]["source"]).write_bytes(b"changed source")
+        self._choose_directory(review, root)
+        self.assertIs(self.owner.plan, original)
+        self.assertFalse(self._button(review, "Apply Changes").isEnabled())
+        self.assertIn("Source changed after preview", review.destination_controls.feedback.text())
+        self.assertEqual(review.destination_controls.entry.text(), str(root))
+
+    def test_back_and_cancel_discard_pending_destination_edits(self):
+        from PySide6.QtTest import QTest
+
+        root, review = self._destination_review()
+        shared = root / "chosen"
+        shared.mkdir()
+        self._choose_directory(review, shared)
+        current = self.owner.plan
+
+        review.destination_controls.entry.setText(str(root))
+        self._button(review, "Back").click()
+        self.assertEqual(review.result(), gps.GPSReviewDialog.BACK)
+
+        reopened = self._track(gps.GPSReviewDialog(self.owner))
+        self.assertEqual(reopened.destination_controls.entry.text(), str(shared))
+        reopened.destination_controls.entry.setText(str(root))
+        self._button(reopened, "Cancel").click()
+        self.assertEqual(reopened.result(), QDialog.Rejected)
+        QTest.qWait(325)
+        self.assertIs(self.owner.plan, current)
+        self.assertFalse(list(shared.iterdir()))

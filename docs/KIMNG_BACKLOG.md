@@ -12,11 +12,6 @@ does not authorize implementation, commits or pushes.
 
 ## 1. Camera and preservation qualification
 
-- **DJI GPS Remove (C07/C09)**: Blocked by ExifTool MakerNotes offset
-  warnings. Enable only after safe removal preserves MPF alignment and
-  container validity.
-- **DJI GPS Reduce**: Complete interactive Dolphin acceptance if it has
-  not already been recorded.
 - **C07**: Qualify representative DJI Osmo Action 6 D-Log M footage,
   10-bit color handling and remaining proprietary telemetry.
 - **C08**: Qualify Samsung signed Content Credentials policy and exact
@@ -25,8 +20,6 @@ does not authorize implementation, commits or pushes.
   Crop cases for dependent-thumbnail MPF containers.
 - **PRES02**: Complete demonstrated gaps in preservation classification,
   warning binding and completion reporting for compatible workflows.
-- **PRES03**: Qualify safe partial-preservation alternatives for
-  specialized camera and geometry representations.
 - **VIDEO-PRESERVATION**: Qualify remaining HDR mastering metadata and
   container-specific chroma-location behavior using representative media.
 
@@ -64,12 +57,6 @@ does not authorize implementation, commits or pushes.
 - Preserve defaults, validation, locking, atomic writes, unknown keys,
   environment overrides, backup/restore and concurrent-change detection.
 
-### ARCH-05B: Metadata presentation
-- Consolidate compatible Browser and Editor inspection workers, tag models,
-  filtering, caches and detail presentation.
-- Preserve duplicate tags, provenance, language alternatives, sidecars
-  and pending Editor drafts.
-
 ### ARCH-05C / ARCH-12: Icon and Recipe boundary
 - Remove Icon's dependency on Recipe-specific image helpers.
 - Reuse foundational image inspection and identity services.
@@ -93,8 +80,6 @@ does not authorize implementation, commits or pushes.
 - PY-OBS-01: Reuse compatible identity-bound source observations.
 - PY-CACHE-01: Reuse qualified geometry and preview observations.
 - PY-WORKER-01: Consolidate compatible bounded worker scheduling.
-- PY-CAP-01 / PY-CAP-02: Consolidate remaining ImageMagick and FFmpeg
-  capability discovery consumers.
 - CREATE-06 / GUI01: Address demonstrated large-inventory responsiveness
   and incremental presentation gaps.
 - PY-SORT-01: Resolve demonstrated natural-sort inconsistencies.
@@ -132,22 +117,12 @@ Use existing execution tracing. Preserve required verification.
 - Qualify supported paired operations and coordinated publication.
 - Reject ambiguous or incomplete associations.
 
-### F08: Image Journey Map
-- Apply system-preferred measurement units consistently to published statistics.
-- Address demonstrated static HTML inventory and publication-size issues.
-- Complete outstanding cross-publication visual acceptance.
-- Preserve geographic privacy disclosures and offline basemap limitations.
-
 ### F09: Metadata Profiles and Delivery Compliance
 - Extend qualified exact-source assignments beyond implemented targets.
 - Qualify additional field types, language alternatives and explicit
   creation consent.
 - Reuse existing profile import/export and Editor planning.
 - Preserve pending drafts, combined review and transactional publication.
-
-### F14: Image Privacy Inspection
-- Build on existing read-only privacy inspection.
-- Qualify remaining sensitive metadata and auxiliary-content detection.
 
 ## 6. Deferred features
 

@@ -1528,16 +1528,18 @@ def ordered_review_inspections(
     omit_overlay_metadata=False,
 ):
     """Bound outstanding inspections and preserve selection order."""
-    from concurrent.futures import ThreadPoolExecutor
     import threading
     from kim_image_ops import logo_inspections
+    from kim_process import inspection_context, ordered_inspections
     from kim_recipe_image import (
         checked_input_headers,
         standalone_overlay_metadata_policy,
     )
 
     files = list(files)
-    total = len(files)
+
+    if not files:
+        return
 
     if workers is None:
         workers = review_worker_count(files)
@@ -1560,21 +1562,8 @@ def ordered_review_inspections(
 
     local = threading.local()
     photoshop_lock = threading.Lock()
-
-    def task(index, source):
-        if Path(source).suffix.lower() in ('.psd', '.psb'):
-            while not cancelled():
-                if photoshop_lock.acquire(timeout=.1):
-                    try:
-                        return inspect_task(index, source)
-                    finally:
-                        photoshop_lock.release()
-
-            # Let the normal protected inspection callback
-            # handle cancellation without opening the source.
-            return inspect_task(index, source)
-
-        return inspect_task(index, source)
+    finished_lock = threading.Lock()
+    finished_results = {}
 
     def inspect_task(index, source):
         if not hasattr(local, 'headers'):
@@ -1589,61 +1578,67 @@ def ordered_review_inspections(
         ):
             return inspect(index, source)
 
-    executor = ThreadPoolExecutor(
-        max_workers=workers,
-        thread_name_prefix='kimng-inspect',
-    )
+    def task(item):
+        index, source = item
 
-    pending = {}
-    next_index = 0
+        if Path(source).suffix.lower() in ('.psd', '.psb'):
+            while not cancelled():
+                if photoshop_lock.acquire(timeout=.1):
+                    try:
+                        result = inspect_task(index, source)
+                        break
+                    finally:
+                        photoshop_lock.release()
+            else:
+                # Let the normal protected inspection callback
+                # handle cancellation without opening the source.
+                result = inspect_task(index, source)
+        else:
+            result = inspect_task(index, source)
 
-    def submit():
-        nonlocal next_index
+        with finished_lock:
+            finished_results[index] = result
 
-        if next_index < total and not cancelled():
-            index = next_index
-            pending[index] = executor.submit(
-                task, index, files[index]
-            )
-            next_index += 1
+        return index, result
 
     try:
-        for _ in range(workers):
-            submit()
+        with (
+            inspection_context(cancelled=cancelled),
+            ordered_inspections(
+                task,
+                enumerate(files),
+                workers=workers,
+                settle_started=True,
+                span_name="inspection.worker",
+            ) as outcomes,
+        ):
+            if not cancelled():
+                started(0, files[0])
 
-        for index, source in enumerate(files):
-            if cancelled():
-                break
+            for index, result in outcomes:
+                if cancelled():
+                    break
 
-            started(index, source)
+                with finished_lock:
+                    finished_results.pop(index, None)
 
-            future = pending.pop(index)
-            result = future.result()
+                completed(index, result)
 
-            completed(index, result)
+                if cancelled():
+                    break
 
-            if cancelled():
-                break
+                yield index, result
 
-            submit()
-            yield index, result
+                if index + 1 < len(files) and not cancelled():
+                    started(index + 1, files[index + 1])
 
     finally:
-        for future in pending.values():
-            future.cancel()
+        with finished_lock:
+            leftover = sorted(finished_results.items())
+            finished_results.clear()
 
-        executor.shutdown(
-            wait=True,
-            cancel_futures=True,
-        )
-
-        for index, future in pending.items():
-            if (
-                not future.cancelled()
-                and future.done()
-                and future.exception() is None
-            ):
-                completed(index, future.result())
+        for index, result in leftover:
+            completed(index, result)
 
 
 class ReviewOutputAllocator:

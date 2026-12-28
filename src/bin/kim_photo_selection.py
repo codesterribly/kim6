@@ -1124,7 +1124,7 @@ class ImageList(QWidget):
 
         return True
 
-    def set_batch_selection(self, enabled):
+    def set_batch_selection(self, enabled, *, select_all=True):
         mode = (
             QAbstractItemView.ExtendedSelection if enabled
             else QAbstractItemView.SingleSelection
@@ -1133,9 +1133,9 @@ class ImageList(QWidget):
             return
         self.controls.explicit_selection = enabled
         self.table.setSelectionMode(mode)
-        if enabled:
+        if enabled and select_all:
             self.select_paths(self.items)
-        else:
+        elif not enabled:
             row = self.table.currentRow()
             self.table.clearSelection()
             if row >= 0 and not self.table.isRowHidden(row):

@@ -839,6 +839,23 @@ class JPEGMetadataVerification:
 
         self.check_identity()
 
+        if self.gps and not allow_dji_padded:
+            from kim_jpeg_gainmap import inspect_dependent_thumbnail_mpf
+
+            try:
+                original = inspect_dependent_thumbnail_mpf(self.original)
+                updated = inspect_dependent_thumbnail_mpf(self.updated)
+            except (ValueError, OSError):
+                pass
+            else:
+                qualified_dji_thumbnail = (
+                    original.get("camera") == "dji"
+                    and updated.get("camera") == "dji"
+                )
+                if qualified_dji_thumbnail:
+                    self.verify_encoded()
+                    allow_dji_padded = True
+
         if not self.thumbnail_verified:
             verify_exif_jpeg_thumbnail(
                 self.original, self.updated,
@@ -1013,6 +1030,76 @@ def validate_iptc_encoding(snapshot, edits):
         )
 
 
+def qualified_dji_gps_padding_warning(warnings, verification):
+    """Accept the DJI padding advisory only for verified GPS edits."""
+    if (
+        not warnings
+        or any(w != "[minor] Unknown APP8 'PADDING' segment" for w in warnings)
+        or verification is None
+        or not verification.gps
+    ):
+        return False
+
+    from kim_jpeg_gainmap import inspect_dependent_thumbnail_mpf
+
+    try:
+        original = inspect_dependent_thumbnail_mpf(verification.original)
+        updated = inspect_dependent_thumbnail_mpf(verification.updated)
+    except (ValueError, OSError):
+        return False
+
+    if original.get("camera") != "dji" or updated.get("camera") != "dji":
+        return False
+
+    verification.verify_encoded()
+    return True
+
+
+def verified_dji_gps_makernote_relocation(verification):
+    """Verify the single relocated DJI MakerNotes offset in a GPS edit."""
+    if verification is None or not verification.gps:
+        return False
+
+    from kim_jpeg_gainmap import inspect_dependent_thumbnail_mpf
+    from kim_process import open_inspection_fd, run_bounded_process
+
+    try:
+        original = inspect_dependent_thumbnail_mpf(verification.original)
+        updated = inspect_dependent_thumbnail_mpf(verification.updated)
+    except (ValueError, OSError):
+        return False
+
+    if original.get("camera") != "dji" or updated.get("camera") != "dji":
+        return False
+
+    verification.verify_encoded()
+
+    def read_makernotes(path):
+        fd = open_inspection_fd(path)
+        try:
+            result = run_bounded_process(
+                ["exiftool", "-b", "-MakerNotes", "--", "-"],
+                stdin=fd, limit=1024 * 1024, timeout=60,
+            )
+        finally:
+            os.close(fd)
+        if result.returncode:
+            raise ValueError("Could not verify DJI MakerNotes.")
+        return result.stdout
+
+    verification.check_identity()
+    before = read_makernotes(verification.before)
+    after = read_makernotes(verification.after)
+    verification.check_identity()
+
+    return (
+        len(before) == len(after) == 94
+        and before[:4] == b"\x03\x00\x02\x10"
+        and before[:10] == after[:10]
+        and before[14:] == after[14:]
+    )
+
+
 def verify_metadata_scope(
     snapshot, output, assignments, *,
     removal=False, encoded_format='', jpeg_verification=None,
@@ -1068,6 +1155,11 @@ def verify_metadata_scope(
 
             # The descriptive verifier compares the opaque EXIF
             # block, proprietary APP6 and secondary JPEG exactly.
+            warnings = []
+
+        if encoded_format == 'JPEG' and qualified_dji_gps_padding_warning(
+            warnings, jpeg_verification,
+        ):
             warnings = []
 
         if warnings:
@@ -1427,6 +1519,11 @@ def verify_metadata_scope(
                 continue
 
             if previous != current:
+                if (key == "EXIF:ExifIFD:MakerNoteDJI"
+                        and encoded_format == "JPEG"
+                        and verified_dji_gps_makernote_relocation(jpeg_verification)):
+                    continue
+
                 if (
                     jpeg_verification is not None
                     and jpeg_verification.permits_xmp_bookkeeping(

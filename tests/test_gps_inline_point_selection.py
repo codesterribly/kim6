@@ -34,6 +34,11 @@ class GPSInlineSelectionTests(unittest.TestCase):
         )
 
         owner.image_list.current_path.return_value = path
+        owner.image_list.selected_paths.return_value = [path]
+        owner.map_targets = lambda: LocationDialog.map_targets(owner)
+        owner.apply_selected_map_point = lambda point: (
+            LocationDialog.apply_selected_map_point(owner, point)
+        )
 
         entry = {
             "source": path,
@@ -51,9 +56,9 @@ class GPSInlineSelectionTests(unittest.TestCase):
         )
 
         owner.apply_individual_map_point = (
-            lambda path, entry, point:
+            lambda path, entry, point, **kwargs:
             LocationDialog.apply_individual_map_point(
-                owner, path, entry, point
+                owner, path, entry, point, **kwargs
             )
         )
 
@@ -76,6 +81,41 @@ class GPSInlineSelectionTests(unittest.TestCase):
 
         owner.schedule_plan.assert_called_once()
         owner.refresh_draft_controls.assert_called_once()
+
+    def test_map_point_applies_only_to_selected_paths(self):
+        owner, first, entry = self.owner()
+        second = "/other/source.jpg"
+        third = "/third/source.jpg"
+        owner.display_entries += [
+            {"source": second, "location_before": {"position": [41.0, -72.0]}},
+            {"source": third, "location_before": {"position": [43.0, -73.0]}},
+        ]
+        owner.image_list.selected_paths.return_value = [first, second]
+        with patch("kim_location_dialog.blocked_destination", return_value=None):
+            LocationDialog.select_inline_map_point(owner, [40.0, -3.0])
+
+        self.assertEqual(set(owner.image_drafts), {first, second})
+        self.assertEqual(owner.draft_position(first), [40.0, -3.0])
+        self.assertEqual(owner.draft_position(second), [40.0, -3.0])
+        owner.schedule_plan.assert_called_once()
+        owner.refresh_draft_controls.assert_called_once()
+
+    def test_blocked_selection_leaves_all_drafts_untouched(self):
+        owner, first, entry = self.owner()
+        second = "/other/source.jpg"
+        owner.display_entries.append(
+            {"source": second, "location_before": {"position": [41.0, -72.0]}}
+        )
+        owner.image_list.selected_paths.return_value = [first, second]
+
+        def blocked(item, inspecting):
+            return "Unsupported" if item["source"] == second else None
+
+        with patch("kim_location_dialog.blocked_destination", side_effect=blocked):
+            LocationDialog.select_inline_map_point(owner, [40.0, -3.0])
+
+        self.assertFalse(owner.image_drafts)
+        owner.schedule_plan.assert_not_called()
 
     def test_original_location_clears_draft(self):
         owner, path, entry = self.owner()

@@ -182,12 +182,18 @@ def contact_time_label(seconds):
 def contact_extract(source, config, info, edge,
                     cancelled=lambda: False, own_group=True, *, parallel=False):
     from threading import Event
-    from kim_process import ProcessCancelled
+    from kim_process import ProcessCancelled, _CANCELLED, _PROGRESS
 
+    outer_cancelled = _CANCELLED.get()
+    outer_progress = _PROGRESS.get()
     stop = Event()
 
     def frame_cancelled():
-        return stop.is_set() or cancelled()
+        return (
+            stop.is_set()
+            or bool(cancelled())
+            or bool(outer_cancelled and outer_cancelled())
+        )
 
     def extract_frame(timestamp):
         from kim_process import checkpoint, ProcessCancelled
@@ -248,37 +254,33 @@ def contact_extract(source, config, info, edge,
     timestamps = list(contact_times(config, info))
 
     if parallel and len(timestamps) > 1:
-        from concurrent.futures import (
-            ThreadPoolExecutor, wait, FIRST_COMPLETED,
-        )
-        from contextvars import copy_context
+        from kim_process import inspection_context, ordered_inspections
 
         frames = [None] * len(timestamps)
         workers = min(3, len(timestamps))
-        pool = ThreadPoolExecutor(max_workers=workers)
-        pending = {}
-        next_index = 0
+
+        def indexed_extract(item):
+            index, timestamp = item
+            return index, extract_frame(timestamp)
 
         try:
-            while next_index < len(timestamps) or pending:
-                while next_index < len(timestamps) and len(pending) < workers:
-                    if frame_cancelled():
-                        raise ProcessCancelled(tr("Contact sheet cancelled"))
-
-                    index = next_index
-                    next_index += 1
-                    future = pool.submit(
-                        copy_context().run, extract_frame, timestamps[index]
-                    )
-                    pending[future] = index
-
-                done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                for future in done:
-                    index = pending.pop(future)
-                    frames[index] = future.result()
+            with (
+                inspection_context(
+                    progress=outer_progress,
+                    cancelled=frame_cancelled,
+                ),
+                ordered_inspections(
+                    indexed_extract,
+                    enumerate(timestamps),
+                    workers=workers,
+                    completion_order=True,
+                    span_name="execution.worker",
+                ) as outcomes,
+            ):
+                for index, frame in outcomes:
+                    frames[index] = frame
         finally:
             stop.set()
-            pool.shutdown(wait=True, cancel_futures=True)
     else:
         frames = [extract_frame(timestamp) for timestamp in timestamps]
 
