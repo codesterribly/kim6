@@ -2046,7 +2046,7 @@ def execute_location(
 def location_execution_plan(plan):
     """Select eligible GPS copies from the complete reviewed inventory."""
     from kim_destination import physical_target_key
-    from kim_preview import verify_plan
+    from kim_plan_validation import verify_plan
 
     verify_dependencies(plan)
     entries = plan["entries"]

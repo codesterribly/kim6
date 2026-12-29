@@ -14,6 +14,8 @@ does not authorize implementation, commits or pushes.
 
 - **C07**: Qualify representative DJI Osmo Action 6 D-Log M footage,
   10-bit color handling and remaining proprietary telemetry.
+- **C07-GPS**: Qualify DJI GPS Remove and coarse-coordinate Reduce
+  using representative DJI media.
 - **C08**: Qualify Samsung signed Content Credentials policy and exact
   GPS rational representation preservation.
 - **C09**: Qualify remaining Rotate, Flip, Flop, custom-angle Rotate and
@@ -34,28 +36,16 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-### Remaining execution-trace coverage
-
-- Record first-review-actionable milestones consistently for Resize
-  and Transform workflows.
-- Record Metadata Browser dialog lifetime and preview readiness
-  where applicable.
-- Distinguish elapsed time to Review from actual review preparation.
-  Do not attribute time spent in Settings to review computation.
-
 ### Measured performance investigation candidates
 
-- Contact Sheet: investigate consolidation of annotation-helper
-  Python launches using existing shared metadata services. Native
-  tracing observed five helper processes for three source images.
+- Contact Sheet: investigate safe consolidation of annotation-helper
+  Python launches in interactive `CompositionWorker` execution without
+  worker-thread Qt font painting or process-global platform mutation.
 - Rotation: investigate six full-decode observations for three
-  JPEG sources. Preserve independent output verification and
-  lossless-transform safety.
-- Conversion: investigate six original-cache misses for three
-  sources. Distinguish source decoding from generated previews
-  before changing cache behavior.
-- Image Health: replace deprecated Qt proxy-filter invalidation
-  using the supported Qt API without changing filter behavior.
+  JPEG sources. Preserve independent full source/output verification
+  and lossless-transform safety; avoid competing EXIF parsers.
+- Image Health: investigate remaining large-inventory filtering cost
+  (10,000 rows: ~7.97 s across six filter calls).
 
 ## 3. Shared architecture and infrastructure
 
@@ -93,18 +83,20 @@ does not authorize implementation, commits or pushes.
 
 ### Performance and execution candidates
 - **PY-OBS-01**: Eliminate remaining measured cross-stage source
-  inspection duplication. Reuse only compatible identity-bound
-  observations with appropriate scope and invalidation.
+  inspection duplication beyond qualified header observations. Reuse
+  only compatible identity-bound observations with appropriate scope
+  and invalidation.
 - **PY-CACHE-01**: Extend qualified geometry and preview observation
   reuse where repeated work remains measurable. Preserve memory bounds,
   cancellation and independent output verification.
 - **PY-WORKER-01**: Consolidate remaining compatible worker scheduling
-  implementations, including bounded admission, result delivery,
-  cancellation and stale-result rejection.
+  implementations beyond Creation (`ImageSourceInspector`), including
+  bounded admission, result delivery, cancellation and stale-result
+  rejection.
 - **CREATE-06 / GUI01**: Measure and correct remaining large-inventory
-  responsiveness problems. Evaluate model-backed Compression inventory
-  presentation if initial table construction remains a bottleneck.
-  Avoid repeated allocation, full-table rescans and unbounded GUI work.
+  responsiveness problems beyond the model-backed Compression Settings
+  inventory. Avoid repeated allocation, full-table rescans and
+  unbounded GUI work.
 
 Use existing execution tracing. Preserve required verification.
 

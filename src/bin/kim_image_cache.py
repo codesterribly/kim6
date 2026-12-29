@@ -74,7 +74,13 @@ class OriginalImageCache:
             raise ValueError("Invalid image cache budget")
 
         self._entries = OrderedDict()
+        self._thumbnails = OrderedDict()
         self._used_bytes = 0
+        self._thumbnail_bytes = 0
+        self._thumb_budget = min(
+            8 * 1024**2,
+            max(1, self.maximum_bytes // 4),
+        )
         self._lock = RLock()
         self._inflight = {}
         self._generation = 0
@@ -82,6 +88,8 @@ class OriginalImageCache:
         self.hits = 0
         self.misses = 0
         self.evictions = 0
+        self.thumbnail_hits = 0
+        self.thumbnail_misses = 0
 
     @property
     def used_bytes(self):
@@ -228,32 +236,101 @@ class OriginalImageCache:
                 return QImage(existing)
 
             if size <= self.maximum_bytes:
-                self._used_bytes, evicted = remember_bounded(
+                # Reclaim derived thumbnails before evicting expensive originals.
+                while (
+                    self._thumbnails
+                    and self._used_bytes + size > self.maximum_bytes
+                ):
+                    self._evict_thumbnail()
+
+                orig_used = self._used_bytes - self._thumbnail_bytes
+                new_orig_used, evicted = remember_bounded(
                     self._entries,
                     key,
                     QImage(image),
                     measure=lambda value: value.sizeInBytes(),
-                    maximum_bytes=self.maximum_bytes,
-                    used_bytes=self._used_bytes,
+                    maximum_bytes=self.maximum_bytes - self._thumbnail_bytes,
+                    used_bytes=orig_used,
                 )
+                self._used_bytes = new_orig_used + self._thumbnail_bytes
                 self.evictions += evicted
                 _trace_count("cache.original.eviction", evicted)
 
         return image
 
-    def thumbnail(self, source, expected, size):
-        """Derive a smaller table thumbnail from the shared original."""
-        image = self.get(source, expected)
+    def _evict_thumbnail(self):
+        _, image = self._thumbnails.popitem(last=False)
+        size = image.sizeInBytes()
+        self._thumbnail_bytes -= size
+        self._used_bytes -= size
 
-        return image.scaled(
-            QSize(size),
+    def thumbnail(self, source, expected, size):
+        """Derive and reuse a bounded table thumbnail from the shared original."""
+        checkpoint()
+        source = Path(source)
+        expected = tuple(expected)
+        target = QSize(size)
+        check_source(source, expected)
+
+        thumb_key = (*self._key(source, expected), target.width(), target.height())
+
+        with self._lock:
+            cached = self._thumbnails.get(thumb_key)
+            if cached is not None:
+                self._thumbnails.move_to_end(thumb_key)
+                self.thumbnail_hits += 1
+                result = QImage(cached)
+            else:
+                result = None
+                generation = self._generation
+
+        if result is not None:
+            check_source(source, expected)
+            return result
+
+        image = self.get(source, expected)
+        scaled = image.scaled(
+            target,
             Qt.KeepAspectRatio,
             Qt.SmoothTransformation,
         )
+        check_source(source, expected)
+
+        scaled_bytes = scaled.sizeInBytes()
+        with self._lock:
+            self.thumbnail_misses += 1
+            if (
+                generation == self._generation
+                and not scaled.isNull()
+                and scaled_bytes <= self._thumb_budget
+                and scaled_bytes <= self.maximum_bytes
+            ):
+                previous = self._thumbnails.pop(thumb_key, None)
+                if previous is not None:
+                    prev_bytes = previous.sizeInBytes()
+                    self._thumbnail_bytes -= prev_bytes
+                    self._used_bytes -= prev_bytes
+
+                self._thumbnails[thumb_key] = QImage(scaled)
+                self._thumbnail_bytes += scaled_bytes
+                self._used_bytes += scaled_bytes
+
+                while (
+                    self._thumbnails
+                    and (
+                        self._thumbnail_bytes > self._thumb_budget
+                        or self._used_bytes > self.maximum_bytes
+                    )
+                ):
+                    self._evict_thumbnail()
+
+        return scaled
 
     def clear(self):
         with self._lock:
             self._generation += 1
             _trace_count("cache.original.invalidation", len(self._entries))
             self._entries.clear()
+            self._thumbnails.clear()
             self._used_bytes = 0
+            self._thumbnail_bytes = 0

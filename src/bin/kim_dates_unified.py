@@ -37,7 +37,8 @@ from kim_ui import (
     CaptureDateInput,
     CaptureDateOptions,
 )
-from kim_preview import qt_classes, verify_plan, approve_reviewed_subset
+from kim_preview import qt_classes, approve_reviewed_subset
+from kim_plan_validation import verify_plan
 
 
 TARGETS = (

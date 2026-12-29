@@ -1468,7 +1468,7 @@ class RotatePreservationBindingTests(unittest.TestCase):
                     entry["warnings"] = list(warnings)
                 return entry
 
-            with patch("kim_preview.verify_entry"):
+            with patch("kim_destination.verify_entry"):
                 # Valid Ready and Partial entries pass
                 verify_reviewed_transform(
                     base_plan,

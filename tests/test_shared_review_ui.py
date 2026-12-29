@@ -326,3 +326,76 @@ class SharedReviewTests(unittest.TestCase):
         style_button(reference, 'cancel', workflow_colors=True)
         self.assertEqual(cancel.icon().pixmap(16, 16).toImage(),
                          reference.icon().pixmap(16, 16).toImage())
+
+
+class AcknowledgedBatchWorkerTests(unittest.TestCase):
+    def test_10000_item_paused_gui_bounds_outstanding_batches_to_one(self):
+        import time
+        from kim_review_ui import AcknowledgedBatchWorker
+
+        app = QApplication.instance() or QApplication([])
+
+        class Producer(AcknowledgedBatchWorker):
+            def run(self):
+                self.emit_batches(range(10000), batch_size=16, flush_interval=0.025)
+
+        worker = Producer()
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.requestInterruption)
+        received = []
+        max_batch = [0]
+
+        def on_batch(batch):
+            received.append(batch)
+            max_batch[0] = max(max_batch[0], len(batch))
+            # Deliberately do NOT acknowledge yet so we verify backpressure.
+
+        worker.batch_ready.connect(on_batch)
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while not received and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        time.sleep(0.08)
+        app.processEvents()
+
+        # Producer must stay blocked after exactly 1 bounded batch.
+        self.assertEqual(len(received), 1)
+        self.assertLessEqual(max_batch[0], 16)
+        # The production cancellation path interrupts an acknowledgment wait.
+        t0 = time.monotonic()
+        worker.requestInterruption()
+        self.assertTrue(worker.wait(2000))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertFalse(worker.isRunning())
+
+    def test_complete_delivery_preserves_order_and_item_count(self):
+        import time
+        from kim_review_ui import AcknowledgedBatchWorker
+
+        app = QApplication.instance() or QApplication([])
+
+        class Producer(AcknowledgedBatchWorker):
+            def run(self):
+                self.emit_batches(range(200), batch_size=16, flush_interval=0.025)
+
+        worker = Producer()
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.requestInterruption)
+        collected = []
+
+        def on_batch(batch):
+            try:
+                collected.extend(batch)
+            finally:
+                worker.acknowledge_batch()
+
+        worker.batch_ready.connect(on_batch)
+        worker.start()
+        deadline = time.monotonic() + 5.0
+        while worker.isRunning() and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        self.assertTrue(worker.wait(2000))
+        app.processEvents()
+        self.assertEqual(collected, list(range(200)))

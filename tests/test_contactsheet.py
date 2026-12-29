@@ -469,3 +469,34 @@ class CreationPreservationClassificationTests(unittest.TestCase):
                 )
             finally:
                 ordered.deleteLater()
+
+
+class CompositionSafetyRegressionTests(unittest.TestCase):
+    def test_render_annotation_preserves_literal_caption_without_mutating_platform_env(self):
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'label.png'
+            env = dict(os.environ, PYTHONPATH=str(root / 'src/bin'), DISPLAY=':0')
+            env.pop('QT_QPA_PLATFORM', None)
+            subprocess.run(
+                [sys.executable, '-c', f"""
+import os
+import kim_composition as kc
+from pathlib import Path
+
+kc.render_annotation(
+    Path({str(output)!r}), Path({str(output)!r}),
+    320, 48, 12, 'white', 'custom', custom='Literal $(echo unsafe) %m'
+)
+assert 'QT_QPA_PLATFORM' not in os.environ, os.environ.get('QT_QPA_PLATFORM')
+data = Path({str(output)!r}).read_bytes()
+assert data.startswith(b'\\x89PNG\\r\\n\\x1a\\n'), len(data)
+"""],
+                env=env, check=True, capture_output=True, text=True, timeout=20,
+            )

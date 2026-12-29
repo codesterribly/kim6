@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 from kim_process import checkpoint, identity, trace_span
-from kim_review_classification import classify_preservation
+from kim_review_classification import verify_reviewed_classification
 
 
 class TargetSnapshot(TypedDict):
@@ -322,15 +322,9 @@ def publish_reviewed_derivative(
         # before the existing atomic no-replace publisher.
         verify_entry(entry)
         if 'preservation_class' in entry:
-            expected_class = classify_preservation(
-                blocked=False,
-                warnings=entry.get('warnings') or (),
+            verify_reviewed_classification(
+                entry['source'], entry['preservation_class'], entry.get('warnings') or [],
             )
-            if entry['preservation_class'] != expected_class:
-                raise ValueError(
-                    'Reviewed preservation class does not match warnings: '
-                    + entry['source']
-                )
 
         validate_workflow_component(target.name)
 

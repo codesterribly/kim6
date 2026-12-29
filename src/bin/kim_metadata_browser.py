@@ -8,6 +8,7 @@ from kim_translation import tr, trn, trc
 _kimng_gui_trace_started = execution_trace_origin()
 
 from kim_dialog_buttons import style_button, style_button_box
+from kim_process import trace_milestone
 
 import json
 import os
@@ -1911,8 +1912,11 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
     def _update_comparison_header(self, panel, path, record=None):
         panel.filename.setText(Path(path).name)
         panel.filename.setToolTip(path)
-        preview = self._preview_for(path) or self.thumbnails.get(path)
+        full_preview = self._preview_for(path)
+        preview = full_preview or self.thumbnails.get(path)
         panel.preview.set_image(preview[0] if preview else QImage())
+        if full_preview is not None:
+            trace_milestone("gui.first_preview_ready")
         if preview is None:
             panel.preview.setText(self._preview_failure(path) or tr('Loading preview…'))
         record = record or self._overview_record(path)
@@ -3000,6 +3004,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if preview is not None:
             self.preview.set_image(preview[0])
             self.preview.setToolTip('')
+            trace_milestone("gui.first_preview_ready")
         elif self._preview_error:
             thumbnail = self.thumbnails.get(path)
             if thumbnail is not None:

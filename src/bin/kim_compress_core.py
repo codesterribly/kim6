@@ -27,7 +27,7 @@ from kim_destination import (
     publish_reviewed_derivative,
     verify_entry,
 )
-from kim_preview import verify_plan
+from kim_plan_validation import verify_plan
 from kim_process import (
     ProcessCancelled,
     check_source,

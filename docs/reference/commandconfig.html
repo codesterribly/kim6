@@ -792,6 +792,12 @@ kim_all videogif --interactive -- VIDEO...</code></pre>
 <h3 id="settings-1"><code>settings</code></h3>
 <pre class="sh"><code>kim_all settings</code></pre>
 <p>Opens the graphical KIMng settings dialog. No selected files are required.</p>
+<h3 id="inspectintegrity"><code>inspectintegrity</code></h3>
+<pre class="sh"><code>kim_all inspectintegrity -- FILE...</code></pre>
+<p>Checks selected image files for format/extension mismatches, header integrity, and structural issues without modifying the source files.</p>
+<h3 id="trace"><code>trace</code></h3>
+<pre class="sh"><code>KIMNG_TRACE=1 kim_all trace COMMAND [OPTIONS] -- FILE...</code></pre>
+<p>Runs a supported KIMng command with execution tracing enabled for that invocation and writes a private report (permissions <code>0700</code>/<code>0600</code>) under <code>${XDG_STATE_HOME:-$HOME/.local/state}/kimng/traces</code>.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <p>If an action fails, check its error message or completion report. Confirm that the source is readable, the destination is writable, and the required ImageMagick coder, FFmpeg encoder, or other dependency is installed.</p>
 <p>When running <code>kim_all</code> directly, inspect the terminal output for diagnostics. Previously completed outputs remain available if a later batch item fails.</p>

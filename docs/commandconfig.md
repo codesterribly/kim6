@@ -1005,6 +1005,22 @@ kim_all settings
 
 Opens the graphical KIMng settings dialog. No selected files are required.
 
+### `inspectintegrity`
+
+```sh
+kim_all inspectintegrity -- FILE...
+```
+
+Checks selected image files for format/extension mismatches, header integrity, and structural issues without modifying the source files.
+
+### `trace`
+
+```sh
+KIMNG_TRACE=1 kim_all trace COMMAND [OPTIONS] -- FILE...
+```
+
+Runs a supported KIMng command with execution tracing enabled for that invocation and writes a private report (permissions `0700`/`0600`) under `${XDG_STATE_HOME:-$HOME/.local/state}/kimng/traces`.
+
 ## Troubleshooting
 
 If an action fails, check its error message or completion report. Confirm that the source is readable, the destination is writable, and the required ImageMagick coder, FFmpeg encoder, or other dependency is installed.

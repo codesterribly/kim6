@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QObject, QEvent, QTimer
 
 from kim_trace import milestone, record_dialog_interval, record_interval
-from PySide6.QtWidgets import QDialog, QWidget
+from PySide6.QtWidgets import QDialog, QMainWindow, QWidget
 
 
 class GuiTraceObserver(QObject):
@@ -31,7 +31,15 @@ class GuiTraceObserver(QObject):
         )
 
         application.installEventFilter(self)
+        application.aboutToQuit.connect(self.flush_open_dialogs)
         self.timer.start()
+
+    def flush_open_dialogs(self):
+        now = time.perf_counter_ns()
+        pending_dialogs = list(self.dialog_open.values())
+        self.dialog_open.clear()
+        for opened in pending_dialogs:
+            record_dialog_interval(opened, now)
 
     def check_event_loop(self):
         now = time.perf_counter_ns()
@@ -55,6 +63,7 @@ class GuiTraceObserver(QObject):
             QEvent.Type.Hide,
             QEvent.Type.Paint,
             QEvent.Type.Destroy,
+            QEvent.Type.EnabledChange,
         ):
             return False
 
@@ -62,11 +71,15 @@ class GuiTraceObserver(QObject):
             return False
 
         if (
-            kind == QEvent.Type.Show
+            kind in (QEvent.Type.Show, QEvent.Type.EnabledChange)
             and watched.property("_kimng_review_apply")
             and watched.isEnabled()
+            and (kind == QEvent.Type.Show or watched.isVisible())
         ):
             milestone("gui.first_review_actionable")
+
+        if kind == QEvent.Type.EnabledChange:
+            return False
 
         if not watched.isWindow():
             return False
@@ -89,7 +102,7 @@ class GuiTraceObserver(QObject):
 
         if kind == QEvent.Type.Show:
             if (
-                isinstance(watched, QDialog)
+                isinstance(watched, (QDialog, QMainWindow))
                 and key not in self.dialog_open
                 and len(self.dialog_open) < 1024
             ):

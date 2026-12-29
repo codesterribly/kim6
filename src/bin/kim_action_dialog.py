@@ -6,18 +6,21 @@ from PySide6.QtCore import Signal
 """Shared action settings and review dialogs."""
 from kim_dialog_buttons import style_button, style_button_box
 import sys
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
-from PySide6.QtCore import QTimer, QThread, Qt, QSize
+from PySide6.QtCore import (
+    QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QThread, QTimer, QSize,
+    Qt,
+)
 from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QFormLayout,QLabel,
     QDialogButtonBox,QComboBox,QSpinBox,QLineEdit,QCheckBox,QPushButton,QFileDialog,QPlainTextEdit,
     QTableWidget,QTableWidgetItem,QHeaderView,QAbstractItemView,QHBoxLayout,QWidget,
-    QGridLayout,QSizePolicy,QToolButton,QStyle)
+    QGridLayout,QSizePolicy,QTableView,QToolButton,QStyle)
 from kim_ui import RotationInput, with_help
-from kim_review_ui import review_buttons, review_title
+from kim_review_ui import review_buttons, review_title, set_review_actionable
 from PySide6.QtGui import QPixmap, QTransform
 from kim_recipe_image import copyright_settings
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QBrush, QIcon, QPalette
 from PySide6.QtWidgets import (
     QButtonGroup, QRadioButton
 )
@@ -392,6 +395,99 @@ class GeometryPlan(QThread):
             self.error = str(exc)
         finally:
             resize_timing("settings geometry worker", started)
+
+
+class CompressionInventoryModel(QAbstractTableModel):
+    """Presentation of Settings inspection outcomes, keyed by source row."""
+
+    headers = ('Image', 'Format', 'Status')
+    thumbnail_limit = 128
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+        self.thumbnails = OrderedDict()
+        self.thumbnail_errors = {}
+        palette = QApplication.palette()
+        self.skipped_text = QBrush(palette.color(QPalette.Disabled, QPalette.Text))
+        self.skipped_background = QBrush(palette.color(QPalette.AlternateBase))
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.headers)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return self.headers[section]
+        return super().headerData(section, orientation, role)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        path, name, fmt, status, explanation = self.rows[index.row()]
+        column = index.column()
+        if role == Qt.DisplayRole:
+            return (name, fmt, status)[column]
+        if role == Qt.UserRole:
+            return path
+        if role == Qt.ToolTipRole:
+            detail = path + '\n' + explanation
+            if column == 0 and path in self.thumbnail_errors:
+                detail += '\nThumbnail unavailable: ' + self.thumbnail_errors[path]
+            return detail
+        if role == Qt.DecorationRole and column == 0:
+            return self.thumbnails.get(index.row())
+        if status == 'Skipped':
+            if role == Qt.ForegroundRole:
+                return self.skipped_text
+            if role == Qt.BackgroundRole:
+                return self.skipped_background
+        return None
+
+    def replace_rows(self, rows):
+        same_sources = len(rows) == len(self.rows) and all(
+            new[0] == old[0] for new, old in zip(rows, self.rows)
+        )
+        if not same_sources:
+            self.beginResetModel()
+        self.rows = rows
+        self.thumbnails.clear()
+        self.thumbnail_errors.clear()
+        if not same_sources:
+            self.endResetModel()
+        elif rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(rows) - 1, 2))
+
+    def update_inspection(self, row, path, fmt, status, explanation):
+        source, name, *_ = self.rows[row]
+        if source != path:
+            return
+        self.rows[row] = (path, name, fmt, status, explanation)
+        self.dataChanged.emit(
+            self.index(row, 0), self.index(row, 2),
+            [Qt.DisplayRole, Qt.ToolTipRole, Qt.ForegroundRole, Qt.BackgroundRole],
+        )
+
+    def apply_thumbnail(self, index, icon=None, error=None):
+        """Return the source of any evicted decoration for scheduler invalidation."""
+        row = index.row()
+        path = self.rows[row][0]
+        if error:
+            self.thumbnail_errors[path] = error
+            self.dataChanged.emit(index, index, [Qt.ToolTipRole])
+            return None
+        if icon is None:
+            return None
+        self.thumbnails[row] = icon
+        self.dataChanged.emit(index, index, [Qt.DecorationRole])
+        if len(self.thumbnails) > self.thumbnail_limit:
+            evicted, _ = self.thumbnails.popitem(last=False)
+            changed = self.index(evicted, 0)
+            self.dataChanged.emit(changed, changed, [Qt.DecorationRole])
+            return self.rows[evicted][0]
+        return None
 
 
 class ActionDialog(QDialog):
@@ -1328,10 +1424,16 @@ class ActionDialog(QDialog):
 
     def setup_image_settings_inventory(self):
         """Build the shared ordinary-action Settings inventory."""
-        self.compress_table=QTableWidget(0,3)
-        self.compress_table.setHorizontalHeaderLabels(
-            ('Image', 'Format', 'Status')
-        )
+        if self.kind == 'compress':
+            self.compress_table = QTableView(self)
+            self.compression_model = CompressionInventoryModel(self.compress_table)
+            self.compression_sort = QSortFilterProxyModel(self.compress_table)
+            self.compression_sort.setSourceModel(self.compression_model)
+            self.compress_table.setModel(self.compression_sort)
+            self.compression_sort.layoutChanged.connect(self.hide_other_compression_formats)
+        else:
+            self.compress_table = QTableWidget(0, 3)
+            self.compress_table.setHorizontalHeaderLabels(CompressionInventoryModel.headers)
         self.compress_table.setEditTriggers(
             QAbstractItemView.NoEditTriggers
         )
@@ -1375,8 +1477,9 @@ class ActionDialog(QDialog):
 
         def _settings_thumb_key(item):
             key = item.data(Qt.UserRole)
-            if not key:
-                key = item.toolTip().splitlines()[0] if item.toolTip() else ""
+            if not key and self.kind == 'convert':
+                tooltip = item.toolTip()
+                key = tooltip.splitlines()[0] if tooltip else ""
             return str(key) if key else None
 
         def _settings_thumb_prepare(filename, _item):
@@ -1398,31 +1501,30 @@ class ActionDialog(QDialog):
         from kim_process import trace_milestone
 
         def _settings_thumb_apply(filename, item, value, error):
+            icon = None
             try:
                 image, expected = value if value is not None else (None, None)
                 if expected is not None:
                     check_source(Path(filename), expected)
                 if image is not None and not image.isNull():
-                    item.setIcon(
-                        review_icon(
-                            image,
-                            self.kind == "compress"
-                            and filename not in self.compress_eligible,
-                        )
+                    excluded = self.kind == 'compress' and item.sibling(item.row(), 2).data() not in (
+                        'Ready', 'Partial',
                     )
+                    icon = review_icon(image, excluded)
                     trace_milestone("gui.first_preview_ready")
-                elif error:
-                    item.setToolTip(
-                        item.toolTip()
-                        + "\nThumbnail unavailable: "
-                        + error
-                    )
             except Exception as exc:
-                item.setToolTip(
-                    item.toolTip()
-                    + "\nThumbnail unavailable: "
-                    + str(exc)
-                )
+                error = str(exc)
+            if self.kind == 'compress':
+                index = self.compression_sort.mapToSource(QModelIndex(item))
+                if not index.isValid() or index.data(Qt.UserRole) != filename:
+                    return False
+                evicted = self.compression_model.apply_thumbnail(index, icon, error)
+                if evicted:
+                    self._compression_thumbnail_scheduler.invalidate((evicted,))
+            elif icon is not None:
+                item.setIcon(icon)
+            elif error:
+                item.setToolTip(item.toolTip() + "\nThumbnail unavailable: " + error)
             return True
 
         self._compression_thumbnail_scheduler = InventoryThumbnailScheduler(
@@ -1432,6 +1534,9 @@ class ActionDialog(QDialog):
             apply_fn=_settings_thumb_apply,
             key_fn=_settings_thumb_key,
             prepare_fn=_settings_thumb_prepare,
+            # Model rows bind only as needed. Use the scheduler's bounded
+            # reference mode to release indexes outside the visible buffer.
+            extra_keys_fn=tuple if self.kind == 'compress' else None,
             is_eligible_fn=lambda: (
                 not self.closing
                 and self.worker is None
@@ -1638,7 +1743,8 @@ class ActionDialog(QDialog):
         self, completed, total, path, record, problem
     ):
         """Display completed source inspection without enabling early Apply."""
-        if self.closing:
+        sender = self.sender()
+        if self.closing or (sender is not None and sender is not self.worker):
             return
 
         self.compression_inspection_progress.setValue(completed)
@@ -1667,24 +1773,9 @@ class ActionDialog(QDialog):
             status = 'Blocked'
             explanation = 'No verified image-format result'
 
-        for column, value in (
-            (1, fmt),
-            (2, status),
-        ):
-            item = self.compress_table.item(row, column)
-
-            if item is not None:
-                item.setText(value)
-                item.setToolTip(path + '\\n' + explanation)
-
-        item = self.compress_table.item(row, 0)
-        if item is not None:
-            item.setToolTip(path + '\\n' + explanation)
-
-        # Update the summary without recomputing the whole
-        # table or changing settings eligibility prematurely.
-        self.set_preview_text('Inspecting selected images…')
-
+        self.compression_model.update_inspection(
+            row, path, fmt, status, explanation
+        )
 
 
     def populate_convert_inventory(self):
@@ -1825,36 +1916,14 @@ class ActionDialog(QDialog):
         table.setUpdatesEnabled(False)
         table.setSortingEnabled(False)
 
-        row_count = len(self.files)
-        previous_rows = table.rowCount()
-        table.setRowCount(row_count)
-
-        problems = getattr(
-            self,
-            'header_errors',
-            {},
-        )
-
+        problems = getattr(self, "header_errors", {})
         inspected = self.worker is None
-
-        table.verticalHeader().setDefaultSectionSize(
-            74 if inspected else 30
-        )
+        table.verticalHeader().setDefaultSectionSize(74 if inspected else 30)
 
         eligible = set(self.compress_eligible)
-        total_counts = {'Ready': 0, 'Partial': 0, 'Blocked': 0, 'Skipped': 0}
+        total_counts = dict.fromkeys(('Ready', 'Partial', 'Blocked', 'Skipped'), 0)
         counts_by_format = {}
-        empty_brush = None
-        skip_fg = None
-        skip_bg = None
-        if previous_rows or row_count:
-            from PySide6.QtGui import QBrush, QPalette
-            from PySide6.QtWidgets import QApplication
-
-            empty_brush = QBrush()
-            palette = QApplication.palette()
-            skip_fg = QBrush(palette.color(QPalette.Disabled, QPalette.Text))
-            skip_bg = QBrush(palette.color(QPalette.AlternateBase))
+        rows = []
 
         import os
         basename = os.path.basename
@@ -1912,60 +1981,14 @@ class ActionDialog(QDialog):
                         counts_by_format[fmt] = bucket
                     bucket[status] += 1
 
-                values = (
-                    basename(path),
-                    fmt,
-                    status,
-                )
-                tooltip = path + '\\n' + explanation
-                skipped = status == 'Skipped'
-                fg = skip_fg if skipped else empty_brush
-                bg = skip_bg if skipped else empty_brush
+                rows.append((path, basename(path), fmt, status, explanation))
 
-                for column, value in enumerate(values):
-                    item = table.item(index, column)
-
-                    if item is None:
-                        item = QTableWidgetItem(value)
-                        item.setData(Qt.UserRole, path)
-                        item.setToolTip(tooltip)
-                        if skipped:
-                            item.setForeground(fg)
-                            item.setBackground(bg)
-                        table.setItem(index, column, item)
-                    else:
-                        if item.text() != value:
-                            item.setText(value)
-                        prev_path = item.data(Qt.UserRole)
-                        if prev_path != path:
-                            item.setData(Qt.UserRole, path)
-                            # Never retain an icon belonging to a previous row.
-                            if column == 0:
-                                item.setIcon(QIcon())
-                        elif column == 0 and not item.icon().isNull():
-                            item.setIcon(QIcon())
-                        if item.toolTip() != tooltip:
-                            item.setToolTip(tooltip)
-                        if item.foreground() != fg:
-                            item.setForeground(fg)
-                        if item.background() != bg:
-                            item.setBackground(bg)
-
-                    if column == 0:
-                        self._compression_thumbnail_scheduler.bind_item(path, item)
-
+            self.compression_model.replace_rows(rows)
             self._compression_total_counts = total_counts
             self._compression_counts_by_format = counts_by_format
-            self._compression_has_hidden_rows = any(
-                table.isRowHidden(row) for row in range(table.rowCount())
-            )
-
             table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
-            table.setSortingEnabled(
-                inspected and self.kind == 'compress'
-            )
-
-            if inspected and self.kind == 'compress':
+            table.setSortingEnabled(inspected)
+            if inspected:
                 self.filter_compression_inventory()
         finally:
             table.setUpdatesEnabled(True)
@@ -2025,35 +2048,7 @@ class ActionDialog(QDialog):
 
         selected = self.compression_type.currentData()
         show_all = selected in (None, 'ALL')
-        table = self.compress_table
-        has_hidden = getattr(self, '_compression_has_hidden_rows', False)
-
-        # Fast-path O(1): when unfiltered and no rows are hidden, avoid
-        # scanning the full table on every population or redundant refresh.
-        if not (show_all and not has_hidden):
-            any_hidden = False
-            was_enabled = table.updatesEnabled()
-            table.setUpdatesEnabled(False)
-            try:
-                headers = self.headers
-                for row in range(table.rowCount()):
-                    item = table.item(row, 0)
-                    if item is None:
-                        continue
-                    path = item.data(Qt.UserRole)
-                    record = headers.get(path)
-                    hide = not (
-                        show_all
-                        or (record is not None and record[2] == selected)
-                    )
-                    if hide:
-                        any_hidden = True
-                    if table.isRowHidden(row) != hide:
-                        table.setRowHidden(row, hide)
-            finally:
-                self._compression_has_hidden_rows = any_hidden
-                if was_enabled:
-                    table.setUpdatesEnabled(True)
+        self.hide_other_compression_formats()
 
         self.form.setRowVisible(
             self.compression_stack,
@@ -2062,6 +2057,36 @@ class ActionDialog(QDialog):
 
         self.update_compression_tab_summary()
 
+
+
+    def hide_other_compression_formats(self, *_):
+        """Retain selection on hidden rows, including across repeated tab changes."""
+        if self.worker is not None or self.closing:
+            return
+        selected = self.compression_type.currentData()
+        show_all = selected in (None, 'ALL')
+        if show_all and not getattr(self, '_compression_has_hidden_rows', False):
+            return
+
+        table = self.compress_table
+        proxy = self.compression_sort
+        rows = self.compression_model.rows
+        sorted_rows = proxy.sortColumn() >= 0
+        updates_enabled = table.updatesEnabled()
+        table.setUpdatesEnabled(False)
+        try:
+            has_hidden = False
+            for row in range(len(rows)):
+                source_row = row
+                if sorted_rows and not show_all:
+                    source_row = proxy.mapToSource(proxy.index(row, 1)).row()
+                hide = not show_all and rows[source_row][2] != selected
+                if table.isRowHidden(row) != hide:
+                    table.setRowHidden(row, hide)
+                has_hidden |= hide
+            self._compression_has_hidden_rows = has_hidden
+        finally:
+            table.setUpdatesEnabled(updates_enabled)
 
 
     def update_compression_tab_summary(self):
@@ -2074,44 +2099,16 @@ class ActionDialog(QDialog):
             return
 
         selected = self.compression_type.currentData()
-        total_counts = getattr(self, '_compression_total_counts', None)
-        by_format = getattr(self, '_compression_counts_by_format', None)
-
-        if total_counts is not None and by_format is not None:
-            if selected in (None, 'ALL'):
-                counts = total_counts
-            else:
-                counts = by_format.get(
-                    selected,
-                    {'Ready': 0, 'Partial': 0, 'Blocked': 0, 'Skipped': 0},
-                )
+        if selected in (None, 'ALL'):
+            counts = getattr(self, '_compression_total_counts', {})
         else:
-            counts = {
-                'Ready': 0,
-                'Partial': 0,
-                'Blocked': 0,
-                'Skipped': 0,
-            }
+            counts = getattr(self, '_compression_counts_by_format', {}).get(selected, {})
 
-            for row in range(self.compress_table.rowCount()):
-                if self.compress_table.isRowHidden(row):
-                    continue
-
-                item = self.compress_table.item(row, 2)
-
-                if item is not None and item.text() in counts:
-                    counts[item.text()] += 1
-
-        parts = [f"{counts['Ready']} Ready"]
-
-        if counts['Partial']:
-            parts.append(f"{counts['Partial']} Partial")
-
-        if counts['Blocked']:
-            parts.append(f"{counts['Blocked']} blocked")
-
-        if counts['Skipped']:
-            parts.append(f"{counts['Skipped']} skipped")
+        parts = [f"{counts.get('Ready', 0)} Ready"]
+        for state in ('Partial', 'Blocked', 'Skipped'):
+            if count := counts.get(state, 0):
+                label = state if state == 'Partial' else state.lower()
+                parts.append(f'{count} {label}')
 
         self.set_preview_text('; '.join(parts) + '.')
 
@@ -2779,11 +2776,14 @@ class ActionDialog(QDialog):
                     self._counted_headers = self.headers
                     self._compression_counts = dict.fromkeys(SUPPORTED_FORMATS, 0)
                     self.compress_eligible = []
+                    self._compression_partial_count = 0
                     for path in self.files:
                         record = self.headers.get(path)
                         if path not in problems and record and record[2] in self._compression_counts:
                             self.compress_eligible.append(path)
                             self._compression_counts[record[2]] += 1
+                            if self.header_fallback_warnings.get(path):
+                                self._compression_partial_count += 1
                     self._filtered_codec = None
                 counts = self._compression_counts
                 has_eligible = bool(self.compress_eligible)
@@ -2876,7 +2876,7 @@ class ActionDialog(QDialog):
                     raise ValueError(summary)
                 blocked_count = len(problems)
                 skipped_count = len(self.files) - len(self.compress_eligible) - blocked_count
-                partial = sum(bool(self.header_fallback_warnings.get(path)) for path in self.compress_eligible)
+                partial = self._compression_partial_count
                 parts = [f'{len(self.compress_eligible) - partial} Ready']
                 if partial:
                     parts.append(f'{partial} Partial')
@@ -3015,7 +3015,8 @@ class ActionDialog(QDialog):
                 self.start_rename_plan()
                 return
 
-            from kim_preview import confirm_frozen_review, verify_plan
+            from kim_preview import confirm_frozen_review
+            from kim_plan_validation import verify_plan
 
             def revalidate():
                 current = self.verify_rename_review()
@@ -3814,9 +3815,8 @@ class RotateReviewDialog(QDialog):
             back=lambda: self.done(131),
         )
 
-        self.apply_button.setEnabled(
-            self.plan is not None
-            and actionable_count > 0
+        set_review_actionable(
+            self.apply_button, self.plan is not None and actionable_count > 0
         )
 
         outer.addLayout(buttons)
@@ -3839,7 +3839,7 @@ class RotateReviewDialog(QDialog):
                 return False
             self.destination_controls.set_current(directory)
             self.destination_dirty = False
-            self.apply_button.setEnabled(bool(self.plan.get('entries')))
+            set_review_actionable(self.apply_button, bool(self.plan.get('entries')))
             return True
 
         self.destination_dirty = True
@@ -5010,7 +5010,7 @@ def resize_output_review(
     )
 
     apply_button.setText("Apply")
-    apply_button.setEnabled(can_apply())
+    set_review_actionable(apply_button, can_apply())
     layout.addLayout(buttons)
 
     def submit_destination(proposed):
@@ -5047,7 +5047,7 @@ def resize_output_review(
                 return False
 
             destination_controls.set_current(proposed)
-            apply_button.setEnabled(can_apply())
+            set_review_actionable(apply_button, can_apply())
             return True
 
         apply_button.setEnabled(False)
@@ -5107,7 +5107,7 @@ def resize_output_review(
         details.setPlainText(grouped_resize_details(displayed_records))
 
         table._adaptive_columns.fit()
-        apply_button.setEnabled(can_apply())
+        set_review_actionable(apply_button, can_apply())
         return True
 
     if policy == "create":
@@ -5280,7 +5280,7 @@ def resize_output_review(
         inspection_complete = True
 
         destination_controls.setEnabled(True)
-        apply_button.setEnabled(can_apply())
+        set_review_actionable(apply_button, can_apply())
 
         table._adaptive_columns.fit()
         fit_review_rows(table)
@@ -5640,8 +5640,10 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             'config': config,
         }
 
-        review = PreviewDialog(spec)
-        review._original_cache = settings.compression_original_cache
+        review = PreviewDialog(
+            spec,
+            original_cache=settings.compression_original_cache,
+        )
 
         # Carry source disclosures and the latest settings-specific
         # inspection into the next review.

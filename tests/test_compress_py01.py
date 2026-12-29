@@ -1019,7 +1019,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
         if shutil.which("exiftool") is None:
             self.skipTest("exiftool required for ActionDialog inspection")
         from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QApplication, QPushButton, QTableWidget
+        from PySide6.QtWidgets import QApplication, QPushButton
         from kim_action_dialog import ActionDialog
 
         _app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -1032,10 +1032,10 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
                 if dialog.worker is not None:
                     QTimer.singleShot(15, _poll)
                     return
-                table = dialog.findChild(QTableWidget)
+                model = dialog.compress_table.model()
                 rows = [
-                    [table.item(r, c).text() for c in range(table.columnCount())]
-                    for r in range(table.rowCount())
+                    [model.index(r, c).data() for c in range(model.columnCount())]
+                    for r in range(model.rowCount())
                 ]
                 review_btn = next(
                     w for w in dialog.findChildren(QPushButton)
@@ -1048,8 +1048,13 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
                 captured["errors"] = dict(getattr(dialog, "header_errors", {}))
                 dialog.reject()
 
+            deadline = QTimer(dialog)
+            deadline.setSingleShot(True)
+            deadline.timeout.connect(dialog.reject)
+            deadline.start(5000)
             QTimer.singleShot(0, _poll)
             dialog.exec()
+            self.assertIn('rows', captured, 'Settings inspection did not settle')
             return captured
 
         with tempfile.TemporaryDirectory() as td:

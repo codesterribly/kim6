@@ -20,7 +20,7 @@ import stat
 import subprocess
 import sys
 
-from kim_process import open_inspection_fd, run_process
+from kim_process import open_inspection_fd, run_process, trace_phase_scope
 
 CAPTURE = ('ExifIFD:DateTimeOriginal', 'XMP-exif:DateTimeOriginal',
            'XMP-photoshop:DateCreated', 'ExifIFD:CreateDate', 'XMP-xmp:CreateDate')
@@ -80,14 +80,15 @@ def read_tag_response(
         if expected is not None and before != tuple(expected):
             raise ValueError("Source changed since inspection")
 
-        result = run_process(
-            ["exiftool", "-json", groups, "-a"]
-            + (["-n"] if numeric else [])
-            + ["-" + tag for tag in tags]
-            + ["-"],
-            stdin=fd,
-            timeout=timeout,
-        )
+        with trace_phase_scope("inspection", default_only=True):
+            result = run_process(
+                ["exiftool", "-json", groups, "-a"]
+                + (["-n"] if numeric else [])
+                + ["-" + tag for tag in tags]
+                + ["-"],
+                stdin=fd,
+                timeout=timeout,
+            )
 
         rows = json.loads(result.stdout)
 

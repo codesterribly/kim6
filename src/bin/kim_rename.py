@@ -111,7 +111,8 @@ def preset_config(args):
 def run(args):
     from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
     from kim_filename_execution import run_interactive_copies
-    from kim_preview import absolute, identity, qt_classes, verify_plan
+    from kim_preview import absolute, identity, qt_classes
+    from kim_plan_validation import verify_plan
 
     from kim_selection import selected_images
     args.files = selected_images(args.files)

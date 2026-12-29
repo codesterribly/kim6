@@ -183,6 +183,7 @@ _stage_totals = {}
 _span_totals = {}
 _counters = {}
 _milestones = set()
+_milestone_times = {}
 _process_spans = []
 _dialog_spans = []
 _work_spans = []
@@ -204,6 +205,12 @@ _ALL_PHASES = (
     "publication",
     "cleanup",
 )
+
+_POINT_MILESTONES = frozenset({
+    "cancel.requested",
+    "gui.first_review_actionable",
+    "gui.first_preview_ready",
+})
 
 _PHASE_BY_SPAN = {
     "startup.dispatch_to_handoff": "dispatch",
@@ -487,11 +494,13 @@ def milestone(name):
     """Record the first actual readiness transition for this invocation."""
     if not ENABLED or name not in _SPANS:
         return
+    now = time.perf_counter_ns()
     with _lock:
         if name in _milestones:
             return
         _milestones.add(name)
-    _finish_span(name, _activation_ns, "completed")
+        _milestone_times[name] = now
+    _finish_span(name, _activation_ns, "completed", ended=now)
 
 
 def _record_phase(phase, started, ended):
@@ -506,12 +515,15 @@ def _record_phase(phase, started, ended):
 class phase_scope:
     """Attribute nested work and subprocesses to an allowlisted phase."""
 
-    def __init__(self, phase):
+    def __init__(self, phase, *, default_only=False):
         self._phase = phase if ENABLED and phase in _ALL_PHASES else None
+        self._default_only = default_only
         self._token = None
 
     def __enter__(self):
-        if self._phase is not None:
+        if self._phase is not None and (
+            not self._default_only or _phase.get() == "unclassified"
+        ):
             self._token = _phase.set(self._phase)
         return self
 
@@ -612,10 +624,15 @@ def _finish_span(name, started, outcome, ended=None, *, detail=True):
             total + duration,
             max(maximum, duration),
         )
-        if phase != "unclassified":
+        if (
+            phase != "unclassified"
+            and name not in _POINT_MILESTONES
+            and name != "gui.dialog_lifetime"
+        ):
             _record_phase(phase, started, ended)
         if (
-            not name.startswith("gui.")
+            name not in _POINT_MILESTONES
+            and not name.startswith("gui.")
             and not name.startswith("startup.")
             and len(_work_spans) < MAX_EVENTS
         ):
@@ -917,7 +934,7 @@ def _build_bottleneck_summary(aggregates, spans, phases, dropped):
             "maximum_seconds": row["maximum_seconds"],
         })
     for row in spans:
-        if row["name"] == "gui.dialog_lifetime":
+        if row["name"] in _POINT_MILESTONES or row["name"] == "gui.dialog_lifetime":
             continue
         operations.append({
             "kind": "span",
@@ -1015,7 +1032,28 @@ def snapshot():
             "dialog_lifetime_seconds": dialog_wall_ns / 1e9,
             "active_work_during_dialogs_seconds": dialog_work_ns / 1e9,
             "idle_wait_seconds": dialog_idle_ns / 1e9,
+            "uninstrumented_dialog_seconds": dialog_idle_ns / 1e9,
         }
+        review_timing = None
+        actionable_ns = _milestone_times.get("gui.first_review_actionable")
+        if actionable_ns is not None:
+            window = [(_activation_ns, max(_activation_ns, actionable_ns))]
+            elapsed_to_actionable_ns = max(0, actionable_ns - _activation_ns)
+            active_pre_ns = _intersect_duration_ns(window, work_merged)
+            review_phase_merged = _merge_intervals(
+                _phase_spans.get("review_readiness", ())
+            )
+            review_prep_ns = _intersect_duration_ns(window, review_phase_merged)
+            pre_dialog_ns = _intersect_duration_ns(window, dialog_merged)
+            review_timing = {
+                "activation_to_first_actionable_seconds": elapsed_to_actionable_ns / 1e9,
+                "active_work_before_actionable_seconds": active_pre_ns / 1e9,
+                "review_preparation_work_seconds": review_prep_ns / 1e9,
+                "pre_review_dialog_seconds": pre_dialog_ns / 1e9,
+                "uninstrumented_pre_review_seconds": max(
+                    0, elapsed_to_actionable_ns - active_pre_ns
+                ) / 1e9,
+            }
         phases = []
         for phase in _ALL_PHASES:
             if phase not in _phase_totals:
@@ -1079,6 +1117,7 @@ def snapshot():
         "subprocess_cumulative_seconds": cumulative_seconds,
         "subprocess_overlapped": cumulative_seconds > (process_wall_ns / 1e9) + 0.001,
         "dialog_activity": dialog_activity,
+        "review_timing": review_timing,
         "phases": phases,
         "bottlenecks": bottlenecks,
         "aggregates": aggregates,
@@ -1147,10 +1186,26 @@ def summary(document):
 
     dialog = document.get("dialog_activity") or {}
     if dialog.get("dialog_lifetime_seconds", 0.0) > 0:
+        uninstrumented = dialog.get(
+            "uninstrumented_dialog_seconds",
+            dialog.get("idle_wait_seconds", 0.0),
+        )
         lines.append(
             f"Dialog lifetime (merged): {dialog['dialog_lifetime_seconds']:.3f} s "
             f"(active work inside dialogs: {dialog['active_work_during_dialogs_seconds']:.3f} s, "
-            f"idle/actionable wait: {dialog['idle_wait_seconds']:.3f} s)"
+            f"uninstrumented dialog time: {uninstrumented:.3f} s; "
+            "not exclusively user decision time)"
+        )
+
+    review_timing = document.get("review_timing")
+    if review_timing:
+        lines.append(
+            "Review readiness timing: "
+            f"activation to first actionable {review_timing['activation_to_first_actionable_seconds']:.3f} s "
+            f"(active work before actionable: {review_timing['active_work_before_actionable_seconds']:.3f} s, "
+            f"review preparation phase work: {review_timing['review_preparation_work_seconds']:.3f} s, "
+            f"dialog dwell before actionable: {review_timing['pre_review_dialog_seconds']:.3f} s, "
+            f"uninstrumented pre-review time: {review_timing['uninstrumented_pre_review_seconds']:.3f} s)"
         )
 
     phases = document.get("phases") or []

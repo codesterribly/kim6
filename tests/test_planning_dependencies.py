@@ -21,9 +21,14 @@ class PlanningDependencyTests(unittest.TestCase):
 
     def test_review_guards_import_without_encoding(self):
         self.assert_imports_without(
-            "from kim_preview import verify_plan",
-            "kim_image_encoding", "PySide6",
+            "from kim_plan_validation import verify_plan",
+            "kim_preview", "kim_image_encoding", "PySide6",
         )
+
+    def test_reviewed_executors_import_without_preview(self):
+        for module in ("kim_metadata_execution", "kim_date_execution", "kim_compress_core"):
+            with self.subTest(module=module):
+                self.assert_imports_without(f"import {module}", "kim_preview", "PySide6")
 
     def test_shared_video_process_imports_without_preview(self):
         self.assert_imports_without(

@@ -494,5 +494,91 @@ class FrameInspectionCacheTests(unittest.TestCase):
         self.assertEqual(cache.total_frames, 0)
 
 
+class SharedHeaderObservationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_multiframe_header_projections_match_decoder_delimiters(self):
+        import os
+        import subprocess
+        from kim_process import open_inspection_fd
+
+        fixture = self.root / "two.gif"
+        subprocess.run(
+            ["magick", "-size", "12x8", "xc:red", "xc:blue", str(fixture)],
+            check=True, capture_output=True,
+        )
+        fd = open_inspection_fd(fixture)
+        try:
+            for fields in ("%m %w %h", "%z|%[channels]", "%[colorspace]", "%m|%w|%h\n"):
+                with self.subTest(fields=fields):
+                    exact = encoding._decode_image_descriptor(fd, fields=fields)
+                    cached = encoding.inspect_image_descriptor(fd, fields=fields)
+                    self.assertEqual((cached.returncode, cached.stdout, cached.stderr),
+                                     (exact.returncode, exact.stdout, exact.stderr))
+        finally:
+            os.close(fd)
+
+    def test_expanded_projections_share_single_header_read_and_bypass_full_decode(self):
+        import os
+        from kim_process import open_inspection_fd
+
+        source = _create_image(self.root / "shared.jpg", "32x24")
+        queries = (
+            "%m|%w|%h\n",
+            "%m %w %h",
+            "%z|%[channels]|%[colorspace]\n",
+            "%z|%[channels]",
+            "%[colorspace]",
+            "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]\n",
+            "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]|%[channels]\n",
+        )
+        real_decode = encoding._decode_image_descriptor
+        calls = []
+
+        def spy_decode(fd, **kwargs):
+            calls.append((bool(kwargs.get("full_decode")), kwargs.get("fields")))
+            return real_decode(fd, **kwargs)
+
+        with encoding._IMAGE_OBSERVATION_LOCK:
+            encoding._IMAGE_OBSERVATIONS.clear()
+
+        with patch.object(encoding, "_decode_image_descriptor", side_effect=spy_decode):
+            fd = open_inspection_fd(source)
+            try:
+                results = {
+                    q: encoding.inspect_image_descriptor(fd, fields=q).stdout.decode("ascii")
+                    for q in queries
+                }
+                # full_decode=True must NEVER be satisfied by a header-only observation.
+                full_res = encoding.inspect_image_descriptor(
+                    fd, fields="%m|%w|%h\n", full_decode=True
+                )
+                self.assertEqual(full_res.returncode, 0)
+            finally:
+                os.close(fd)
+
+        self.assertEqual(len(calls), 2, calls)
+        self.assertFalse(calls[0][0])
+        self.assertTrue(calls[1][0])
+        self.assertEqual(results["%m|%w|%h\n"], "JPEG|32|24\n")
+        self.assertEqual(results["%m %w %h"], "JPEG 32 24")
+        self.assertEqual(results["%[colorspace]"], "sRGB")
+        self.assertTrue(results["%z|%[channels]|%[colorspace]\n"].startswith("8|"))
+
+        # Source replacement must invalidate the identity-bound entry.
+        _create_image(source, "48x16")
+        with patch.object(encoding, "_decode_image_descriptor", side_effect=spy_decode):
+            fd = open_inspection_fd(source)
+            try:
+                replaced = encoding.inspect_image_descriptor(fd, fields="%m|%w|%h\n")
+            finally:
+                os.close(fd)
+        self.assertEqual(replaced.stdout.decode("ascii"), "JPEG|48|16\n")
+        self.assertEqual(len(calls), 3, calls)
+
+
 if __name__ == "__main__":
     unittest.main()

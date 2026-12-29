@@ -214,7 +214,7 @@ class CreationInventoryTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         from kim_create_dialog import ImageSourceInspector
 
-        worker = ImageSourceInspector([str(i) for i in range(1000)], None, "animation")
+        worker = ImageSourceInspector([str(i) for i in range(10000)], None, "animation")
         worker.inspect_one = lambda path: (path, "Ready", "", None)
         delivered = []
         first = Event()
@@ -235,7 +235,10 @@ class CreationInventoryTests(unittest.TestCase):
         finally:
             before = time.monotonic()
             worker.requestInterruption()
-            self.assertTrue(worker.wait(1000))
+            settled = worker.wait(1000)
+            if not settled:
+                worker.wait()
+            self.assertTrue(settled)
         self.assertLess(time.monotonic() - before, 0.5)
 
     def test_pending_inspection_cannot_update_a_readmitted_path(self):

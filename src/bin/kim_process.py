@@ -38,6 +38,7 @@ if _TRACE_ENABLED:
         count_event as trace_count,
         milestone as trace_milestone,
         record_interval as trace_interval,
+        phase_scope as trace_phase_scope,
     )
     trace_clock = time.perf_counter_ns
 else:
@@ -55,6 +56,9 @@ else:
 
     def trace_interval(name, started, *, detail=True):
         pass
+
+    def trace_phase_scope(phase, *, default_only=False):
+        return contextlib.nullcontext()
 
 
 def _trace_owned_process(function):
@@ -295,10 +299,11 @@ def _djxl_thread_option_supported(executable, identity):
     key = (executable, identity)
 
     def probe():
-        result = run_process(
-            [executable, "-v", "-v", "--help"],
-            timeout=15,
-        )
+        with trace_phase_scope("admission", default_only=True):
+            result = run_process(
+                [executable, "-v", "-v", "--help"],
+                timeout=15,
+            )
         if result.returncode != 0:
             raise ValueError("djxl capability probe failed")
         output = result.stdout + result.stderr

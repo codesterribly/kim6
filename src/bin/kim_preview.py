@@ -13,10 +13,8 @@ from pathlib import Path
 import re
 from functools import lru_cache
 import sys
-from typing import Any, Literal, TypedDict
 from kim_review_classification import BLOCKED, FULL, PARTIAL, classify_preservation
 from kim_destination import (
-    DestinationEntry,
     DestinationReservations,
     absolute,
     allocate,
@@ -26,12 +24,15 @@ from kim_destination import (
     physical_target_key,
     split_name,
     target_snapshot,
-    verify_entry,
+)
+from kim_plan_validation import (
+    BasePlanEntry, ReviewPlan, preservation_approval_digest,
+    verify_plan as _verify_plan,
 )
 from kim_process import (
     PNG_SIGNATURE, checkpoint, identity, inspection_context, inspection_path,
     is_psd_header, png_review_features, run_process, webp_review_features,
-    trace_clock, trace_count, trace_interval, trace_milestone, trace_span,
+    trace_clock, trace_count, trace_interval, trace_milestone, trace_phase_scope, trace_span,
 )
 
 
@@ -82,47 +83,6 @@ def field(data, tag):
     if len(values) > 1:
         raise ValueError('Ambiguous embedded metadata field: ' + tag)
     return text(values[0]) if values else ''
-
-
-class BasePlanEntry(DestinationEntry, total=False):
-    """Shared planning entry dictionary; workflows extend with operation fields."""
-
-    rows: list[Any]
-    args: list[str]
-    metadata_format: str
-    skip_reason: str
-    preservation_class: Literal["Ready", "Partial", "Blocked"]
-    preservation: dict[str, Any]
-    action: str
-    method: Literal["lossless", "preserved", "reencode"]
-    method_summary: str
-    method_reason: str
-    exif_orientation: Any
-    atime_ns: int
-    preview_source: dict[str, Any]
-
-
-class ExcludedPlanEntry(TypedDict, total=False):
-    """Excluded, skipped, or blocked source recorded alongside active entries."""
-
-    source: str
-    identity: list[int]
-    status: Literal["skip", "error"]
-    reason: str
-    collision_skip: bool
-
-
-class ReviewPlan(TypedDict, total=False):
-    """Invocation-private plan dictionary shared by verification and execution."""
-
-    operation: str
-    policy: Literal["create", "overwrite"]
-    total: int
-    config: dict[str, Any]
-    entries: list[BasePlanEntry]
-    excluded_entries: list[ExcludedPlanEntry]
-    destination: str
-    preservation_digest: str
 
 
 def finish_entry(entry: BasePlanEntry, target: str, policy: str) -> None:
@@ -1723,7 +1683,8 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
                                 for tag in ('DateTimeOriginal','CreateDate','ModifyDate'):
                                     with os.fdopen(os.dup(fd),'rb') as stream:
                                         stream.seek(0)
-                                        result=run_process(['exiftool','-s3','-'+tag,'-d',DATE_FORMATS[config['value']],'--','-'],text=True,stdin=stream)
+                                        with trace_phase_scope("inspection", default_only=True):
+                                            result=run_process(['exiftool','-s3','-'+tag,'-d',DATE_FORMATS[config['value']],'--','-'],text=True,stdin=stream)
                                     if result.returncode or result.stderr.strip():
                                         raise ValueError('Could not inspect the embedded date for Rename.')
                                     if result.stdout.strip(): value=result.stdout.strip(); used=tag; break
@@ -1859,111 +1820,6 @@ def build_plan(operation,policy,files,config=None,seeds=None,progress=lambda *_:
         if inspection_pool is not None:
             inspection_pool.close()
         trace_interval("review.convert.settings_replan", replan_started, detail=False)
-
-
-def verify_dependencies(plan: ReviewPlan) -> None:
-    config = plan.get('config') or {}
-
-    if config.get('kind') in (
-        'reference-to-exif',
-        'reference-to-file',
-    ):
-        reference = config.get('reference_path')
-
-        if (
-            not reference
-            or not os.path.isabs(reference)
-            or os.path.islink(reference)
-        ):
-            raise ValueError(
-                'Reference must be a regular local image file.'
-            )
-
-        selected = {
-            entry['source'] for entry in plan['entries']
-        }
-
-        if reference not in selected and any(
-            entry.get('target') == reference
-            for entry in plan['entries']
-        ):
-            raise ValueError(
-                'A separate reference cannot be an output target.'
-            )
-
-        if identity(reference) != config.get('reference_identity'):
-            raise ValueError(
-                'Reference image changed after preview. '
-                'Review again.'
-            )
-
-    if plan.get('operation') == 'location':
-        from kim_location import verify_dependencies as verify_location
-        verify_location(plan)
-
-
-class PreservationDigestRecord(TypedDict):
-    """Canonical per-entry preservation fields bound into approval digests."""
-
-    source: str | None
-    preservation_class: str | None
-    warnings: list[str]
-
-
-def _preservation_approval_digest(plan: ReviewPlan) -> str:
-    """Hash reviewed preservation classifications and warning disclosures."""
-    import hashlib
-
-    frozen: list[PreservationDigestRecord] = [
-        {
-            'source': entry.get('source'),
-            'preservation_class': entry.get('preservation_class'),
-            'warnings': list(entry.get('warnings') or ()),
-        }
-        for entry in plan.get('entries', ())
-    ]
-    return hashlib.sha256(
-        json.dumps(frozen, sort_keys=True).encode('utf-8')
-    ).hexdigest()
-
-
-@trace_span("review.validation", detail=False)
-def verify_plan(plan: ReviewPlan) -> None:
-    if not plan['entries']: raise ValueError('No selected images.')
-    verify_dependencies(plan)
-    if 'preservation_digest' in plan:
-        if plan['preservation_digest'] != _preservation_approval_digest(plan):
-            raise ValueError(
-                'Approved preservation disclosures or classification changed; '
-                'review a fresh plan.'
-            )
-    for entry in plan['entries']:
-        if (
-            plan.get('operation') == 'compress'
-            and entry.get('status') == 'skip'
-        ):
-            if (
-                plan.get('config', {}).get('collision_policy') != 'skip'
-                or entry.get('target')
-                or 'publication' in entry
-                or 'destination' in entry
-                or not entry.get('skip_reason')
-                or identity(entry['source']) != entry.get('identity')
-            ):
-                raise ValueError('Invalid skipped Compression entry.')
-            continue
-
-        verify_entry(entry)
-        if 'preservation_class' in entry:
-            expected_class = classify_preservation(
-                blocked=False,
-                warnings=entry.get('warnings') or (),
-            )
-            if entry['preservation_class'] != expected_class:
-                raise ValueError(
-                    'Reviewed preservation class does not match warnings: '
-                    + entry['source']
-                )
 
 
 class FrameInspectionCache:
@@ -2337,8 +2193,8 @@ def classified_approval_plan(
     if not plan['entries']:
         raise ValueError('No actionable changes to approve.')
 
-    plan['preservation_digest'] = _preservation_approval_digest(plan)
-    verify_plan(plan)
+    plan['preservation_digest'] = preservation_approval_digest(plan)
+    _verify_plan(plan)
     return plan
 
 
@@ -2502,8 +2358,8 @@ def approve_reviewed_subset(plan, operation, policy, config, sources, excluded, 
                 raise ValueError('The output is outside the reviewed destination.')
     approved = dict(plan, entries=[entry for entry in plan['entries'] if entry['status'] != 'error'],
                     excluded_entries=blocked)
-    approved['preservation_digest'] = _preservation_approval_digest(approved)
-    verify_plan(approved)
+    approved['preservation_digest'] = preservation_approval_digest(approved)
+    _verify_plan(approved)
     return approved
 
 
@@ -2577,13 +2433,13 @@ def convert_approval_plan(plan):
 
         targets.add(target_key)
 
-    approved['preservation_digest'] = _preservation_approval_digest(approved)
-    verify_plan(approved)
+    approved['preservation_digest'] = preservation_approval_digest(approved)
+    _verify_plan(approved)
     return approved
 
 
 def save_plan(path,plan):
-    verify_plan(plan); Path(path).write_text(json.dumps(plan,ensure_ascii=True))
+    _verify_plan(plan); Path(path).write_text(json.dumps(plan,ensure_ascii=True))
 
 
 # Lazy Qt imports keep publication guards usable without constructing a GUI.
@@ -2657,7 +2513,7 @@ def review_icon(image, skipped):
 
 def fit_review_table(table, maximum_rows=6):
     """Fit small selections, scroll larger selections."""
-    count = min(table.rowCount(), maximum_rows)
+    count = min(table.model().rowCount(), maximum_rows)
 
     height = (
         table.horizontalHeader().height()
@@ -2980,7 +2836,7 @@ def qt_classes():
                                save_review_columns)
 
     class PreviewView(QWidget):
-        def __init__(self,parent=None):
+        def __init__(self, parent=None, *, original_cache=None):
             super().__init__(parent); layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
             self.summary=QLabel('Inspecting selected images…'); self.summary.setTextFormat(Qt.PlainText); self.summary.setWordWrap(True); layout.addWidget(self.summary)
             self.recipe_summary = RecipeReviewSummary(self)
@@ -3058,7 +2914,10 @@ def qt_classes():
             from kim_image_cache import OriginalImageCache
             from kim_review_ui import InventoryThumbnailScheduler
 
-            self._original_cache = OriginalImageCache()
+            self._original_cache = (
+                original_cache if original_cache is not None
+                else OriginalImageCache()
+            )
             self._thumbnail_source_role = Qt.UserRole + 3
 
             def _render_review_thumbnail(path, _payload):
@@ -4775,7 +4634,7 @@ def qt_classes():
                 self.error=str(exc)
 
     class PreviewDialog(QDialog):
-        def __init__(self, spec, parent=None):
+        def __init__(self, spec, parent=None, *, original_cache=None):
             super().__init__(parent)
 
             self.spec = spec = copy.deepcopy(spec)
@@ -4865,7 +4724,7 @@ def qt_classes():
                     self.privacy_profile_note.setWordWrap(True)
                     layout.addWidget(self.privacy_profile_note)
 
-            self.view = PreviewView()
+            self.view = PreviewView(original_cache=original_cache)
             self.recipe_editor = None
 
             if spec.get('config', {}).get('recipe'):
@@ -5590,7 +5449,7 @@ def qt_classes():
                         if current != approved:
                             raise ValueError('The reviewed plan changed.')
 
-                        verify_plan(approved)
+                        _verify_plan(approved)
 
                     action = (
                         'Remove Metadata: '

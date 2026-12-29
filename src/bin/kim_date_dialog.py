@@ -468,7 +468,8 @@ def main(argv=None):
 
     import shiboken6
 
-    from kim_preview import absolute, derivative_filename_seed, identity, verify_plan
+    from kim_preview import absolute, derivative_filename_seed, identity
+    from kim_plan_validation import verify_plan
     from kim_recipe_image import literal_settings
 
     app = QApplication(sys.argv[:1])

@@ -767,7 +767,7 @@ def execute_reviewed_copies(
     Report irreversible publication separately from failures.
     """
     from kim_destination import PostPublicationDurabilityError
-    from kim_preview import verify_plan
+    from kim_plan_validation import verify_plan
 
     if plan.get("operation") not in ("rename", "checkextensions"):
         raise ValueError("Unsupported reviewed filename operation")

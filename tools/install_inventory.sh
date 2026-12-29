@@ -60,6 +60,7 @@ src/bin/kim_file_copy.py|bin/kim_file_copy.py|0644
 src/bin/kim_filename_execution.py|bin/kim_filename_execution.py|0644
 src/bin/kim_rename.py|bin/kim_rename.py|0644
 src/bin/kim_preview.py|bin/kim_preview.py|0644
+src/bin/kim_plan_validation.py|bin/kim_plan_validation.py|0644
 src/bin/kim_filename.py|bin/kim_filename.py|0644
 src/bin/kim_ui.py|bin/kim_ui.py|0644
 src/bin/kim_translation.py|bin/kim_translation.py|0644

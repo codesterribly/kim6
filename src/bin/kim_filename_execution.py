@@ -22,7 +22,7 @@ def run_interactive_copies(
         present_batch_completion,
     )
     from kim_process import inspection_context
-    from kim_preview import verify_plan
+    from kim_plan_validation import verify_plan
 
     verify_plan(plan)
 

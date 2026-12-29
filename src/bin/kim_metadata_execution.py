@@ -9,7 +9,7 @@ from kim_metadata_publication import replace_reviewed_original
 from kim_destination import (
     PostPublicationDurabilityError, publish_reviewed_derivative, verify_entry,
 )
-from kim_preview import verify_plan
+from kim_plan_validation import verify_plan
 from kim_process import (
     ProcessCancelled, inspection_context, private_stage_workspace,
     run_process, source_token, stage,

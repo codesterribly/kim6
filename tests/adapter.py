@@ -568,6 +568,7 @@ def main():
             "%m|%w|%h\n",
             "%m|%w|%h|%n\n",
             "%m|%w|%h|%n|%[orientation]\n",
+            "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]|%[channels]\n",
         )
         and args[4] == "-"
     ):

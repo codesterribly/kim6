@@ -21,7 +21,7 @@ import subprocess
 import time
 from typing import Any, Iterable
 
-from kim_process import open_inspection_fd, run_process
+from kim_process import open_inspection_fd, run_process, trace_phase_scope
 
 
 @dataclass(frozen=True)
@@ -970,7 +970,8 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(command, timeout)
-                completed = run_process(command, timeout=remaining, stdin=descriptor)
+                with trace_phase_scope("inspection", default_only=True):
+                    completed = run_process(command, timeout=remaining, stdin=descriptor)
             except subprocess.TimeoutExpired as exc:
                 raise MetadataReadError("ExifTool took too long to inspect the selected images.") from exc
             except ProcessCancelled:

@@ -1,7 +1,6 @@
 """Shared preservation classification for reviewed derivatives.
 
-Presentation classification only. Does not authorize publication,
-change approval plans, or suppress validation failures.
+Classification of warnings and consistency checks for reviewed derivatives.
 """
 
 FULL = "Ready"
@@ -19,6 +18,14 @@ def classify_preservation(*, blocked=False, warnings=()):
         return PARTIAL
 
     return FULL
+
+
+def verify_reviewed_classification(source: str, reviewed_class: str, warnings: list[str]) -> None:
+    """Require a publishable classification to agree with its disclosures."""
+    if reviewed_class != classify_preservation(warnings=warnings):
+        raise ValueError(
+            'Reviewed preservation class does not match warnings: ' + source
+        )
 
 
 def classify_row(row):

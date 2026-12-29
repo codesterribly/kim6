@@ -54,11 +54,11 @@ class DocumentationContractTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         catalog = (ROOT / "po/kimng.pot").read_text(encoding="utf-8")
-        for message in ('About KIMng', 'KIMng - Compression results',
+        for message in ('About KIMng', 'KIMng - Compress',
                         'KIMng - Crop/Resize/Rotate', 'Camera Timezone'):
             self.assertIn('msgid "' + message + '"', catalog)
         self.assertNotIn('/tmp/', catalog)
-        self.assertNotIn('KIM6', catalog)
+        self.assertNotIn('KIM6', catalog.replace('msgid "Original KIM6 project"', ''))
         self.assertNotIn('Project-Id-Version: kim6', catalog)
         self.assertFalse((ROOT / "po/kim6.pot").exists())
 

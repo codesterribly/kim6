@@ -381,14 +381,14 @@ class GalleryCollageTests(unittest.TestCase):
             html,
         )
 
-        self.assertIn('href="images/image_1.ppm"', html)
+        self.assertIn('href="images/image_1.png"', html)
         self.assertIn('src="thumbs/image_2.png"', html)
         self.assertIn('<main class="gallery"', html)
         self.assertIn('class="lightbox"', html)
 
         self.assertEqual(
             sorted(p.name for p in (target / "images").iterdir()),
-            ["image_1.ppm", "image_2.ppm"],
+            ["image_1.png", "image_2.png"],
         )
 
         self.assertEqual(
@@ -397,7 +397,7 @@ class GalleryCollageTests(unittest.TestCase):
         )
 
         for relative, expected in (
-            ("images/image_1.ppm", "PPM|3|2"),
+            ("images/image_1.png", "PNG|3|2"),
             ("thumbs/image_1.png", "PNG|3|2"),
         ):
             result = subprocess.run(

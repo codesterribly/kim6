@@ -50,8 +50,8 @@ from kim_job import (
 from kim_preview import (
     build_compression_plan,
     logical_absolute,
-    verify_plan,
 )
+from kim_plan_validation import verify_plan
 
 
 @dataclass(frozen=True)

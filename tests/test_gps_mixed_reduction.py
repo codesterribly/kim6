@@ -105,7 +105,7 @@ class GoProPreservationTests(unittest.TestCase):
             execution.verify_preservation(
                 "source", "output", b"pixels", [], opaque_gopro=True
             )
-            profiles.assert_called_once_with("output", opaque_gopro=True)
+            profiles.assert_called_once_with("output", opaque_gopro=True, opaque_dji=False)
             with self.assertRaises(ValueError):
                 execution.verify_preservation(
                     "source", "output", b"different", [], opaque_gopro=True

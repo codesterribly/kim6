@@ -796,9 +796,9 @@ class PreservationClassificationAndBindingTests(unittest.TestCase):
 
     def test_verify_plan_rejects_mismatched_preservation_class(self):
         from unittest.mock import patch
-        from kim_preview import verify_plan
+        from kim_plan_validation import verify_plan
 
-        with patch('kim_preview.verify_entry'), patch('kim_preview.verify_dependencies'):
+        with patch('kim_plan_validation.verify_entry'):
             verify_plan({'entries': [{'source': '/tmp/a.jpg', 'preservation_class': 'Ready', 'warnings': []}]})
             verify_plan({'entries': [{'source': '/tmp/b.jpg', 'preservation_class': 'Partial', 'warnings': ['Loss']}]})
 

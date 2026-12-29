@@ -502,11 +502,11 @@ def build_extension_plan(rows, directory=""):
     )
     from kim_preview import (
         logical_absolute,
-        identity as reviewed_identity,
+        identity,
         physical_target_key,
         target_snapshot,
-        verify_plan,
     )
+    from kim_plan_validation import verify_plan
     from kim_process import (
         checkpoint,
         validate_workflow_component,
@@ -663,7 +663,7 @@ def review_extensions(parent, rows, directory=""):
         save_review_columns,
     )
 
-    from kim_preview import verify_plan
+    from kim_plan_validation import verify_plan
 
     plan = build_extension_plan(rows, directory)
 
@@ -1568,6 +1568,8 @@ def run_selection(inputs, *, integrity=True):
             self.rows = []
             self.statuses = []
             self.paths = []
+            self.filenames = []
+            self.size_labels = []
             self.mode = "all"
             self.diagnostic_cache = {}
             self.check_inventory = []
@@ -1671,7 +1673,7 @@ def run_selection(inputs, *, integrity=True):
                 return size if isinstance(size, int) else -1
 
             if isinstance(size, int):
-                size = format_health_size(size)
+                size = self.size_labels[index.row()]
 
             display_status = labels[status]
 
@@ -1701,7 +1703,7 @@ def run_selection(inputs, *, integrity=True):
                     )
 
             values = (
-                Path(row["path"]).name,
+                self.filenames[index.row()],
                 row.get("format") or tr("Unknown"),
                 display_status,
                 row.get("dimensions", ""),
@@ -1729,6 +1731,15 @@ def run_selection(inputs, *, integrity=True):
             )
             self.paths.extend(
                 row["path"].casefold() for row in rows
+            )
+            self.filenames.extend(
+                Path(row["path"]).name for row in rows
+            )
+            self.size_labels.extend(
+                format_health_size(row.get("size"))
+                if isinstance(row.get("size"), int)
+                else row.get("size")
+                for row in rows
             )
             self.statuses.extend(
                 classification(
@@ -1758,6 +1769,8 @@ def run_selection(inputs, *, integrity=True):
             self.rows.clear()
             self.check_inventory.clear()
             self.paths.clear()
+            self.filenames.clear()
+            self.size_labels.clear()
             self.statuses.clear()
             self.endResetModel()
 
@@ -1768,6 +1781,25 @@ def run_selection(inputs, *, integrity=True):
             self.status = ""
             self.setSortRole(Qt.UserRole)
             self.setSortCaseSensitivity(Qt.CaseInsensitive)
+
+        def set_filter(self, term, status):
+            """Update filter criteria using the supported Qt 6.9+ API."""
+            if term == self.term and status == self.status:
+                return
+            if (
+                hasattr(self, "beginFilterChange")
+                and hasattr(self, "endFilterChange")
+            ):
+                self.beginFilterChange()
+                self.term = term
+                self.status = status
+                self.endFilterChange(
+                    QSortFilterProxyModel.Direction.Rows
+                )
+            else:
+                self.term = term
+                self.status = status
+                self.invalidateFilter()
 
         def filterAcceptsRow(self, row, parent):
             model = self.sourceModel()
@@ -3299,11 +3331,9 @@ def run_selection(inputs, *, integrity=True):
                 self.status_filter.setCurrentIndex(index)
 
         def apply_filter(self, *_):
-            self.proxy.term = self.search.text().strip().casefold()
-            self.proxy.status = (
-                self.status_filter.currentData() or ""
-            )
-            self.proxy.invalidateFilter()
+            term = self.search.text().strip().casefold()
+            status = self.status_filter.currentData() or ""
+            self.proxy.set_filter(term, status)
 
         def refresh_summary(self):
             values = health_group_counts(self.counts)

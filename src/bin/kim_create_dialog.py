@@ -23,6 +23,7 @@ from kim_photo_selection import (
 from kim_photo_selection import start_thumbnail_worker
 from kim_destination import logical_absolute, physical_target_key
 from kim_process import descriptor_identity, identity, inspection_path, trace_milestone, trace_span
+from kim_review_ui import AcknowledgedBatchWorker
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -63,35 +64,7 @@ SLIDESHOW_CODERS = {
 }
 
 
-class _AcknowledgedInventoryWorker(QThread):
-    """Deliver one batch at a time and release a paused producer on cancellation."""
-
-    batch_ready = Signal(object)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        from threading import Event
-
-        self._batch_consumed = Event()
-
-    def acknowledge_batch(self):
-        self._batch_consumed.set()
-
-    def emit_batch(self, batch):
-        if self.isInterruptionRequested():
-            return False
-
-        self._batch_consumed.clear()
-        self.batch_ready.emit(tuple(batch))
-
-        while not self._batch_consumed.wait(0.025):
-            if self.isInterruptionRequested():
-                return False
-
-        return not self.isInterruptionRequested()
-
-class ImageSourceInspector(_AcknowledgedInventoryWorker):
+class ImageSourceInspector(AcknowledgedBatchWorker):
     """Read source headers off the GUI thread; publication revalidates them."""
 
     def __init__(self, paths, parent, mode):
@@ -226,27 +199,17 @@ class ImageSourceInspector(_AcknowledgedInventoryWorker):
             ordered_inspections, ProcessCancelled,
         )
 
-        from time import monotonic
-
         workers = min(3, inspection_worker_count(len(self.paths)))
-        batch = []
-        deadline = 0
         try:
             with inspection_context(cancelled=self.isInterruptionRequested):
                 with ordered_inspections(
                     self.inspect_one, self.paths, workers=workers
                 ) as inspected:
-                    for result in inspected:
-                        if self.isInterruptionRequested():
-                            break
-                        batch.append(result)
-                        if len(batch) >= 16 or monotonic() >= deadline:
-                            if not self.emit_batch(batch):
-                                return
-                            batch.clear()
-                            deadline = monotonic() + 0.025
-                    if batch:
-                        self.emit_batch(batch)
+                    self.emit_batches(
+                        inspected,
+                        batch_size=16,
+                        flush_interval=0.025,
+                    )
         except ProcessCancelled:
             return
 
@@ -1046,7 +1009,7 @@ class CreationInventory(QTableView):
         ]
 
 
-class InventoryAdmissionWorker(_AcknowledgedInventoryWorker):
+class InventoryAdmissionWorker(AcknowledgedBatchWorker):
     """Resolve admission identities with one outstanding GUI batch."""
 
     failed = Signal(str)

@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src" / "bin"))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from kim_preview import allocate_derivative, verify_entry
+from kim_destination import allocate_derivative, verify_entry
 from kim_process import ProcessCancelled
 
 import kim_video_workflow as workflow

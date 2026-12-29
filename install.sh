@@ -1194,7 +1194,7 @@ if [ -f "$SOURCE_DIR/po/LINGUAS" ]; then
     rm -rf -- "$locale_stage"
     success "${#installed_locales[@]} gettext catalog(s) compiled"
   else
-    warn 'msgfmt not found; gettext catalogs were not compiled (English fallback active)'
+    printf '%sWARN%s  msgfmt not found; gettext catalogs were not compiled (English fallback active)\n' "$COLOR_YELLOW" "$COLOR_RESET" >&2
   fi
 fi
 

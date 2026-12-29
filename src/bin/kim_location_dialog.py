@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
 
 from kim_location import (build_manual_proposal, proposal_problem, inspect_editor_gps, editor_gps_description,
     TITLES, build_plan, coordinate, number, source_info, summarize, optional_gps, MAX_FILES)
-from kim_preview import verify_plan, save_plan, identity, absolute
+from kim_preview import save_plan, identity, absolute
 from kim_location_ui import (preferred_units, unit_preference, persist_units, altitude_to_metres,
     altitude_from_metres, distance, position_text, reference_caption, location_unit_choices,
     open_camera_map, output_description, camera_status, destination_status, blocked_destination, gps_metadata_changes, gps_summary_changes,

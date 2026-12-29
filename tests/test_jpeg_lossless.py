@@ -663,6 +663,8 @@ class TestLosslessWorkflows(unittest.TestCase):
         self.assertFalse(errors, errors)
         self.assertIsNotNone(plan)
 
+        import kim_image_encoding as encoding
+
         review = ui.RotateReviewDialog(
             flip_dlg,
             plan,
@@ -1221,7 +1223,7 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "ui.RotateReviewDialog.exec = review_exec\n"
             "def run_transform_workflow(preset, files, **kwargs):\n"
             "    try:\n"
-            "        return orig_flip_review(source_target_pairs, operation, **kwargs)\n"
+            "        return orig_flip_review(preset, files, **kwargs)\n"
             "    finally:\n"
             "        (root / 'flip-ui-log.json').write_text(json.dumps(log))\n"
         )
@@ -1307,6 +1309,65 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
         out = aligned.parent / "flip_ow_flipped_vertical.jpg"
         self.assertTrue(out.is_file())
         self.assertEqual((jl.inspect_jpeg_header(out).width, jl.inspect_jpeg_header(out).height), (32, 16))
+
+
+class TestLosslessSafetyRegressions(unittest.TestCase):
+    def test_full_decode_rejects_truncated_missing_eoi_and_corrupt_scan(self):
+        if not shutil.which("magick"):
+            self.skipTest("magick required")
+        import kim_image_encoding as encoding
+        from kim_process import source_token
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = _make_asymmetric_jpeg(root / "base.jpg", 64, 48, "4:2:0")
+            raw = base.read_bytes()
+            truncated = root / "truncated.jpg"
+            truncated.write_bytes(raw[: len(raw) // 2])
+            missing_eoi = root / "missing_eoi.jpg"
+            missing_eoi.write_bytes(raw[:-2])
+            corrupt = root / "corrupt.jpg"
+            buf = bytearray(raw)
+            mid = len(buf) * 3 // 4
+            for i in range(mid, min(mid + 16, len(buf) - 2)):
+                buf[i] ^= 0xFF
+            corrupt.write_bytes(bytes(buf))
+
+            for bad in (truncated, missing_eoi, corrupt):
+                ident = source_token(bad.stat())
+                result = encoding.inspect_image_source(
+                    bad, ident, fields=r"%m %w %h\n", full_decode=True, operand="-",
+                )
+                self.assertNotEqual(result.returncode, 0, f"{bad.name} unexpectedly passed full decode")
+
+    def test_duplicate_ifd0_orientation_falls_back_cleanly(self):
+        if not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("magick and exiftool required")
+        import struct
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = _make_asymmetric_jpeg(root / "dup.jpg", 32, 16, "4:2:0")
+            raw = base.read_bytes()
+            # Build minimal little-endian TIFF with duplicate IFD0 Orientation tags (6 then 1).
+            tiff = bytearray()
+            tiff += b"II" + struct.pack("<HI", 42, 8)
+            tiff += struct.pack("<H", 2)
+            tiff += struct.pack("<HHIHH", 0x0112, 3, 1, 6, 0)
+            tiff += struct.pack("<HHIHH", 0x0112, 3, 1, 1, 0)
+            tiff += struct.pack("<I", 0)
+            payload = b"Exif\x00\x00" + bytes(tiff)
+            app1 = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+            dup_jpg = root / "dup_orient.jpg"
+            dup_jpg.write_bytes(raw[:2] + app1 + raw[2:])
+            out = root / "dup_rot.jpg"
+            # Must succeed or raise a clean ValueError/RuntimeError; never crash on struct parsing.
+            try:
+                jl.execute_lossless_transform(dup_jpg, out, "-rotate", "90")
+            except (ValueError, RuntimeError):
+                pass
+            else:
+                self.assertTrue(out.is_file())
 
 
 if __name__ == "__main__":

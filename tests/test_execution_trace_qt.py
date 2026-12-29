@@ -140,6 +140,123 @@ app.exec()
                 "Private source filename", content
             )
 
+    def test_initially_disabled_review_button_becomes_actionable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-c", """
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QVBoxLayout
+from kim_review_ui import set_review_actionable
+from kim_settings_file import execution_trace_origin
+from kim_trace import snapshot
+from kim_trace_qt import install_gui_trace
+
+app = QApplication([])
+install_gui_trace(app, execution_trace_origin())
+
+dialog = QDialog()
+layout = QVBoxLayout(dialog)
+apply = QPushButton("Apply")
+layout.addWidget(apply)
+set_review_actionable(apply, False)
+dialog.show()
+app.processEvents()
+
+assert "gui.first_review_actionable" not in {
+    r["name"] for r in snapshot()["internal_spans"]
+}
+
+set_review_actionable(apply, True)
+app.processEvents()
+assert "gui.first_review_actionable" in {
+    r["name"] for r in snapshot()["internal_spans"]
+}
+dialog.close()
+"""],
+                env=dict(os.environ, KIMNG_TRACE="1", XDG_STATE_HOME=directory,
+                         QT_QPA_PLATFORM="offscreen"),
+                check=True, capture_output=True, timeout=15,
+            )
+
+    def test_enabled_change_on_marked_hidden_button_fires_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-c", """
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QVBoxLayout
+from kim_settings_file import execution_trace_origin
+from kim_trace import snapshot
+from kim_trace_qt import install_gui_trace
+
+app = QApplication([])
+install_gui_trace(app, execution_trace_origin())
+
+dialog = QDialog()
+layout = QVBoxLayout(dialog)
+apply = QPushButton("Apply")
+apply.setProperty("_kimng_review_apply", True)
+apply.setEnabled(False)
+layout.addWidget(apply)
+dialog.show()
+app.processEvents()
+
+assert "gui.first_review_actionable" not in {
+    r["name"] for r in snapshot()["internal_spans"]
+}
+
+apply.setEnabled(True)
+app.processEvents()
+apply.setEnabled(False)
+apply.setEnabled(True)
+app.processEvents()
+
+spans = [r for r in snapshot()["internal_spans"] if r["name"] == "gui.first_review_actionable"]
+assert len(spans) == 1 and spans[0]["count"] == 1, spans
+dialog.close()
+"""],
+                env=dict(os.environ, KIMNG_TRACE="1", XDG_STATE_HOME=directory,
+                         QT_QPA_PLATFORM="offscreen"),
+                check=True, capture_output=True, timeout=15,
+            )
+
+    def test_main_window_metadata_browser_lifecycle_flushed_on_quit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-c", """
+import time
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QMainWindow
+from kim_settings_file import execution_trace_origin
+from kim_trace import milestone
+from kim_trace_qt import install_gui_trace
+
+app = QApplication([])
+install_gui_trace(app, execution_trace_origin())
+
+window = QMainWindow()
+window.setWindowTitle("Private browser path.jpg")
+window.resize(320, 240)
+window.show()
+
+def mark_preview():
+    milestone("gui.first_preview_ready")
+
+QTimer.singleShot(80, mark_preview)
+QTimer.singleShot(160, app.quit)
+app.exec()
+"""],
+                env=dict(os.environ, KIMNG_TRACE="1", XDG_STATE_HOME=directory,
+                         QT_QPA_PLATFORM="offscreen"),
+                check=True, capture_output=True, timeout=15,
+            )
+            report, = Path(directory).rglob("report.json")
+            content = report.read_text()
+            data = json.loads(content)
+            names = {r["name"] for r in data["internal_spans"]}
+            assert "gui.dialog_lifetime" in names, names
+            assert "gui.first_preview_ready" in names, names
+            assert data["dialog_activity"]["dialog_lifetime_seconds"] >= 0.08, data["dialog_activity"]
+            assert "Private browser path" not in content
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -122,7 +122,8 @@ class ConvertDisclosureTests(unittest.TestCase):
         self.assertFalse(any('gain map' in warning for warning in revised['entries'][0]['warnings']))
         self.assertEqual(revised['entries'][0]['output_dimensions'], [12, 8])
         with self.assertRaisesRegex(ValueError, 'Source changed'):
-            preview.verify_plan(approval)
+            from kim_plan_validation import verify_plan
+            verify_plan(approval)
 
     def test_cancelled_inspection_does_not_cache_or_authorize(self):
         cancelled = Event()

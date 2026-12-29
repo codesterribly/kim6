@@ -15,18 +15,17 @@ Saved recipes assigned to Root may also appear dynamically in the Recipes submen
 
 | Menu action | Command |
 |---|---|
-| Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
-| Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
-| Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
 | Convert to AVIF | `python3 kim_convert.py --preview --format avif -- %F` |
-| Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
+| Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
 | Convert to GIF | `python3 kim_convert.py --preview --format gif -- %F` |
 | Convert to HEIC/HEIF | `python3 kim_convert.py --preview --format heic -- %F` |
-| Convert to PDF | `python3 kim_convert.py --preview --format pdf -- %F` |
+| Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
+| Convert to JPEG 2000 | `python3 kim_convert.py --preview --format jp2 -- %F` |
 | Convert to JPEG XL | `python3 kim_convert.py --preview --format jxl -- %F` |
-| Convert to JPEG 2000 (lossless) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F` |
-| Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
-| Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
+| Convert to PDF | `python3 kim_convert.py --preview --format pdf -- %F` |
+| Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
+| Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
+| Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
 | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
 | Convert PDF pages to images… | `python3 kim_pdf_pages.py -- %F` |
 | Extract embedded images from PDF… | `python3 kim_pdf_extract.py -- %F` |
@@ -264,24 +263,23 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010ConvertJPEG` | Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
-| `020ConvertPNG` | Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
-| `030ConvertWebP` | Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
-| `040ConvertAVIF` | Convert to AVIF | `python3 kim_convert.py --preview --format avif -- %F` |
-| `050ConvertTIFF` | Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
-| `060ConvertGIF` | Convert to GIF | `python3 kim_convert.py --preview --format gif -- %F` |
-| `070ConvertHEIC` | Convert to HEIC/HEIF | `python3 kim_convert.py --preview --format heic -- %F` |
+| `010ConvertAVIF` | Convert to AVIF | `python3 kim_convert.py --preview --format avif -- %F` |
+| `020ConvertBMP` | Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
+| `030ConvertGIF` | Convert to GIF | `python3 kim_convert.py --preview --format gif -- %F` |
+| `040ConvertHEIC` | Convert to HEIC/HEIF | `python3 kim_convert.py --preview --format heic -- %F` |
+| `050ConvertJPEG` | Convert to JPEG | `python3 kim_convert.py --preview --format jpg -- %F` |
+| `060ConvertJP2` | Convert to JPEG 2000 | `python3 kim_convert.py --preview --format jp2 -- %F` |
+| `070ConvertJXL` | Convert to JPEG XL | `python3 kim_convert.py --preview --format jxl -- %F` |
 | `080ConvertPDF` | Convert to PDF | `python3 kim_convert.py --preview --format pdf -- %F` |
-| `090ConvertJXL` | Convert to JPEG XL | `python3 kim_convert.py --preview --format jxl -- %F` |
-| `100ConvertJP2Lossless` | Convert to JPEG 2000 (lossless) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F` |
-| `110ConvertJP2Lossy` | Convert to JPEG 2000 (lossy) | `python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F` |
-| `120ConvertBMP` | Convert to BMP | `python3 kim_convert.py --preview --format bmp --bmp5 -- %F` |
-| `130ConvertCustom` | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
-| `140PDFPages` | Convert PDF pages to images… | `python3 kim_pdf_pages.py -- %F` |
-| `150PDFExtract` | Extract embedded images from PDF… | `python3 kim_pdf_extract.py -- %F` |
-| `160CompressRecommended` | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
-| `170CompressMaximum` | Compress maximum | `python3 kim_compress.py --maximum --interactive -- %F` |
-| `180CompressCustom` | Compress custom… | `python3 kim_compress.py --custom -- %F` |
+| `090ConvertPNG` | Convert to PNG | `python3 kim_convert.py --preview --format png -- %F` |
+| `100ConvertTIFF` | Convert to TIFF | `python3 kim_convert.py --preview --format tiff -- %F` |
+| `110ConvertWebP` | Convert to WebP | `python3 kim_convert.py --preview --format webp -- %F` |
+| `120ConvertCustom` | Convert custom… | `python3 kim_convert.py --preview --custom-format -- %F` |
+| `130PDFPages` | Convert PDF pages to images… | `python3 kim_pdf_pages.py -- %F` |
+| `140PDFExtract` | Extract embedded images from PDF… | `python3 kim_pdf_extract.py -- %F` |
+| `150CompressRecommended` | Compress recommended | `python3 kim_compress.py --recommended --interactive -- %F` |
+| `160CompressMaximum` | Compress maximum | `python3 kim_compress.py --maximum --interactive -- %F` |
+| `170CompressCustom` | Compress custom… | `python3 kim_compress.py --custom -- %F` |
 
 ### `kim_createpublish.desktop.in`
 
@@ -328,19 +326,21 @@ labels and dispatcher commands.
 | `020EditGPS` | Edit GPS metadata… | `python3 kim_location_dialog.py apply -- %F` |
 | `030RemoveGPS` | Remove GPS metadata… | `python3 kim_metadata_workflow.py stripmeta --mode gps --interactive -- %F` |
 | `040ReduceGPS` | Reduce exact GPS location… | `python3 kim_location_dialog.py reduce -- %F` |
+| `050Journey` | Image journey map… | `python3 kim_metadata_launch.py journey -- %F` |
 
 ### `kim_metadataorganize.desktop.in`
 
 | Action ID | Label | Exec |
 |---|---|---|
 | `010ViewMetadata` | View metadata | `python3 kim_metadata_launch.py browser -- %F` |
-| `020CompareMetadata` | Compare metadata | `python3 kim_metadata_launch.py compare -- %F` |
-| `030EditMetadata` | Edit metadata… | `python3 kim_metadata_launch.py editor -- %F` |
+| `020EditMetadata` | Edit metadata… | `python3 kim_metadata_launch.py editor -- %F` |
+| `030CompareMetadata` | Compare metadata | `python3 kim_metadata_launch.py compare -- %F` |
 | `040StripMetadata` | Remove metadata… | `python3 kim_metadata_workflow.py stripmeta --interactive -- %F` |
 | `050SetCopyright` | Set creator/copyright/usage… | `python3 kim_metadata_workflow.py copyright --interactive -- %F` |
+| `055CheckExtensions` | Check image health… | `kim_all inspectintegrity -- %F` |
+| `056Statistics` | Image statistics… | `python3 kim_metadata_launch.py statistics -- %F` |
 | `060Rename` | Rename images… | `python3 kim_rename.py interactive -- %F` |
 | `070SetDates` | Set dates… | `python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F` |
-| `080CheckExtensions` | Check extensions… | `python3 kim_extensions_dialog.py -- %F` |
 | `090Overlay` | Add watermark… | `python3 kim_image_ops_dialog.py overlay -- %F` |
 
 ### `kim_recipes.desktop.in`
@@ -363,34 +363,34 @@ labels and dispatcher commands.
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010Video1080High` | 1080p • High quality • MP4 | `kim_all video --size hd1080 --codec av1 --av1-quality high --container mp4 -- %F` |
-| `020Video1080Balanced` | 1080p • Balanced • MP4 | `kim_all video --size hd1080 --codec av1 --av1-quality balanced --container mp4 -- %F` |
-| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `kim_all video --size hd1080 --codec av1 --av1-quality smallest --container mp4 -- %F` |
-| `040Video720High` | 720p • High quality • MP4 | `kim_all video --size hd720 --codec av1 --av1-quality high --container mp4 -- %F` |
-| `050Video720Balanced` | 720p • Balanced • MP4 | `kim_all video --size hd720 --codec av1 --av1-quality balanced --container mp4 -- %F` |
-| `060Video720Smallest` | 720p • Smallest file • MP4 | `kim_all video --size hd720 --codec av1 --av1-quality smallest --container mp4 -- %F` |
+| `010Video1080High` | 1080p • High quality • MP4 | `python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality high --container mp4 -- %F` |
+| `020Video1080Balanced` | 1080p • Balanced • MP4 | `python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality balanced --container mp4 -- %F` |
+| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality smallest --container mp4 -- %F` |
+| `040Video720High` | 720p • High quality • MP4 | `python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality high --container mp4 -- %F` |
+| `050Video720Balanced` | 720p • Balanced • MP4 | `python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality balanced --container mp4 -- %F` |
+| `060Video720Smallest` | 720p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality smallest --container mp4 -- %F` |
 
 ### `kim_video_h264.desktop.in`
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010Video1080High` | 1080p • High quality • MP4 | `kim_all video --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F` |
-| `020Video1080Balanced` | 1080p • Balanced • MP4 | `kim_all video --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F` |
-| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `kim_all video --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F` |
-| `040Video720High` | 720p • High quality • MP4 | `kim_all video --size hd720 --crf 17 --codec libx264 --container mp4 -- %F` |
-| `050Video720Balanced` | 720p • Balanced • MP4 | `kim_all video --size hd720 --crf 23 --codec libx264 --container mp4 -- %F` |
-| `060Video720Smallest` | 720p • Smallest file • MP4 | `kim_all video --size hd720 --crf 29 --codec libx264 --container mp4 -- %F` |
+| `010Video1080High` | 1080p • High quality • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F` |
+| `020Video1080Balanced` | 1080p • Balanced • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F` |
+| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F` |
+| `040Video720High` | 720p • High quality • MP4 | `python3 kim_video_convert.py --size hd720 --crf 17 --codec libx264 --container mp4 -- %F` |
+| `050Video720Balanced` | 720p • Balanced • MP4 | `python3 kim_video_convert.py --size hd720 --crf 23 --codec libx264 --container mp4 -- %F` |
+| `060Video720Smallest` | 720p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd720 --crf 29 --codec libx264 --container mp4 -- %F` |
 
 ### `kim_video_h265.desktop.in`
 
 | Action ID | Label | Exec |
 |---|---|---|
-| `010Video1080High` | 1080p • High quality • MP4 | `kim_all video --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F` |
-| `020Video1080Balanced` | 1080p • Balanced • MP4 | `kim_all video --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F` |
-| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `kim_all video --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F` |
-| `040Video720High` | 720p • High quality • MP4 | `kim_all video --size hd720 --crf 17 --codec libx265 --container mp4 -- %F` |
-| `050Video720Balanced` | 720p • Balanced • MP4 | `kim_all video --size hd720 --crf 23 --codec libx265 --container mp4 -- %F` |
-| `060Video720Smallest` | 720p • Smallest file • MP4 | `kim_all video --size hd720 --crf 29 --codec libx265 --container mp4 -- %F` |
+| `010Video1080High` | 1080p • High quality • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F` |
+| `020Video1080Balanced` | 1080p • Balanced • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F` |
+| `030Video1080Smallest` | 1080p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F` |
+| `040Video720High` | 720p • High quality • MP4 | `python3 kim_video_convert.py --size hd720 --crf 17 --codec libx265 --container mp4 -- %F` |
+| `050Video720Balanced` | 720p • Balanced • MP4 | `python3 kim_video_convert.py --size hd720 --crf 23 --codec libx265 --container mp4 -- %F` |
+| `060Video720Smallest` | 720p • Smallest file • MP4 | `python3 kim_video_convert.py --size hd720 --crf 29 --codec libx265 --container mp4 -- %F` |
 
 ### `kim_video_utilities.desktop.in`
 

@@ -1041,14 +1041,16 @@ def render_annotation(
     date=False, camera=False, custom="",
 ):
     """Render literal text through the existing Qt annotation service."""
-    checked_tool([
-        sys.executable,
-        str(Path(__file__).with_name("kim_annotations.py")),
-        str(source), str(output),
-        str(width), str(height), str(pixels),
-        background, mode, str(index),
-        str(date).lower(), str(camera).lower(), custom,
-    ])
+    from kim_process import trace_phase_scope
+    with trace_phase_scope("execution", default_only=True):
+        checked_tool([
+            sys.executable,
+            str(Path(__file__).with_name("kim_annotations.py")),
+            str(source), str(output),
+            str(width), str(height), str(pixels),
+            background, mode, str(index),
+            str(date).lower(), str(camera).lower(), custom,
+        ])
 
 
 def render_image_tile(

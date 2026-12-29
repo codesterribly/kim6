@@ -46,24 +46,12 @@
 </thead>
 <tbody>
 <tr>
-<td>Convert to JPEG</td>
-<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
-</tr>
-<tr>
-<td>Convert to PNG</td>
-<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
-</tr>
-<tr>
-<td>Convert to WebP</td>
-<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
-</tr>
-<tr>
 <td>Convert to AVIF</td>
 <td><code>python3 kim_convert.py --preview --format avif -- %F</code></td>
 </tr>
 <tr>
-<td>Convert to TIFF</td>
-<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
+<td>Convert to BMP</td>
+<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to GIF</td>
@@ -74,24 +62,32 @@
 <td><code>python3 kim_convert.py --preview --format heic -- %F</code></td>
 </tr>
 <tr>
-<td>Convert to PDF</td>
-<td><code>python3 kim_convert.py --preview --format pdf -- %F</code></td>
+<td>Convert to JPEG</td>
+<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
+</tr>
+<tr>
+<td>Convert to JPEG 2000</td>
+<td><code>python3 kim_convert.py --preview --format jp2 -- %F</code></td>
 </tr>
 <tr>
 <td>Convert to JPEG XL</td>
 <td><code>python3 kim_convert.py --preview --format jxl -- %F</code></td>
 </tr>
 <tr>
-<td>Convert to JPEG 2000 (lossless)</td>
-<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F</code></td>
+<td>Convert to PDF</td>
+<td><code>python3 kim_convert.py --preview --format pdf -- %F</code></td>
 </tr>
 <tr>
-<td>Convert to JPEG 2000 (lossy)</td>
-<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F</code></td>
+<td>Convert to PNG</td>
+<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
 </tr>
 <tr>
-<td>Convert to BMP</td>
-<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
+<td>Convert to TIFF</td>
+<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
+</tr>
+<tr>
+<td>Convert to WebP</td>
+<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
 </tr>
 <tr>
 <td>Convert custom…</td>
@@ -477,39 +473,39 @@
 </thead>
 <tbody>
 <tr>
-<td><code>010ConvertJPEG</code></td>
-<td>Convert to JPEG</td>
-<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
-</tr>
-<tr>
-<td><code>020ConvertPNG</code></td>
-<td>Convert to PNG</td>
-<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
-</tr>
-<tr>
-<td><code>030ConvertWebP</code></td>
-<td>Convert to WebP</td>
-<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
-</tr>
-<tr>
-<td><code>040ConvertAVIF</code></td>
+<td><code>010ConvertAVIF</code></td>
 <td>Convert to AVIF</td>
 <td><code>python3 kim_convert.py --preview --format avif -- %F</code></td>
 </tr>
 <tr>
-<td><code>050ConvertTIFF</code></td>
-<td>Convert to TIFF</td>
-<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
+<td><code>020ConvertBMP</code></td>
+<td>Convert to BMP</td>
+<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
 </tr>
 <tr>
-<td><code>060ConvertGIF</code></td>
+<td><code>030ConvertGIF</code></td>
 <td>Convert to GIF</td>
 <td><code>python3 kim_convert.py --preview --format gif -- %F</code></td>
 </tr>
 <tr>
-<td><code>070ConvertHEIC</code></td>
+<td><code>040ConvertHEIC</code></td>
 <td>Convert to HEIC/HEIF</td>
 <td><code>python3 kim_convert.py --preview --format heic -- %F</code></td>
+</tr>
+<tr>
+<td><code>050ConvertJPEG</code></td>
+<td>Convert to JPEG</td>
+<td><code>python3 kim_convert.py --preview --format jpg -- %F</code></td>
+</tr>
+<tr>
+<td><code>060ConvertJP2</code></td>
+<td>Convert to JPEG 2000</td>
+<td><code>python3 kim_convert.py --preview --format jp2 -- %F</code></td>
+</tr>
+<tr>
+<td><code>070ConvertJXL</code></td>
+<td>Convert to JPEG XL</td>
+<td><code>python3 kim_convert.py --preview --format jxl -- %F</code></td>
 </tr>
 <tr>
 <td><code>080ConvertPDF</code></td>
@@ -517,52 +513,47 @@
 <td><code>python3 kim_convert.py --preview --format pdf -- %F</code></td>
 </tr>
 <tr>
-<td><code>090ConvertJXL</code></td>
-<td>Convert to JPEG XL</td>
-<td><code>python3 kim_convert.py --preview --format jxl -- %F</code></td>
+<td><code>090ConvertPNG</code></td>
+<td>Convert to PNG</td>
+<td><code>python3 kim_convert.py --preview --format png -- %F</code></td>
 </tr>
 <tr>
-<td><code>100ConvertJP2Lossless</code></td>
-<td>Convert to JPEG 2000 (lossless)</td>
-<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossless -- %F</code></td>
+<td><code>100ConvertTIFF</code></td>
+<td>Convert to TIFF</td>
+<td><code>python3 kim_convert.py --preview --format tiff -- %F</code></td>
 </tr>
 <tr>
-<td><code>110ConvertJP2Lossy</code></td>
-<td>Convert to JPEG 2000 (lossy)</td>
-<td><code>python3 kim_convert.py --preview --format jp2 --jp2-mode lossy -- %F</code></td>
+<td><code>110ConvertWebP</code></td>
+<td>Convert to WebP</td>
+<td><code>python3 kim_convert.py --preview --format webp -- %F</code></td>
 </tr>
 <tr>
-<td><code>120ConvertBMP</code></td>
-<td>Convert to BMP</td>
-<td><code>python3 kim_convert.py --preview --format bmp --bmp5 -- %F</code></td>
-</tr>
-<tr>
-<td><code>130ConvertCustom</code></td>
+<td><code>120ConvertCustom</code></td>
 <td>Convert custom…</td>
 <td><code>python3 kim_convert.py --preview --custom-format -- %F</code></td>
 </tr>
 <tr>
-<td><code>140PDFPages</code></td>
+<td><code>130PDFPages</code></td>
 <td>Convert PDF pages to images…</td>
 <td><code>python3 kim_pdf_pages.py -- %F</code></td>
 </tr>
 <tr>
-<td><code>150PDFExtract</code></td>
+<td><code>140PDFExtract</code></td>
 <td>Extract embedded images from PDF…</td>
 <td><code>python3 kim_pdf_extract.py -- %F</code></td>
 </tr>
 <tr>
-<td><code>160CompressRecommended</code></td>
+<td><code>150CompressRecommended</code></td>
 <td>Compress recommended</td>
 <td><code>python3 kim_compress.py --recommended --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>170CompressMaximum</code></td>
+<td><code>160CompressMaximum</code></td>
 <td>Compress maximum</td>
 <td><code>python3 kim_compress.py --maximum --interactive -- %F</code></td>
 </tr>
 <tr>
-<td><code>180CompressCustom</code></td>
+<td><code>170CompressCustom</code></td>
 <td>Compress custom…</td>
 <td><code>python3 kim_compress.py --custom -- %F</code></td>
 </tr>
@@ -744,6 +735,11 @@
 <td>Reduce exact GPS location…</td>
 <td><code>python3 kim_location_dialog.py reduce -- %F</code></td>
 </tr>
+<tr>
+<td><code>050Journey</code></td>
+<td>Image journey map…</td>
+<td><code>python3 kim_metadata_launch.py journey -- %F</code></td>
+</tr>
 </tbody>
 </table>
 <h3 id="kim_metadataorganizedesktopin"><code>kim_metadataorganize.desktop.in</code></h3>
@@ -762,14 +758,14 @@
 <td><code>python3 kim_metadata_launch.py browser -- %F</code></td>
 </tr>
 <tr>
-<td><code>020CompareMetadata</code></td>
-<td>Compare metadata</td>
-<td><code>python3 kim_metadata_launch.py compare -- %F</code></td>
-</tr>
-<tr>
-<td><code>030EditMetadata</code></td>
+<td><code>020EditMetadata</code></td>
 <td>Edit metadata…</td>
 <td><code>python3 kim_metadata_launch.py editor -- %F</code></td>
+</tr>
+<tr>
+<td><code>030CompareMetadata</code></td>
+<td>Compare metadata</td>
+<td><code>python3 kim_metadata_launch.py compare -- %F</code></td>
 </tr>
 <tr>
 <td><code>040StripMetadata</code></td>
@@ -782,6 +778,16 @@
 <td><code>python3 kim_metadata_workflow.py copyright --interactive -- %F</code></td>
 </tr>
 <tr>
+<td><code>055CheckExtensions</code></td>
+<td>Check image health…</td>
+<td><code>kim_all inspectintegrity -- %F</code></td>
+</tr>
+<tr>
+<td><code>056Statistics</code></td>
+<td>Image statistics…</td>
+<td><code>python3 kim_metadata_launch.py statistics -- %F</code></td>
+</tr>
+<tr>
 <td><code>060Rename</code></td>
 <td>Rename images…</td>
 <td><code>python3 kim_rename.py interactive -- %F</code></td>
@@ -790,11 +796,6 @@
 <td><code>070SetDates</code></td>
 <td>Set dates…</td>
 <td><code>python3 kim_date_dialog.py capturedate --mode unified --interactive -- %F</code></td>
-</tr>
-<tr>
-<td><code>080CheckExtensions</code></td>
-<td>Check extensions…</td>
-<td><code>python3 kim_extensions_dialog.py -- %F</code></td>
 </tr>
 <tr>
 <td><code>090Overlay</code></td>
@@ -870,32 +871,32 @@
 <tr>
 <td><code>010Video1080High</code></td>
 <td>1080p • High quality • MP4</td>
-<td><code>kim_all video --size hd1080 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>020Video1080Balanced</code></td>
 <td>1080p • Balanced • MP4</td>
-<td><code>kim_all video --size hd1080 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>030Video1080Smallest</code></td>
 <td>1080p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd1080 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>040Video720High</code></td>
 <td>720p • High quality • MP4</td>
-<td><code>kim_all video --size hd720 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality high --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>050Video720Balanced</code></td>
 <td>720p • Balanced • MP4</td>
-<td><code>kim_all video --size hd720 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality balanced --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>060Video720Smallest</code></td>
 <td>720p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd720 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --codec av1 --av1-quality smallest --container mp4 -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -912,32 +913,32 @@
 <tr>
 <td><code>010Video1080High</code></td>
 <td>1080p • High quality • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>020Video1080Balanced</code></td>
 <td>1080p • Balanced • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>030Video1080Smallest</code></td>
 <td>1080p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>040Video720High</code></td>
 <td>720p • High quality • MP4</td>
-<td><code>kim_all video --size hd720 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 17 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>050Video720Balanced</code></td>
 <td>720p • Balanced • MP4</td>
-<td><code>kim_all video --size hd720 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 23 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>060Video720Smallest</code></td>
 <td>720p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd720 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 29 --codec libx264 --container mp4 -- %F</code></td>
 </tr>
 </tbody>
 </table>
@@ -954,32 +955,32 @@
 <tr>
 <td><code>010Video1080High</code></td>
 <td>1080p • High quality • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>020Video1080Balanced</code></td>
 <td>1080p • Balanced • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>030Video1080Smallest</code></td>
 <td>1080p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd1080 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>040Video720High</code></td>
 <td>720p • High quality • MP4</td>
-<td><code>kim_all video --size hd720 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 17 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>050Video720Balanced</code></td>
 <td>720p • Balanced • MP4</td>
-<td><code>kim_all video --size hd720 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 23 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 <tr>
 <td><code>060Video720Smallest</code></td>
 <td>720p • Smallest file • MP4</td>
-<td><code>kim_all video --size hd720 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
+<td><code>python3 kim_video_convert.py --size hd720 --crf 29 --codec libx265 --container mp4 -- %F</code></td>
 </tr>
 </tbody>
 </table>

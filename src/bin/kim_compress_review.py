@@ -33,7 +33,8 @@ from kim_compress_artifact import (
     CompressionOptions,
 )
 from kim_process import check_source, trace_milestone
-from kim_preview import compression_review_records, verify_plan
+from kim_preview import compression_review_records
+from kim_plan_validation import verify_plan
 from kim_review_classification import FULL, PARTIAL
 from kim_review_ui import (
     DestinationControls,
@@ -698,9 +699,9 @@ def run_compression_review(
             )
             return
 
-        from kim_preview import _preservation_approval_digest
+        from kim_plan_validation import preservation_approval_digest
 
-        approved_plan = dict(plan, preservation_digest=_preservation_approval_digest(plan))
+        approved_plan = dict(plan, preservation_digest=preservation_approval_digest(plan))
         outcome_holder[0] = ReviewOutcome(
             "apply",
             destination,

@@ -229,3 +229,131 @@ class OriginalImageCacheTests(unittest.TestCase):
             self.assertFalse(
                 cache.decoding(source, expected)
             )
+
+    def test_derived_thumbnails_are_reused_and_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "thumb_src.jpg"
+            image = QImage(320, 200, QImage.Format_RGB32)
+            image.fill(0xff336699)
+            self.assertTrue(image.save(str(source), "JPEG"))
+
+            stamp = source_token(source.lstat())
+            cache = OriginalImageCache(
+                maximum_bytes=1024 * 1024,
+                maximum_size=QSize(320, 200),
+            )
+
+            first = cache.thumbnail(source, stamp, QSize(84, 64))
+            second = cache.thumbnail(source, stamp, QSize(84, 64))
+            other = cache.thumbnail(source, stamp, QSize(64, 48))
+
+            self.assertEqual(first.size(), second.size())
+            self.assertNotEqual(first.size(), other.size())
+            self.assertEqual(cache.misses, 1)
+            self.assertEqual(cache.thumbnail_misses, 2)
+            self.assertEqual(cache.thumbnail_hits, 1)
+            self.assertLessEqual(cache.used_bytes, cache.maximum_bytes)
+
+            cache.clear()
+            self.assertEqual(cache.used_bytes, 0)
+            self.assertEqual(cache._thumbnail_bytes, 0)
+            self.assertEqual(len(cache._thumbnails), 0)
+
+    def test_thumbnail_callers_cannot_mutate_cached_images(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.png"
+            image = QImage(100, 80, QImage.Format_RGB32)
+            image.fill(0xff336699)
+            self.assertTrue(image.save(str(source)))
+            stamp = source_token(source.lstat())
+            cache = OriginalImageCache(maximum_bytes=100_000)
+            size = QSize(40, 32)
+            first = cache.thumbnail(source, stamp, size)
+            first.fill(0xffffffff)
+
+            def replace_pixels(_):
+                copy = cache.thumbnail(source, stamp, size)
+                initial = copy.pixel(0, 0)
+                copy.bits()[0] = 0
+                return initial
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                self.assertEqual(list(pool.map(replace_pixels, range(40))), [0xff336699] * 40)
+            self.assertLessEqual(cache.used_bytes, cache.maximum_bytes)
+
+    def test_thumbnails_reclaimed_before_originals_under_pressure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = OriginalImageCache(
+                maximum_bytes=120_000,
+                maximum_size=QSize(160, 100),
+            )
+            sources = []
+            for idx in range(3):
+                p = Path(folder) / f"p_{idx}.jpg"
+                img = QImage(160, 100, QImage.Format_RGB32)
+                img.fill(0xff112233 + idx)
+                self.assertTrue(img.save(str(p), "JPEG"))
+                sources.append((p, source_token(p.stat())))
+
+            cache.thumbnail(sources[0][0], sources[0][1], QSize(80, 50))
+            self.assertGreater(len(cache._thumbnails), 0)
+            cache.get(sources[1][0], sources[1][1])
+            self.assertLessEqual(cache.used_bytes, cache.maximum_bytes)
+            cache.get(sources[2][0], sources[2][1])
+            self.assertLessEqual(cache.used_bytes, cache.maximum_bytes)
+            self.assertEqual(len(cache._thumbnails), 0)
+
+
+class PreviewDialogCacheReuseTests(unittest.TestCase):
+    def test_preview_dialog_shares_original_cache_with_preview_view(self):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QImage
+        from PySide6.QtWidgets import QApplication
+        from kim_image_cache import OriginalImageCache
+        from kim_preview import qt_classes
+        from kim_process import identity
+
+        app = QApplication.instance() or QApplication([])
+        _, _, PreviewDialog = qt_classes()
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sample.png"
+            image = QImage(32, 24, QImage.Format_RGB32)
+            image.fill(QColor("steelblue"))
+            self.assertTrue(image.save(str(source), "PNG"))
+
+            spec = {
+                "operation": "convert",
+                "policy": "create",
+                "files": [str(source)],
+                "seeds": [str(source.with_suffix(".jpg"))],
+                "config": {"format": "jpeg", "return_to_settings": "true"},
+            }
+
+            shared = OriginalImageCache()
+            stamp = identity(source)[:5]
+            shared.thumbnail(source, stamp, QSize(84, 64))
+            self.assertEqual(shared.misses, 1)
+            self.assertEqual(shared.hits, 0)
+
+            review = PreviewDialog(spec, original_cache=shared)
+            try:
+                self.assertIs(review.view._original_cache, shared)
+                review.view._original_cache.thumbnail(source, stamp, QSize(84, 64))
+                self.assertEqual(shared.misses, 1)
+                self.assertEqual(shared.thumbnail_hits, 1)
+                self.assertEqual(shared.hits, 0)
+
+                # Source replacement invalidates the old identity key safely.
+                image2 = QImage(40, 30, QImage.Format_RGB32)
+                image2.fill(QColor("crimson"))
+                self.assertTrue(image2.save(str(source), "PNG"))
+                new_stamp = identity(source)[:5]
+                self.assertNotEqual(new_stamp, stamp)
+                shared.thumbnail(source, new_stamp, QSize(84, 64))
+                self.assertEqual(shared.misses, 2)
+            finally:
+                review.deleteLater()
+                app.processEvents()

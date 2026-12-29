@@ -1543,6 +1543,61 @@ def update_review_table_values(table, rows, skipped_rows=(),
 
 from PySide6.QtCore import QThread, Signal
 
+
+class AcknowledgedBatchWorker(QThread):
+    """Deliver one bounded result batch at a time with cancellation-safe backpressure.
+
+    GUI consumers should verify sender identity and call acknowledge_batch()
+    in a finally block so the producer cannot accumulate unbounded queues.
+    """
+
+    batch_ready = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        from threading import Event
+
+        self._batch_consumed = Event()
+
+    def acknowledge_batch(self):
+        self._batch_consumed.set()
+
+    def emit_batch(self, batch):
+        if self.isInterruptionRequested() or not batch:
+            return not self.isInterruptionRequested()
+
+        payload = tuple(batch)
+        self._batch_consumed.clear()
+        self.batch_ready.emit(payload)
+
+        while not self._batch_consumed.wait(0.025):
+            if self.isInterruptionRequested():
+                return False
+
+        return not self.isInterruptionRequested()
+
+    def emit_batches(self, items, *, batch_size=16, flush_interval=0.025):
+        """Emit items in acknowledged batches bounded by count or flush interval."""
+        from time import monotonic
+
+        limit = max(1, int(batch_size))
+        batch = []
+        deadline = 0.0
+        for item in items:
+            if self.isInterruptionRequested():
+                return False
+            batch.append(item)
+            if len(batch) >= limit or monotonic() >= deadline:
+                if not self.emit_batch(batch):
+                    return False
+                batch.clear()
+                deadline = monotonic() + flush_interval
+        if batch:
+            return self.emit_batch(batch)
+        return not self.isInterruptionRequested()
+
+
 class ReviewPreparationWorker(QThread):
     """Cancellable preparation owned by the actual review dialog."""
 

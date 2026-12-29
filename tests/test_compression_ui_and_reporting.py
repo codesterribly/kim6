@@ -463,7 +463,7 @@ class CompressionUIAndReportingTests(unittest.TestCase):
             self.assertIn("JPEG", tab_values)
             self.assertNotIn("HEIC", tab_values)
             self.assertNotIn("HEIF", tab_values)
-            self.assertEqual(dialog.compress_table.rowCount(), 2)
+            self.assertEqual(dialog.compress_table.model().rowCount(), 2)
         finally:
             dialog.close()
             dialog.deleteLater()

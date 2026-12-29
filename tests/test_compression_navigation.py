@@ -68,9 +68,10 @@ def drive_compression_dialogs():
 
                 calls = config.with_name('calls.jsonl').read_text().splitlines()
                 assert not any(is_publication_encode(json.loads(line)) for line in calls)
-                table = dialog.findChild(QTableWidget)
-                rows = [[table.item(row, col).text() for col in range(table.columnCount())]
-                        for row in range(table.rowCount())]
+                table = dialog.compress_table if settings else dialog.findChild(QTableWidget)
+                model = table.model()
+                rows = [[model.index(row, col).data() for col in range(model.columnCount())]
+                        for row in range(model.rowCount())]
                 if settings:
                     fields = [dialog.fields[name] for name in names]
                     if not screens:

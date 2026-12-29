@@ -1475,5 +1475,85 @@ class CombinedMetadataObservationTests(unittest.TestCase):
                 )
 
 
+class ImageHealthFilterModernizationTests(unittest.TestCase):
+    def test_filter_set_filter_uses_supported_api_and_skips_noops(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        app = QApplication.instance() or QApplication([])
+        captured = {}
+
+        def fake_exec(win):
+            win.timer.stop()
+            if win.worker:
+                win.worker.requestInterruption()
+                win.worker.wait(2000)
+            captured["win"] = win
+            rows = [
+                {
+                    "path": "/photos/alpha.jpg",
+                    "extension": "jpg",
+                    "suggested": "png",
+                    "format": "JPEG",
+                    "dimensions": "100x80",
+                    "size": 2048,
+                    "frames": 1,
+                    "status": "mismatch",
+                    "checks": {},
+                },
+                {
+                    "path": "/photos/beta.jpg",
+                    "extension": "jpg",
+                    "suggested": "",
+                    "format": "JPEG",
+                    "dimensions": "100x80",
+                    "size": 1024,
+                    "frames": 1,
+                    "status": "ok",
+                    "checks": {},
+                },
+            ]
+            win.model.clear()
+            win.model.append(rows)
+            win.model.statuses[0] = "mismatch"
+            captured["filenames"] = list(win.model.filenames)
+            captured["sizes_display"] = [
+                win.model.data(win.model.index(r, 4), Qt.DisplayRole)
+                for r in range(2)
+            ]
+            captured["sizes_sort"] = [
+                win.model.data(win.model.index(r, 4), Qt.UserRole)
+                for r in range(2)
+            ]
+            # Filtering via supported API
+            calls = []
+            orig_invalidate = win.proxy.invalidateFilter
+            win.proxy.invalidateFilter = lambda: (calls.append("legacy"), orig_invalidate())
+            win.proxy.set_filter("", "attention")
+            captured["attention_rows"] = win.proxy.rowCount()
+            win.proxy.set_filter("beta", "")
+            captured["search_rows"] = win.proxy.rowCount()
+            win.proxy.set_filter("beta", "")  # identical no-op
+            win.proxy.set_filter("", "")
+            captured["all_rows"] = win.proxy.rowCount()
+            captured["legacy_calls"] = len(calls)
+            return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "a.jpg"
+            fixture.write_bytes(b"x")
+            with patch.object(QDialog, "exec", fake_exec):
+                health.run_selection([str(fixture)])
+
+        self.assertEqual(captured["filenames"], ["alpha.jpg", "beta.jpg"])
+        self.assertEqual(captured["sizes_sort"], [2048, 1024])
+        self.assertEqual(captured["attention_rows"], 1)
+        self.assertEqual(captured["search_rows"], 1)
+        self.assertEqual(captured["all_rows"], 2)
+        if hasattr(captured["win"].proxy, "beginFilterChange"):
+            self.assertEqual(captured["legacy_calls"], 0)
+        app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

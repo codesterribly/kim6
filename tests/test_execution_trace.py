@@ -567,6 +567,131 @@ assert all(
 )
 """, directory)
 
+    def test_startup_failure_keeps_its_report(self):
+        import time
+
+        composition = Path(__file__).resolve().parents[1] / "src/bin/kim_composition.py"
+        with tempfile.TemporaryDirectory() as directory:
+            now = time.time_ns() // 1000
+            result = subprocess.run(
+                [sys.executable, "-B", str(composition), "slideshow"],
+                capture_output=True, timeout=10,
+                env=dict(
+                    os.environ, KIMNG_TRACE="1", XDG_STATE_HOME=directory,
+                    KIMNG_TRACE_DISPATCH_US=str(now - 1000),
+                    KIMNG_TRACE_HANDOFF_US=str(now),
+                ),
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            report, = Path(directory).rglob("report.json")
+            self.assertIn(
+                "startup.handoff_to_activation",
+                {span["name"] for span in json.loads(report.read_text())["internal_spans"]},
+            )
+
+    def test_cancel_and_readiness_points_do_not_count_as_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import time
+import kim_trace as trace
+
+time.sleep(0.04)
+trace.milestone("cancel.requested")
+trace.milestone("gui.first_review_actionable")
+report = trace.snapshot()
+assert report["review_timing"]["activation_to_first_actionable_seconds"] >= 0.04
+assert report["review_timing"]["active_work_before_actionable_seconds"] == 0
+assert all(p["phase"] != "cleanup" for p in report["phases"])
+assert not any(op["label"] in ("cancel.requested", "gui.first_review_actionable")
+               for op in report["bottlenecks"]["top_operations"])
+""", directory)
+
+    def test_settings_dwell_is_separate_from_review_preparation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import time
+import kim_trace as trace
+
+settings_start = time.perf_counter_ns()
+time.sleep(0.12)
+trace.record_dialog_interval(settings_start)
+
+with trace.phase_scope("review_readiness"):
+    prep_start = time.perf_counter_ns()
+    time.sleep(0.02)
+    trace.record_interval("review.compression.prepare", prep_start)
+
+trace.milestone("gui.first_review_actionable")
+report = trace.snapshot()
+rt = report["review_timing"]
+assert rt is not None, report
+assert rt["activation_to_first_actionable_seconds"] >= 0.12, rt
+assert rt["pre_review_dialog_seconds"] >= 0.10, rt
+assert rt["review_preparation_work_seconds"] < 0.09, rt
+assert rt["review_preparation_work_seconds"] >= 0.015, rt
+assert rt["uninstrumented_pre_review_seconds"] >= 0.08, rt
+
+# Point milestone must NOT inflate review_readiness phase duration.
+review_phase = next(p for p in report["phases"] if p["phase"] == "review_readiness")
+assert review_phase["wall_seconds"] < 0.09, review_phase
+
+# Dialog lifetime must NOT be classified as exclusively user decision time.
+assert all(p["phase"] != "user_decision" for p in report["phases"]), report
+assert report["dialog_activity"]["uninstrumented_dialog_seconds"] == report["dialog_activity"]["idle_wait_seconds"]
+text = trace.summary(report)
+assert "not exclusively user decision time" in text, text
+assert "Review readiness timing:" in text, text
+""", directory)
+
+    def test_overlapping_dialogs_merge_without_double_counting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import time
+import kim_trace as trace
+
+t0 = time.perf_counter_ns()
+# Two overlapping dialogs spanning [t0, t0+0.20s] total, not 0.30s.
+trace.record_dialog_interval(t0, t0 + 150_000_000)
+trace.record_dialog_interval(t0 + 50_000_000, t0 + 200_000_000)
+# Active work overlapping [t0+0.08s, t0+0.12s] = 0.04s.
+trace.record_interval("review.plan", t0 + 80_000_000)
+report = trace.snapshot()
+da = report["dialog_activity"]
+assert abs(da["dialog_lifetime_seconds"] - 0.20) < 0.02, da
+assert da["uninstrumented_dialog_seconds"] <= da["dialog_lifetime_seconds"], da
+""", directory)
+
+    def test_default_only_phase_scope_preserves_explicit_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from kim_process import run_process, trace_phase_scope
+import kim_trace as trace
+
+# Unclassified caller gets default_only phase.
+with trace_phase_scope("inspection", default_only=True):
+    run_process([sys.executable, "-c", "pass"])
+
+# Explicit caller phase is NOT overridden by default_only.
+with trace_phase_scope("verification"):
+    with trace_phase_scope("inspection", default_only=True):
+        run_process([sys.executable, "-c", "pass"])
+
+phases = {row["phase"] for row in trace.snapshot()["aggregates"]}
+assert phases == {"inspection", "verification"}, phases
+""", directory)
+
+    def test_disabled_trace_phase_scope_has_no_trace_import(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+from kim_process import trace_phase_scope
+
+with trace_phase_scope("inspection", default_only=True):
+    pass
+assert "kim_trace" not in sys.modules
+""", directory, enabled=False)
+
 
 if __name__ == "__main__":
     unittest.main()

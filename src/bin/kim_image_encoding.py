@@ -3162,6 +3162,7 @@ _IMAGE_OBSERVATION_LIMIT = 16384
 
 _OBSERVATION_FIELDS = (
     "%m", "%w", "%h", "%n", "%[orientation]",
+    "%z", "%[colorspace]", "%[channels]",
 )
 
 _OBSERVATION_FORMAT = "|".join(_OBSERVATION_FIELDS) + "\n"
@@ -3173,10 +3174,16 @@ _OBSERVATION_PROJECTIONS = {
     "%m|%w|%h|%[orientation]\n": (0, 1, 2, 4),
     "%m|%w|%h|%n\n": (0, 1, 2, 3),
     "%m|%w|%h|%n|%[orientation]\n": (0, 1, 2, 3, 4),
+    "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]\n": (0, 1, 2, 3, 4, 5, 6),
+    "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]|%[channels]\n": (0, 1, 2, 3, 4, 5, 6, 7),
     "%m %w %h %n\n": (0, 1, 2, 3),
     "%m %w %h\n": (0, 1, 2),
+    "%m %w %h": (0, 1, 2),
     "%w|%h|%[orientation]\n": (1, 2, 4),
     "%w %h": (1, 2),
+    "%z|%[channels]|%[colorspace]\n": (5, 7, 6),
+    "%z|%[channels]": (5, 7),
+    "%[colorspace]": (6,),
 }
 
 
@@ -3470,7 +3477,7 @@ def inspect_image_descriptor(
 
             for record in records:
                 if (
-                    len(record) != 5
+                    len(record) != 8
                     or not record[0].isalnum()
                     or any(
                         not value.isdecimal()
@@ -3484,6 +3491,12 @@ def inspect_image_descriptor(
                         "LeftTop", "RightTop",
                         "RightBottom", "LeftBottom",
                     )
+                    or not record[5].isdecimal()
+                    or int(record[5]) <= 0
+                    or not record[6]
+                    or not record[7]
+                    or any(ord(c) < 32 or ord(c) > 126 for c in record[6])
+                    or any(ord(c) < 32 or ord(c) > 126 for c in record[7])
                 ):
                     raise ValueError(
                         "Invalid expanded image observation"
@@ -3520,7 +3533,8 @@ def inspect_image_descriptor(
 
     separator = "|" if "|" in normalized else " "
 
-    projected = "\n".join(
+    record_separator = "\n" if normalized.endswith("\n") else ""
+    projected = record_separator.join(
         separator.join(
             record[index]
             for index in projection
@@ -3528,8 +3542,7 @@ def inspect_image_descriptor(
         for record in observed
     )
 
-    if normalized.endswith("\n"):
-        projected += "\n"
+    projected += record_separator
 
     return subprocess.CompletedProcess(
         args=("magick", "identify", "<shared image observation>"),
@@ -8061,7 +8074,8 @@ def _transform_arguments(entry):
 def verify_reviewed_transform(plan, entries=None):
     """Validate the native plan and its selected sources before staging."""
     import os
-    from kim_preview import physical_target_key, verify_entry, verify_plan
+    from kim_destination import physical_target_key, verify_entry
+    from kim_plan_validation import verify_plan
     from kim_review_classification import classify_preservation
 
     operation = plan.get("operation")
@@ -8345,8 +8359,8 @@ def verify_image_approval_against_request(plan, expected_request):
         classified_plan_inventory,
         logical_absolute,
         physical_target_key,
-        verify_plan,
     )
+    from kim_plan_validation import verify_plan
 
     if not isinstance(expected_request, dict):
         raise ValueError("Missing authoritative image operation request.")

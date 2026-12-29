@@ -21,6 +21,8 @@ import kim_jpeg_gainmap as gm
 import kim_jpeg_lossless as jl
 from kim_destination import publish_reviewed_derivative
 import kim_preview
+from kim_destination import verify_entry
+from kim_plan_validation import verify_dependencies
 import kim_samsung_sef as sef
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "hdr"
@@ -106,12 +108,12 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
             # Guard and publish-derivative must both succeed for logical alias path
             import json
             loaded = json.loads(plan_path.read_text(encoding="utf-8"))
-            kim_preview.verify_dependencies(loaded)
+            verify_dependencies(loaded)
             checked_target = kim_preview.approved_path(loaded, target)
             checked_entry = next(
                 e for e in loaded["entries"] if e.get("target") == checked_target
             )
-            kim_preview.verify_entry(checked_entry)
+            verify_entry(checked_entry)
 
             stage_dir = real_dir / ".kimng-stage.test01"
             stage_dir.mkdir(mode=0o700)
@@ -123,7 +125,7 @@ class Phase1RotateFlipAndAliasTests(unittest.TestCase):
             )
             self.assertEqual((w, h), (64, 48))
 
-            kim_preview.verify_dependencies(loaded)
+            verify_dependencies(loaded)
             pub_target = kim_preview.approved_path(loaded, target)
             pub_source = kim_preview.approved_path(loaded, alias_src)
             matches = [
