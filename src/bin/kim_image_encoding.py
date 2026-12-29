@@ -1499,82 +1499,188 @@ def _jxl_displayed_dimensions(info):
     return info.width, info.height
 
 
+def qualify_pam_source(source, identity, *, timeout=60):
+    """Establish an independently observed PAM representation."""
+    result = inspect_image_source(
+        source, identity,
+        fields="%z|%[channels]|%[colorspace]" + chr(10),
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise ValueError("Cannot establish PAM source representation.")
+
+    records = result.stdout.decode("ascii").strip().splitlines()
+    if len(records) != 1:
+        raise ValueError("PAM requires one qualified still image.")
+
+    parts = records[0].split("|")
+    if len(parts) != 3:
+        raise ValueError("Invalid PAM source representation.")
+
+    bits, channels, colorspace = parts
+    channel_tokens = channels.lower().split()
+
+    models = {
+        ("gray", "Gray"): "Grayscale",
+        ("graya", "Gray"): "Grayscale+Alpha",
+        ("srgb", "sRGB"): "RGB",
+        ("srgba", "sRGB"): "RGB+Alpha",
+    }
+
+    model = models.get(
+        (channel_tokens[0], colorspace)
+    ) if channel_tokens else None
+
+    if model is None or bits not in ("8", "16"):
+        raise ValueError(
+            "PAM requires qualified 8-bit or 16-bit grayscale "
+            "or sRGB samples, with optional alpha."
+        )
+
+    count, tuple_type = _PAM_CHANNEL_SPECS[model]
+    return {
+        "model": model,
+        "tuple_type": tuple_type,
+        "depth": count,
+        "bits": int(bits),
+        "maxval": 255 if bits == "8" else 65535,
+    }
+
+
+def verify_pam_output(
+    destination, dimensions=None, *,
+    tuple_type=None, depth=None, maxval=None,
+):
+    """Verify qualified PAM representation and exact raster length."""
+    import os
+    from kim_process import (
+        check_source, checkpoint, open_inspection_fd, source_token,
+    )
+
+    destination = Path(destination)
+    identity = source_token(destination.lstat())
+    qualified = {
+        name: count
+        for count, name in _PAM_CHANNEL_SPECS.values()
+    }
+
+    checkpoint()
+    check_source(destination, identity)
+
+    with os.fdopen(open_inspection_fd(destination), "rb") as stream:
+        initial = os.fstat(stream.fileno())
+        if source_token(initial) != identity:
+            raise ValueError("PAM changed before verification.")
+
+        magic = stream.readline(64)
+        if magic != b"P7\n":
+            raise ValueError("Invalid PAM magic.")
+
+        fields = {}
+        header_bytes = len(magic)
+
+        while header_bytes < 4096:
+            line = stream.readline(
+                min(256, 4096 - header_bytes)
+            )
+            if not line or not line.endswith(b"\n"):
+                raise ValueError("Incomplete or oversized PAM header.")
+
+            header_bytes += len(line)
+            stripped = line.strip()
+
+            if not stripped or stripped.startswith(b"#"):
+                continue
+
+            if stripped == b"ENDHDR":
+                break
+
+            parts = stripped.decode("ascii").split(None, 1)
+            if len(parts) != 2:
+                raise ValueError("Malformed PAM header field.")
+
+            key, value = parts
+            if key in fields:
+                raise ValueError("Duplicate PAM header field: " + key)
+
+            fields[key] = value
+        else:
+            raise ValueError("Incomplete or oversized PAM header.")
+
+        required = {"WIDTH", "HEIGHT", "DEPTH", "MAXVAL", "TUPLTYPE"}
+        if set(fields) != required:
+            raise ValueError("Missing or unsupported PAM header fields.")
+
+        numbers = ("WIDTH", "HEIGHT", "DEPTH", "MAXVAL")
+        if any(not fields[key].isdecimal() for key in numbers):
+            raise ValueError("Invalid PAM numeric field.")
+
+        width, height, channels, samples = (
+            int(fields[key]) for key in numbers
+        )
+        model = fields["TUPLTYPE"]
+
+        if width <= 0 or height <= 0:
+            raise ValueError("Invalid PAM dimensions.")
+
+        if qualified.get(model) != channels:
+            raise ValueError("Unsupported PAM channel representation.")
+
+        if samples not in (255, 65535):
+            raise ValueError("Unsupported PAM sample precision.")
+
+        if dimensions is not None and (width, height) != tuple(dimensions):
+            raise ValueError("PAM geometry differs from expected dimensions.")
+
+        if tuple_type is not None and model != tuple_type:
+            raise ValueError("PAM channel semantics differ from expectation.")
+
+        if depth is not None and channels != depth:
+            raise ValueError("PAM channel count differs from expectation.")
+
+        if maxval is not None and samples != maxval:
+            raise ValueError("PAM sample precision differs from expectation.")
+
+        expected_size = (
+            header_bytes + width * height * channels
+            * (1 if samples == 255 else 2)
+        )
+
+        if initial.st_size != expected_size:
+            raise ValueError("PAM raster payload size mismatch.")
+
+        if source_token(os.fstat(stream.fileno())) != identity:
+            raise ValueError("PAM changed during verification.")
+
+    check_source(destination, identity)
+    checkpoint()
+
+    return {
+        "width": width,
+        "height": height,
+        "depth": channels,
+        "maxval": samples,
+        "tuple_type": model,
+    }
+
+
 def _verify_pam_file(
     path, expected_width, expected_height, expected_depth, expected_channels
 ):
-    """Verify uncompressed PAM header and exact raster byte length."""
+    """Verify the JPEG XL decoder's expected PAM representation."""
     spec = _PAM_CHANNEL_SPECS.get(expected_channels)
     if spec is None or expected_depth not in (8, 16):
         raise ValueError("Unsupported JPEG XL PAM verification contract")
 
-    expected_num_channels, expected_tupltype = spec
-    expected_maxval = 65535 if expected_depth == 16 else 255
-    bytes_per_sample = 2 if expected_depth == 16 else 1
+    channels, tuple_type = spec
 
-    path = Path(path)
-    if not path.is_file():
-        raise ValueError("JPEG XL decoder produced no PAM output")
-
-    fields = {}
-    with path.open("rb") as stream:
-        magic = stream.readline(64)
-        if magic.strip() != b"P7":
-            raise ValueError("Invalid PAM header from JPEG XL decoder")
-
-        header_bytes = len(magic)
-        found_endhdr = False
-        for _ in range(32):
-            line = stream.readline(256)
-            if not line:
-                break
-            header_bytes += len(line)
-            if header_bytes > 4096:
-                raise ValueError("Oversized PAM header from JPEG XL decoder")
-            stripped = line.strip()
-            if not stripped or stripped.startswith(b"#"):
-                continue
-            if stripped == b"ENDHDR":
-                found_endhdr = True
-                break
-            parts = stripped.decode("ascii", errors="strict").split(None, 1)
-            if len(parts) != 2:
-                raise ValueError("Malformed PAM header field")
-            fields[parts[0]] = parts[1].strip()
-
-        if not found_endhdr:
-            raise ValueError("Truncated PAM header from JPEG XL decoder")
-
-    try:
-        width = int(fields["WIDTH"])
-        height = int(fields["HEIGHT"])
-        num_channels = int(fields["DEPTH"])
-        maxval = int(fields["MAXVAL"])
-        tupltype = fields["TUPLTYPE"]
-    except (KeyError, ValueError) as exc:
-        raise ValueError("Incomplete PAM header from JPEG XL decoder") from exc
-
-    if (width, height) != (expected_width, expected_height):
-        raise ValueError(
-            "Decoded JPEG XL geometry mismatch "
-            f"(expected {expected_width}x{expected_height}, got {width}x{height})"
-        )
-
-    if maxval != expected_maxval:
-        raise ValueError("JPEG XL decoder changed sample depth")
-
-    if (num_channels, tupltype) != (expected_num_channels, expected_tupltype):
-        raise ValueError("JPEG XL decoder changed channel semantics")
-
-    expected_size = (
-        header_bytes
-        + expected_width * expected_height * expected_num_channels * bytes_per_sample
+    verify_pam_output(
+        path,
+        (expected_width, expected_height),
+        tuple_type=tuple_type,
+        depth=channels,
+        maxval=255 if expected_depth == 8 else 65535,
     )
-    actual_size = path.stat().st_size
-    if actual_size != expected_size:
-        raise ValueError(
-            "Decoded JPEG XL pixel buffer size mismatch "
-            f"(expected {expected_size}, got {actual_size})"
-        )
 
 
 def _jxl_metadata_boxes(source, identity, *, allow_compressed=False):
@@ -6048,6 +6154,16 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     ):
         raise ValueError("Output dimensions differ from reviewed geometry.")
 
+    pam_contract = None
+    if output_class == "PAM":
+        pam_contract = qualify_pam_source(
+            pixels, pixel_identity, timeout=timeout,
+        )
+        if entry.get("pam_representation") != pam_contract:
+            raise ValueError(
+                "PAM representation differs from reviewed source."
+            )
+
     sdr_alpha = False
     sdr_depth = 8
     sdr_profile = b""
@@ -6141,6 +6257,18 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             "-define", "dds:mipmaps=0",
         ))
 
+    if pam_contract is not None:
+        image_type = {
+            "Grayscale": "Grayscale",
+            "Grayscale+Alpha": "GrayscaleAlpha",
+            "RGB": "TrueColor",
+            "RGB+Alpha": "TrueColorAlpha",
+        }[pam_contract["model"]]
+        flags.extend((
+            "-type", image_type,
+            "-depth", str(pam_contract["bits"]),
+        ))
+
     coder = _explicit_convert_coder(fmt)
     checkpoint()
     if output_class == "EXR":
@@ -6197,6 +6325,14 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
 
     if output_class == "DDS":
         verify_dds_output(destination, output_dimensions, alpha=sdr_alpha)
+
+    if pam_contract is not None:
+        verify_pam_output(
+            destination, output_dimensions,
+            tuple_type=pam_contract["tuple_type"],
+            depth=pam_contract["depth"],
+            maxval=pam_contract["maxval"],
+        )
 
     if output_class == "PNG":
         verify_png_depth(destination, conversion_png_depth(config))

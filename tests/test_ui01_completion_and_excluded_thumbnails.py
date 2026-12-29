@@ -283,65 +283,109 @@ class UI01CompletionAndExcludedThumbnailsTests(unittest.TestCase):
         artifact_dir = self.root / "artifact_cache"
         observed = {}
 
+        from kim_image_cache import OriginalImageCache
+        from kim_review_ui import InventoryThumbnailScheduler
+
+        cache = OriginalImageCache(maximum_bytes=512 * 1024)
+        schedulers = []
+        real_init = InventoryThumbnailScheduler.__init__
+
+        def capture_scheduler(scheduler, *args, **kwargs):
+            real_init(scheduler, *args, **kwargs)
+            schedulers.append(scheduler)
+
         def _inspect_thumbnails(dialog):
             dialog.show()
+            scheduler = next(
+                item for item in schedulers if item.parent is dialog
+            )
+
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
                 self.app.processEvents()
-                if (
-                    not dialog.table.item(bmp_row, 0).icon().isNull()
-                    and not dialog.table.item(bmp2_row, 0).icon().isNull()
-                    and not dialog.table.item(late_row, 0).icon().isNull()
+                if all(
+                    scheduler.is_loaded(records[row][0])
+                    for row in (
+                        bmp_row, bmp2_row, late_row,
+                        malformed_row, corrupt_row,
+                    )
                 ):
                     break
                 time.sleep(0.02)
 
-            observed["bmp_icon_null"] = dialog.table.item(bmp_row, 0).icon().isNull()
-            observed["malformed_icon_null"] = dialog.table.item(malformed_row, 0).icon().isNull()
-            observed["corrupt_icon_null"] = dialog.table.item(corrupt_row, 0).icon().isNull()
-            # Inventory thumbnails must NOT accumulate in originals.
-            observed["originals_after_thumbs"] = len(dialog._originals_ref)
+            observed["bmp_icon_null"] = dialog.table.item(
+                bmp_row, 0
+            ).icon().isNull()
+            observed["bmp2_icon_null"] = dialog.table.item(
+                bmp2_row, 0
+            ).icon().isNull()
+            observed["late_icon_null"] = dialog.table.item(
+                late_row, 0
+            ).icon().isNull()
+            observed["malformed_icon_null"] = dialog.table.item(
+                malformed_row, 0
+            ).icon().isNull()
+            observed["corrupt_icon_null"] = dialog.table.item(
+                corrupt_row, 0
+            ).icon().isNull()
 
-            # 1. Select excluded.bmp -> properly sized original preview (>72x54), NO planned preview.
-            dialog.table.selectRow(bmp_row)
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline:
-                self.app.processEvents()
-                if not dialog.canvases[0].image.isNull():
-                    break
-                time.sleep(0.02)
+            observed["cache_bytes"] = cache.used_bytes
+
+            for row in (bmp_row, bmp2_row, late_row):
+                self.assertEqual(
+                    dialog.table.item(row, 1).text(), "No output"
+                )
+                self.assertEqual(
+                    dialog.table.item(row, 2).text(), "Excluded"
+                )
+
+            original = cache.get(excluded_bmp, excluded_bmp_id)
             observed["orig_size"] = (
-                dialog.canvases[0].image.width(),
-                dialog.canvases[0].image.height(),
+                original.width(), original.height()
             )
-            observed["planned_null"] = dialog.canvases[1].image.isNull()
-            observed["planned_msg"] = dialog.canvases[1].message
 
-            # 2. Repeated excluded selections must keep originals bounded (<= 1).
             dialog.table.selectRow(bmp2_row)
+            self.app.processEvents()
+            cache.get(excluded_bmp2, excluded_bmp2_id)
+            observed["cache_bytes_after_switch"] = cache.used_bytes
+
+            # Re-request the thumbnail after changing its source.
+            # A cached original must not bypass identity validation.
+            _make_image(late_mutated_bmp, "BMP", w=64, h=64)
+
+            with self.assertRaises((OSError, ValueError)):
+                cache.get(late_mutated_bmp, late_mutated_id)
+
+            from PySide6.QtGui import QIcon
+            dialog.table.item(late_row, 0).setIcon(QIcon())
+            scheduler.invalidate([str(late_mutated_bmp)])
+            dialog.table.selectRow(late_row)
+            scheduler.schedule()
+
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
                 self.app.processEvents()
-                if not dialog.canvases[0].image.isNull():
+                if scheduler.is_loaded(str(late_mutated_bmp)):
                     break
                 time.sleep(0.02)
-            observed["originals_after_switch"] = len(dialog._originals_ref)
 
-            # 3. Mutate late_mutated.bmp AFTER its inventory thumbnail loaded, then select it.
-            _make_image(late_mutated_bmp, "BMP", w=64, h=64)
-            dialog.table.selectRow(late_row)
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                self.app.processEvents()
-                if dialog.preview_worker is None:
-                    break
-                time.sleep(0.02)
-            observed["late_mutated_orig_null"] = dialog.canvases[0].image.isNull()
-            observed["late_mutated_msg"] = dialog.canvases[0].message
+            observed["late_settled"] = scheduler.is_loaded(
+                str(late_mutated_bmp)
+            )
+            observed["late_mutated_icon_null"] = dialog.table.item(
+                late_row, 0
+            ).icon().isNull()
 
             return QDialog.Rejected
 
-        with patch.object(kcr.CompressionReview, "exec", _inspect_thumbnails):
+        with (
+            patch.object(
+                InventoryThumbnailScheduler, "__init__", capture_scheduler
+            ),
+            patch.object(
+                kcr.CompressionReview, "exec", _inspect_thumbnails
+            ),
+        ):
             kcr.run_compression_review(
                 plan,
                 sources=[str(eligible)],
@@ -354,21 +398,29 @@ class UI01CompletionAndExcludedThumbnailsTests(unittest.TestCase):
                 options=opts,
                 cache_dir=self.root / "preview_cache",
                 artifact_dir=artifact_dir,
+                original_cache=cache,
             )
 
         self.assertFalse(observed["bmp_icon_null"])
+        self.assertFalse(observed["bmp2_icon_null"])
+        self.assertFalse(observed["late_icon_null"])
         self.assertTrue(observed["malformed_icon_null"])
         self.assertTrue(observed["corrupt_icon_null"])
-        self.assertLessEqual(observed["originals_after_thumbs"], 1)
-        # Properly sized original preview from OriginalImageCache (NOT 72x54 thumbnail).
+
+        self.assertGreater(observed["cache_bytes"], 0)
+        self.assertLessEqual(
+            observed["cache_bytes"], cache.maximum_bytes
+        )
+        self.assertLessEqual(
+            observed["cache_bytes_after_switch"], cache.maximum_bytes
+        )
         self.assertGreater(observed["orig_size"][0], 72)
         self.assertGreater(observed["orig_size"][1], 54)
-        self.assertTrue(observed["planned_null"])
-        self.assertEqual(observed["planned_msg"], "No output planned")
-        self.assertLessEqual(observed["originals_after_switch"], 1)
-        # Changed source after thumbnail load cannot retrieve stale original preview.
-        self.assertTrue(observed["late_mutated_orig_null"])
-        self.assertEqual(observed["late_mutated_msg"], "Original preview unavailable")
+        self.assertTrue(observed["late_settled"])
+        self.assertTrue(observed["late_mutated_icon_null"])
+        self.assertTrue(schedulers)
+        self.assertTrue(all(s.is_idle() for s in schedulers))
+
         # No compression artifact generated for any excluded BMP.
         if artifact_dir.exists():
             self.assertFalse(any("bmp" in p.name.lower() for p in artifact_dir.rglob("*")))
@@ -437,24 +489,43 @@ class UI01CompletionAndExcludedThumbnailsTests(unittest.TestCase):
         )
         self.assertEqual([e["source"] for e in plan["entries"]], [str(eligible)])
 
+        from kim_review_ui import InventoryThumbnailScheduler
+
         started = threading.Event()
+        cancelled = threading.Event()
+        exited = threading.Event()
+        schedulers = []
+
         real_get = OriginalImageCache.get
+        real_init = InventoryThumbnailScheduler.__init__
+
+        def capture_scheduler(scheduler, *args, **kwargs):
+            real_init(scheduler, *args, **kwargs)
+            schedulers.append(scheduler)
 
         def slow_get(self_cache, source, expected):
-            if Path(source).name == "blocked.bmp":
-                started.set()
-                from kim_process import checkpoint
-                for _ in range(25):
+            if Path(source).name != "blocked.bmp":
+                return real_get(self_cache, source, expected)
+
+            from kim_process import checkpoint
+            started.set()
+            try:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
                     checkpoint()
-                    time.sleep(0.02)
-            return real_get(self_cache, source, expected)
+                    time.sleep(0.01)
+                return real_get(self_cache, source, expected)
+            except ValueError:
+                cancelled.set()
+                raise
+            finally:
+                exited.set()
 
         real_review_exec = kcr.CompressionReview.exec
-        worker_after_close = {}
 
         def _select_and_close(dialog):
             def _trigger():
-                dialog.table.selectRow(1)  # blocked.bmp
+                dialog.table.selectRow(1)
                 deadline = time.monotonic() + 3.0
                 while not started.is_set() and time.monotonic() < deadline:
                     self.app.processEvents()
@@ -462,12 +533,13 @@ class UI01CompletionAndExcludedThumbnailsTests(unittest.TestCase):
                 dialog.reject()
 
             QTimer.singleShot(20, _trigger)
-            res = real_review_exec(dialog)
-            worker_after_close["worker"] = dialog.preview_worker
-            return res
+            return real_review_exec(dialog)
 
         with (
             patch.object(OriginalImageCache, "get", slow_get),
+            patch.object(
+                InventoryThumbnailScheduler, "__init__", capture_scheduler
+            ),
             patch.object(kcr.CompressionReview, "exec", _select_and_close),
         ):
             rev = kcr.run_compression_review(
@@ -486,7 +558,10 @@ class UI01CompletionAndExcludedThumbnailsTests(unittest.TestCase):
 
         self.assertEqual(rev.action, "cancel")
         self.assertTrue(started.is_set())
-        self.assertIsNone(worker_after_close["worker"])
+        self.assertTrue(cancelled.is_set())
+        self.assertTrue(exited.is_set())
+        self.assertTrue(schedulers)
+        self.assertTrue(all(s.is_idle() for s in schedulers))
         if outcome.settings_dialog is not None:
             outcome.settings_dialog.close()
             outcome.settings_dialog.deleteLater()

@@ -19,6 +19,16 @@ def _ok_result(stdout):
 
 
 class RecipeCapabilityReuseTests(unittest.TestCase):
+    def setUp(self):
+        # ImageMagick capability tests must not depend on optional
+        # native JPEG XL utilities installed on the test host.
+        native_jxl = patch.object(
+            encoding, 'reference_jxl_available', return_value=False
+        )
+        self.native_jxl = native_jxl.start()
+        self.addCleanup(native_jxl.stop)
+        image._input_name_filters.cache_clear()
+
     def tearDown(self):
         image._input_name_filters.cache_clear()
 
@@ -73,6 +83,76 @@ class RecipeCapabilityReuseTests(unittest.TestCase):
                 self.assertEqual(image.input_name_filters(),
                                  ['All Supported Images ()', 'All Files (*)'])
                 self.assertTrue(image.encoder_capabilities().supports('JPEG', 'write'))
+
+        self.assertEqual(command.call_count, 2)
+
+    def test_native_jxl_capability_is_independent_of_magick(self):
+        listing = (
+            'JPEG* JPEG rw- JPEG\\n'
+            'JXL* JXL --- JPEG XL\\n'
+        )
+
+        with patch.object(
+            process, 'run_process', return_value=_ok_result(listing)
+        ) as command:
+            with image.checked_input_headers({}):
+                registry = image.encoder_capabilities()
+
+                self.assertFalse(
+                    encoding.conversion_coder_supported(
+                        registry, 'JXL', 'read'
+                    )
+                )
+                self.assertFalse(
+                    encoding.conversion_coder_supported(
+                        registry, 'JXL', 'write'
+                    )
+                )
+                self.assertFalse(
+                    any('*.jxl' in row for row in image.input_name_filters())
+                )
+
+                self.native_jxl.return_value = True
+
+                self.assertTrue(
+                    encoding.conversion_coder_supported(
+                        registry, 'JXL', 'read'
+                    )
+                )
+                self.assertTrue(
+                    encoding.conversion_coder_supported(
+                        registry, 'JXL', 'write'
+                    )
+                )
+                self.assertIn(
+                    'JPEG XL Images (*.jxl)', image.input_name_filters()
+                )
+
+        self.assertEqual(command.call_count, 1)
+
+    def test_failed_magick_probe_retains_native_jxl_reader(self):
+        self.native_jxl.return_value = True
+
+        failed = subprocess.CompletedProcess(
+            ['magick', '-list', 'format'], 1, '', 'failed'
+        )
+
+        with patch.object(
+            process, 'run_process',
+            side_effect=[failed, _ok_result('JPEG* JPEG rw- JPEG\\n')],
+        ) as command:
+            with image.checked_input_headers({}):
+                self.assertEqual(
+                    image.input_name_filters(),
+                    [
+                        'All Supported Images (*.jxl)',
+                        'JPEG XL Images (*.jxl)',
+                        'All Files (*)',
+                    ],
+                )
+                self.assertTrue(
+                    image.encoder_capabilities().supports('JPEG', 'write')
+                )
 
         self.assertEqual(command.call_count, 2)
 

@@ -3877,3 +3877,27 @@ Execution diagnostics measure shared lifecycle boundaries through opt-in,
 bounded and privacy-conscious tracing. Distinguish application
 paint, usable preview and actionable review, and distinguish
 elapsed, cumulative and inclusive measurements.
+
+### PAM representation qualification
+
+PAM conversion uses shared protected source qualification and
+output validation.
+
+Qualified representations are grayscale and sRGB, with or without
+alpha, using 8-bit or 16-bit samples. Unsupported color models,
+precision and source representations fail closed.
+
+Review records the expected tuple type, channel count and sample
+precision. Execution independently requalifies the source and
+rejects a changed or missing approved representation contract.
+
+The shared PAM validator checks bounded P7 headers, unique required
+fields, dimensions, tuple type, channel count, maximum sample value
+and exact raster length. Inspection uses protected source access
+and verifies source identity.
+
+Native JPEG XL reference decoding reuses the same PAM validator
+with independently supplied representation expectations.
+
+PAM does not preserve embedded metadata or ICC profiles. Review
+discloses these limitations before publication.

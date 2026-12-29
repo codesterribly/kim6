@@ -1007,6 +1007,32 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
             entry['warnings'].append(
                 'Transparency: exact 8-bit alpha preservation; color encoding remains lossy.'
             )
+    if output == 'PAM':
+        from kim_image_encoding import qualify_pam_source
+
+        if frames != 1 or animated or psd or svg or xcf:
+            raise InapplicableConversion(
+                'PAM requires a qualified ordinary still-image source.'
+            )
+
+        try:
+            pam = qualify_pam_source(
+                Path(entry['source']),
+                tuple(entry['identity'][:5]),
+            )
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+
+        entry['pam_representation'] = pam
+        entry['warnings'].append(
+            f"PAM representation: {pam['tuple_type']}, "
+            f"{pam['bits']}-bit samples. "
+            "PAM cannot retain embedded metadata or ICC profiles."
+        )
+
     lossy_jxl = conversion_jxl_settings(config)[0] == 'lossy'
     lossy_profile = b''
     profile_model = None

@@ -34,14 +34,28 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-- **Compression review tests**: Replace obsolete comparison-canvas
-  expectations with assertions against the current inventory-only review
-  contract. Preserve navigation, approval and reporting coverage.
-- **Recipe capability tests**: Reconcile the two remaining JPEG XL filter
-  capability failures against actual backend capabilities and supported
-  processing contracts. Do not weaken representation qualification.
+### Remaining execution-trace coverage
 
-- **CLI tracing**: Complete native seven-workflow timing qualification.
+- Record first-review-actionable milestones consistently for Resize
+  and Transform workflows.
+- Record Metadata Browser dialog lifetime and preview readiness
+  where applicable.
+- Distinguish elapsed time to Review from actual review preparation.
+  Do not attribute time spent in Settings to review computation.
+
+### Measured performance investigation candidates
+
+- Contact Sheet: investigate consolidation of annotation-helper
+  Python launches using existing shared metadata services. Native
+  tracing observed five helper processes for three source images.
+- Rotation: investigate six full-decode observations for three
+  JPEG sources. Preserve independent output verification and
+  lossless-transform safety.
+- Conversion: investigate six original-cache misses for three
+  sources. Distinguish source decoding from generated previews
+  before changing cache behavior.
+- Image Health: replace deprecated Qt proxy-filter invalidation
+  using the supported Qt API without changing filter behavior.
 
 ## 3. Shared architecture and infrastructure
 
@@ -114,13 +128,6 @@ Use existing execution tracing. Preserve required verification.
 - Qualify animation interoperability and remaining JPEG XL layouts.
 - Qualify Radiance HDR output and remaining DDS representations
   where supported by existing backends.
-- Complete PAM output qualification. Bind expected tuple type, channel
-  depth, maximum sample value, precision and transparency to the approved
-  conversion contract and independently verify the encoded representation.
-- Exercise actual grayscale, grayscale-alpha, RGB and RGBA PAM conversions
-  at supported 8-bit and 16-bit precision. Reject malformed headers,
-  inconsistent channel counts, unsupported tuples and incorrect payload
-  lengths. Enforce bounded header parsing.
 - Preserve precision, transparency, color interpretation and lossless guarantees.
 
 ### F05: Apple Live Photos

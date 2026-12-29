@@ -164,7 +164,22 @@ assert run_bounded_process(
             data = json.loads(content)
 
             self.assertEqual(data["subprocess_count"], 2)
-            self.assertEqual(len(data["traceEvents"]), 2)
+            startup_events = [
+                event for event in data["traceEvents"]
+                if event["name"].startswith("startup.")
+            ]
+            process_events = [
+                event for event in data["traceEvents"]
+                if not event["name"].startswith("startup.")
+            ]
+            self.assertEqual(len(process_events), 2)
+            self.assertEqual(
+                {event["name"] for event in startup_events},
+                {
+                    "startup.dispatch_to_handoff",
+                    "startup.handoff_to_activation",
+                },
+            )
             self.assertNotIn("private-token", content)
             self.assertNotIn("secret-image.jpg", content)
             self.assertNotIn("print(", content)
@@ -185,6 +200,11 @@ assert run_bounded_process(
             self.run_python("""
 import kim_trace as trace
 
+before = trace.snapshot()
+initial_events = len(before["traceEvents"])
+initial_dropped = before["dropped_detail_events"]
+
+assert initial_events <= 3
 trace.MAX_EVENTS = 3
 
 for _ in range(100):
@@ -194,7 +214,10 @@ data = trace.snapshot()
 
 assert data["subprocess_count"] == 100
 assert len(data["traceEvents"]) == 3
-assert data["dropped_detail_events"] == 97
+assert (
+    data["dropped_detail_events"] - initial_dropped
+    == 100 - (3 - initial_events)
+)
 """, directory)
 
     def test_launch_accounting_and_detail_sampling(self):

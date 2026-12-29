@@ -368,7 +368,7 @@ class CompressionUIAndReportingTests(unittest.TestCase):
                     "btn_hint_h": dlg.details_button.sizeHint().height(),
                     "gap": dlg.details_button.geometry().top() - dlg.table.geometry().bottom(),
                     "details_visible": dlg.details.isVisible(),
-                    "canvas_h": dlg.canvases[0].height(),
+                    "table_visible": dlg.table.isVisible(),
                 }
 
             # Toggle Show details on and off.
@@ -386,10 +386,6 @@ class CompressionUIAndReportingTests(unittest.TestCase):
                 "btn_text": dlg.details_button.text(),
             }
 
-            # Splitter adjustment works.
-            dlg.review_splitter.setSizes([500, 260])
-            app.processEvents()
-            measurements["splitter_sizes"] = dlg.review_splitter.sizes()
             return QDialog.Rejected
 
         with patch.object(kcr.CompressionReview, "exec", inspect_layout):
@@ -420,13 +416,13 @@ class CompressionUIAndReportingTests(unittest.TestCase):
             self.assertLessEqual(m["btn_h"], m["btn_hint_h"] + 4, label)
             self.assertLessEqual(m["gap"], 14, label)
             self.assertFalse(m["details_visible"], label)
-            self.assertGreaterEqual(m["canvas_h"], 145, label)
+            self.assertTrue(m["table_visible"], label)
+            self.assertGreaterEqual(m["table_h"], 145, label)
 
         self.assertTrue(measurements["details_open"]["visible"])
         self.assertEqual(measurements["details_open"]["btn_text"], "Hide details")
         self.assertFalse(measurements["details_closed"]["visible"])
         self.assertEqual(measurements["details_closed"]["btn_text"], "Show details")
-        self.assertGreater(measurements["splitter_sizes"][0], measurements["splitter_sizes"][1])
 
     def test_settings_layout_and_unsupported_heic_has_no_encoder_tab(self):
         from PySide6.QtWidgets import QApplication
