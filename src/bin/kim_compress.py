@@ -66,6 +66,7 @@ class CompressionSettingsOutcome:
     inspected_auxiliary: dict[str, bool] | None = None
     excluded_entries: tuple[dict, ...] = ()
     settings_dialog: object | None = None
+    inspected_fallback_warnings: dict[str, str] | None = None
 
 
 def _translator():
@@ -140,6 +141,7 @@ def run_compression_settings(
     inspected_formats: dict[str, tuple[str, int, int]] = {}
     inspected_auxiliary: dict[str, bool] = {}
     header_auxiliary = getattr(dialog, "header_auxiliary", {})
+    header_fallback_warnings = getattr(dialog, "header_fallback_warnings", {})
 
     for path in list(dialog.compress_eligible):
         if path not in allowed or path in seen:
@@ -224,6 +226,10 @@ def run_compression_settings(
         preset_adjusted=preset_adjusted,
         inspected_formats=inspected_formats,
         inspected_auxiliary=inspected_auxiliary or None,
+        inspected_fallback_warnings={
+            path: header_fallback_warnings[path] for path in inspected_auxiliary
+            if inspected_auxiliary[path] and path in header_fallback_warnings
+        } or None,
         excluded_entries=tuple(excluded_entries),
         settings_dialog=dialog,
     )
@@ -526,6 +532,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
     previous_plan: dict | None = None
     inspected_formats: dict[str, tuple[str, int, int]] | None = None
     inspected_auxiliary: dict[str, bool] | None = None
+    inspected_fallback_warnings: dict[str, str] | None = None
     excluded_entries: tuple[dict, ...] = ()
     preset_adjusted = False
     edit_settings = request.interactive
@@ -578,6 +585,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 expected_identities = settings_outcome.expected_identities
                 inspected_formats = settings_outcome.inspected_formats
                 inspected_auxiliary = settings_outcome.inspected_auxiliary
+                inspected_fallback_warnings = settings_outcome.inspected_fallback_warnings
                 excluded_entries = settings_outcome.excluded_entries
                 preset_adjusted = settings_outcome.preset_adjusted
                 edit_settings = False
@@ -605,6 +613,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     previous_plan=previous_plan,
                     inspected_formats=inspected_formats,
                     inspected_auxiliary=inspected_auxiliary,
+                    inspected_fallback_warnings=inspected_fallback_warnings,
                     excluded_entries=excluded_entries,
                     check_eligibility=True,
                     collision_policy=collision_policy,
@@ -664,6 +673,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                     previous_plan=current_plan,
                     inspected_formats=inspected_formats,
                     inspected_auxiliary=inspected_auxiliary,
+                    inspected_fallback_warnings=inspected_fallback_warnings,
                     excluded_entries=excluded_entries,
                     check_eligibility=True,
                     collision_policy=collision_policy,

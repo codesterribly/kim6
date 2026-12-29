@@ -494,7 +494,7 @@ def run_compression_review(
 
         set_review_actionable(
             apply,
-            ready > 0
+            ready + partial > 0
             and not blocked
             and not errors
             and not destination_dirty
@@ -698,10 +698,13 @@ def run_compression_review(
             )
             return
 
+        from kim_preview import _preservation_approval_digest
+
+        approved_plan = dict(plan, preservation_digest=_preservation_approval_digest(plan))
         outcome_holder[0] = ReviewOutcome(
             "apply",
             destination,
-            approved_plan=plan,
+            approved_plan=approved_plan,
         )
         dialog.accept()
 

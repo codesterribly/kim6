@@ -2185,7 +2185,7 @@ def planning_timing(message, started):
 def resize_image_geometry(width, height, geometry):
     """Compute Resize geometry through the authoritative planner."""
     import time
-    from kim_recipe_image import planned_geometry
+    from kim_image_encoding import planned_geometry
 
     key = (int(width), int(height), geometry)
     if os.environ.get("KIMNG_RESIZE_TIMING") == "1":
@@ -2295,6 +2295,8 @@ def classified_approval_plan(
         elif target != source or destination['entry'] != stamp:
             raise ValueError('Invalid original replacement: ' + target)
 
+        if status == PARTIAL and not note:
+            raise ValueError('Missing reviewed preservation disclosure: ' + source)
         plan['entries'].append(dict(
             source=source,
             target=target,
@@ -2302,17 +2304,23 @@ def classified_approval_plan(
             destination=destination,
             status='change',
             publication=policy,
+            preservation_class=status,
+            warnings=[note] if status == PARTIAL else [],
         ))
 
     if not plan['entries']:
         raise ValueError('No actionable changes to approve.')
 
+    plan['preservation_digest'] = _preservation_approval_digest(plan)
     verify_plan(plan)
     return plan
 
 
 def classified_plan_inventory(plan, operation, policy, config, sources):
     """Validate the final review against the requesting invocation."""
+    if operation == 'resize' and 'preservation_digest' not in plan:
+        raise ValueError('Missing reviewed preservation disclosures; review a fresh plan.')
+
     if (
         plan.get('operation') != operation
         or plan.get('policy') != policy
@@ -5871,14 +5879,15 @@ def build_compression_plan(
     policy, destination, affix, position, settings, sources, *,
     expected_identities=None, previous_plan=None,
     inspected_formats=None, inspected_auxiliary=None,
+    inspected_fallback_warnings=None,
     excluded_entries=None,
     check_eligibility=True, collision_policy="number",
 ):
     """Construct one authoritative compression review plan in-process.
 
     Replanning filenames or changing output policy does not refresh an already
-    inspected source identity. Unsupported auxiliary content (HDR gain maps,
-    Samsung SEF, Motion Photos, APNG) is blocked before Review Changes approval.
+    inspected source identity. Qualified auxiliary observations from Settings
+    are reusable only with the matching identity and format inventory.
     """
     from kim_compress_artifact import CompressionOptions
     from kim_compress_core import check_compression_eligibility
@@ -5919,6 +5928,18 @@ def build_compression_plan(
         logical_absolute(source): bool(value)
         for source, value in (inspected_auxiliary or {}).items()
     }
+
+    fallback_warnings = {
+        logical_absolute(source): warning
+        for source, warning in (inspected_fallback_warnings or {}).items()
+    }
+    if any(
+        not isinstance(warning, str)
+        or not aux_observed.get(source)
+        or inspected.get(source, (None,))[0] != 'JPEG'
+        for source, warning in fallback_warnings.items()
+    ):
+        raise ValueError('Compression fallback observations disagree with inspection.')
 
     if inspected and (
         set(inspected) != set(selected)
@@ -6002,7 +6023,10 @@ def build_compression_plan(
                         auxiliary = aux_observed[source]
                     elif coder != 'JPEG':
                         auxiliary = False
-                    if coder == 'JPEG' and auxiliary is True:
+                    if source in fallback_warnings:
+                        if fallback_warnings[source]:
+                            entry_warnings = [fallback_warnings[source]]
+                    elif coder == 'JPEG' and auxiliary is True:
                         observed_fallbacks = []
                         check_compression_eligibility(
                             Path(source),
@@ -6214,7 +6238,7 @@ def replan_review_destinations(
                 'Source changed since review opened: ' + source
             )
 
-        if status != 'Ready':
+        if status not in (FULL, PARTIAL):
             updated.append((source, '', status, note))
             continue
 

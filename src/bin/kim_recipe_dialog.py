@@ -11,7 +11,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
-from kim_photo_selection import choose_images, RECIPE_IMAGE_EXTENSIONS
+from kim_photo_selection import choose_images, STILL_IMAGE_EXTENSIONS
 from PySide6.QtCore import QTimer, Qt, QThread, Signal, Slot, QDate, QTime, QSettings
 from PySide6.QtGui import QIcon, QPalette, QKeySequence
 from PySide6.QtWidgets import (QApplication, QWidget, QDialog, QVBoxLayout, QHBoxLayout,
@@ -4812,7 +4812,7 @@ class RecipeWidget(QWidget):
 
     def choose_examples(self):
         files = choose_images(self, title='Choose Example Images',
-                               extensions=RECIPE_IMAGE_EXTENSIONS, accept_label='Use Example Images')
+                               extensions=STILL_IMAGE_EXTENSIONS, accept_label='Use Example Images')
         if files:
             self.set_examples(files)
 
@@ -4979,7 +4979,7 @@ class RecipeWidget(QWidget):
                 files = choose_images(
                     self,
                     title='Choose images for Recipe',
-                    extensions=RECIPE_IMAGE_EXTENSIONS,
+                    extensions=STILL_IMAGE_EXTENSIONS,
                     accept_label='Use Selected Images'
                 )
             else:
@@ -5014,7 +5014,7 @@ class RecipeWidget(QWidget):
             files = choose_images(
                 self,
                 title='Choose images for Recipe',
-                extensions=RECIPE_IMAGE_EXTENSIONS,
+                extensions=STILL_IMAGE_EXTENSIONS,
                 accept_label='Use Selected Images'
             )
         else:

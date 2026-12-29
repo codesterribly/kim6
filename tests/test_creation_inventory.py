@@ -160,8 +160,11 @@ class CreationInventoryTests(unittest.TestCase):
                       for p in paths if Path(p).exists()}
             worker = ImageSourceInspector(paths, None, "animation")
             results = []
-            worker.inspected.connect(lambda path, state, reason, details:
-                                     results.append((path, state, details)))
+            def receive(batch):
+                results.extend((path, state, details) for path, state, _, details in batch)
+                worker.acknowledge_batch()
+
+            worker.batch_ready.connect(receive)
             original = encoding.inspect_image_descriptor
             lock = threading.Lock()
             active = peak = 0
@@ -204,3 +207,87 @@ class CreationInventoryTests(unittest.TestCase):
                 worker.requestInterruption()
                 self.assertTrue(worker.wait(3000))
             self.assertFalse(worker.isRunning())
+
+    def test_creation_inspection_stops_admission_when_gui_delivery_is_pending(self):
+        from threading import Event
+        import time
+        from PySide6.QtCore import Qt
+        from kim_create_dialog import ImageSourceInspector
+
+        worker = ImageSourceInspector([str(i) for i in range(1000)], None, "animation")
+        worker.inspect_one = lambda path: (path, "Ready", "", None)
+        delivered = []
+        first = Event()
+
+        def record(count):
+            delivered.append(count)
+            first.set()
+
+        # Observe deliveries without acknowledging them to represent a paused GUI.
+        worker.batch_ready.connect(lambda batch: record(len(batch)), Qt.DirectConnection)
+
+        worker.start()
+        try:
+            self.assertTrue(first.wait(2))
+            time.sleep(0.08)
+            self.assertLessEqual(sum(delivered), 16)
+            self.assertTrue(worker.isRunning())
+        finally:
+            before = time.monotonic()
+            worker.requestInterruption()
+            self.assertTrue(worker.wait(1000))
+        self.assertLess(time.monotonic() - before, 0.5)
+
+    def test_pending_inspection_cannot_update_a_readmitted_path(self):
+        from threading import Event
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from kim_create_dialog import ImageSourceInspector
+
+        widget = OrderedImages(mode="animation")
+        path = "/synthetic/same.png"
+        first = Event()
+        second = Event()
+        published = Event()
+        started_again = Event()
+        calls = []
+
+        def inspect(_worker, filename):
+            calls.append(filename)
+            if len(calls) == 1:
+                first.wait(2)
+                return filename, "Blocked", "stale", None
+            started_again.set()
+            second.wait(2)
+            return filename, "Blocked", "current", None
+
+        with patch.object(ImageSourceInspector, "inspect_one", inspect):
+            try:
+                widget._admit_batch([path])
+                widget.start_inspection()
+                widget.worker.batch_ready.connect(lambda _: published.set(), Qt.DirectConnection)
+                first.set()
+                self.assertTrue(published.wait(2))
+                widget.images.select_path(path)
+                widget.remove_images()
+                widget._admit_batch([path])
+                for _ in range(100):
+                    if started_again.is_set():
+                        break
+                    QTest.qWait(10)
+                self.assertTrue(started_again.is_set())
+                self.assertEqual(widget.states[path][0], "Inspecting")
+                second.set()
+                for _ in range(100):
+                    if widget.worker is None:
+                        break
+                    QTest.qWait(10)
+                self.assertIsNone(widget.worker)
+                self.assertEqual(widget.states[path][:2], ("Blocked", "current"))
+            finally:
+                first.set()
+                second.set()
+                widget.stop()
+                if widget.worker is not None:
+                    self.assertTrue(widget.worker.wait(2000))
+                    self.app.processEvents()

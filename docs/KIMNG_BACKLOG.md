@@ -25,9 +25,6 @@ does not authorize implementation, commits or pushes.
 
 ## 2. Execution and acceptance
 
-- **Contact Sheet**: Confirm the optimized annotated tile path in native
-  Dolphin use. Functional acceptance was reported. Record the reduced
-  subprocess count if quantitative confirmation is still needed.
 - **Performance**: Investigate new measured cross-stage redundancies only.
   Preserve necessary source and output verification.
 - **PY-BATCH-01**: Expand concurrency only for independently safe
@@ -37,19 +34,20 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-- **HDR compression**: Reconcile two historical compression test failures
-  against the current qualified Partial preservation policy. Verify actual
-  disclosures and output preservation before changing assertions.
-- **Rename**: Modernize remaining interactive regression drivers and
-  obsolete Bash publication mocks without weakening safety assertions.
+- **Compression review tests**: Replace obsolete comparison-canvas
+  expectations with assertions against the current inventory-only review
+  contract. Preserve navigation, approval and reporting coverage.
+- **Recipe capability tests**: Reconcile the two remaining JPEG XL filter
+  capability failures against actual backend capabilities and supported
+  processing contracts. Do not weaken representation qualification.
+
 - **CLI tracing**: Complete native seven-workflow timing qualification.
 
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01 / ARCH-08: Shared review lifecycle
 - Consolidate remaining demonstrated destination and review duplication.
-- Preserve the shared lifecycle used by Set Dates and video frame
-  and Contact Sheet reviews, and shared Icon destination controls.
+
 - Share warning grouping, incremental eligibility counts and navigation.
 - Preserve specialized previews, validation and exact approved publication.
 
@@ -59,9 +57,8 @@ does not authorize implementation, commits or pushes.
 - Remove GUI dependencies from foundational helpers where justified.
 
 ### ACTION-01: Action definitions
-- Extend consolidation beyond the shared compression preset definitions
-  and qualified Convert/Compress dispatch contracts.
-- Reconcile remaining CLI and desktop action inventories.
+- Reconcile remaining CLI and desktop action inventories where
+  duplicated definitions can diverge.
 - Preserve desktop IDs, ordering, icons, translations and dispatch arguments.
 
 ### ARCH-05A / ARCH-09: Configuration ownership
@@ -69,11 +66,6 @@ does not authorize implementation, commits or pushes.
   orchestration with the shared headless configuration services.
 - Preserve defaults, validation, locking, atomic writes, unknown keys,
   environment overrides, backup/restore and concurrent-change detection.
-
-### ARCH-05C / ARCH-12: Icon and Recipe boundary
-- Remove Icon's dependency on Recipe-specific image helpers.
-- Reuse foundational image inspection and identity services.
-- Keep operation-specific eligibility separate.
 
 ### Directory presentation
 
@@ -86,11 +78,19 @@ does not authorize implementation, commits or pushes.
 - Remove superseded implementations. Avoid arbitrary file-size targets.
 
 ### Performance and execution candidates
-- PY-OBS-01: Reuse compatible identity-bound source observations.
-- PY-CACHE-01: Reuse qualified geometry and preview observations.
-- PY-WORKER-01: Consolidate compatible bounded worker scheduling.
-- CREATE-06 / GUI01: Address demonstrated large-inventory responsiveness
-  and incremental presentation gaps.
+- **PY-OBS-01**: Eliminate remaining measured cross-stage source
+  inspection duplication. Reuse only compatible identity-bound
+  observations with appropriate scope and invalidation.
+- **PY-CACHE-01**: Extend qualified geometry and preview observation
+  reuse where repeated work remains measurable. Preserve memory bounds,
+  cancellation and independent output verification.
+- **PY-WORKER-01**: Consolidate remaining compatible worker scheduling
+  implementations, including bounded admission, result delivery,
+  cancellation and stale-result rejection.
+- **CREATE-06 / GUI01**: Measure and correct remaining large-inventory
+  responsiveness problems. Evaluate model-backed Compression inventory
+  presentation if initial table construction remains a bottleneck.
+  Avoid repeated allocation, full-table rescans and unbounded GUI work.
 
 Use existing execution tracing. Preserve required verification.
 
@@ -107,25 +107,38 @@ Use existing execution tracing. Preserve required verification.
 ## 5. Future functionality
 
 ### CONVERT-ENCODERS
-- Qualify TIFF JPEG compression and additional raster representations.
+- Qualify additional TIFF compression and raster representations
+  outside the established encoder contracts.
 - Investigate higher-depth AVIF transparency, independent HEIC alpha and
   profiled grayscale where supported.
 - Qualify animation interoperability and remaining JPEG XL layouts.
-- Qualify Radiance HDR output, DDS and remaining PAM capabilities where
-  supported by existing backends.
+- Qualify Radiance HDR output and remaining DDS representations
+  where supported by existing backends.
+- Complete PAM output qualification. Bind expected tuple type, channel
+  depth, maximum sample value, precision and transparency to the approved
+  conversion contract and independently verify the encoded representation.
+- Exercise actual grayscale, grayscale-alpha, RGB and RGBA PAM conversions
+  at supported 8-bit and 16-bit precision. Reject malformed headers,
+  inconsistent channel counts, unsupported tuples and incorrect payload
+  lengths. Enforce bounded header parsing.
 - Preserve precision, transparency, color interpretation and lossless guarantees.
 
 ### F05: Apple Live Photos
-- Build on existing protected still/movie resource recognition.
-- Validate associations and resource identity.
-- Review complete resource groups and exact destinations together.
-- Qualify supported paired operations and coordinated publication.
-- Reject ambiguous or incomplete associations.
+- Qualify additional paired still/movie operations.
+- Extend representative resource and metadata compatibility coverage.
+- Preserve associations, synchronization information and resource
+  identity throughout supported processing.
+- Qualify coordinated publication, collision handling, cancellation
+  and incomplete-group reporting for additional paired operations.
+- Reject ambiguous, incomplete or unsupported resource associations.
 
 ### F09: Metadata Profiles and Delivery Compliance
-- Extend qualified exact-source assignments beyond implemented targets.
-- Qualify additional field types, language alternatives and explicit
-  creation consent.
+- Extend exact-source assignments beyond qualified ASCII JPEG
+  IFD0 Artist, Copyright, ImageDescription and Software targets.
+- Qualify additional metadata containers, field types, structured
+  values and language alternatives.
+- Extend delivery compliance rules and explicit target creation
+  where supported by qualified metadata writers.
 - Reuse existing profile import/export and Editor planning.
 - Preserve pending drafts, combined review and transactional publication.
 
@@ -151,7 +164,7 @@ Deferred items require explicit approval before implementation.
 - Support plural forms, context and translator comments.
 - Keep machine-readable identifiers and structured output stable.
 
-### L10N-02: Initial language catalogs
+### L10N-02: Language catalog completion and review
 - Spanish
 - French
 - German
@@ -161,7 +174,9 @@ Deferred items require explicit approval before implementation.
 - Italian
 - Korean
 
-Track untranslated entries and linguistic review separately.
+Complete untranslated entries, review terminology and qualify
+installed catalogs in native dialogs and Dolphin menus.
+Track translation coverage separately from linguistic review.
 
 ### L10N-03: Locale-aware presentation
 - Localize human-facing dates, times, numbers, plurals and units.
@@ -169,10 +184,11 @@ Track untranslated entries and linguistic review separately.
 - Accommodate longer translated labels.
 
 ### L10N-04: Translation delivery
-- Support catalog extraction, merging and compilation.
-- Integrate installation and removal of compiled catalogs.
+- Audit existing catalog extraction, merging, compilation,
+  installation and removal for remaining coverage gaps.
 - Preserve gettext overrides and English fallback.
-- Document translation contributions.
+- Complete translation contribution documentation and qualify
+  catalog delivery across supported installation environments.
 
 ### L10N-05: Documentation and RTL
 - Translate the offline User Guide and public documentation incrementally.

@@ -63,10 +63,36 @@ SLIDESHOW_CODERS = {
 }
 
 
-class ImageSourceInspector(QThread):
-    """Read source headers off the GUI thread; publication revalidates them."""
+class _AcknowledgedInventoryWorker(QThread):
+    """Deliver one batch at a time and release a paused producer on cancellation."""
 
-    inspected = Signal(str, str, str, object)
+    batch_ready = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        from threading import Event
+
+        self._batch_consumed = Event()
+
+    def acknowledge_batch(self):
+        self._batch_consumed.set()
+
+    def emit_batch(self, batch):
+        if self.isInterruptionRequested():
+            return False
+
+        self._batch_consumed.clear()
+        self.batch_ready.emit(tuple(batch))
+
+        while not self._batch_consumed.wait(0.025):
+            if self.isInterruptionRequested():
+                return False
+
+        return not self.isInterruptionRequested()
+
+class ImageSourceInspector(_AcknowledgedInventoryWorker):
+    """Read source headers off the GUI thread; publication revalidates them."""
 
     def __init__(self, paths, parent, mode):
         super().__init__(parent)
@@ -200,7 +226,11 @@ class ImageSourceInspector(QThread):
             ordered_inspections, ProcessCancelled,
         )
 
+        from time import monotonic
+
         workers = min(3, inspection_worker_count(len(self.paths)))
+        batch = []
+        deadline = 0
         try:
             with inspection_context(cancelled=self.isInterruptionRequested):
                 with ordered_inspections(
@@ -209,7 +239,14 @@ class ImageSourceInspector(QThread):
                     for result in inspected:
                         if self.isInterruptionRequested():
                             break
-                        self.inspected.emit(*result)
+                        batch.append(result)
+                        if len(batch) >= 16 or monotonic() >= deadline:
+                            if not self.emit_batch(batch):
+                                return
+                            batch.clear()
+                            deadline = monotonic() + 0.025
+                    if batch:
+                        self.emit_batch(batch)
         except ProcessCancelled:
             return
 
@@ -1009,10 +1046,9 @@ class CreationInventory(QTableView):
         ]
 
 
-class InventoryAdmissionWorker(QThread):
+class InventoryAdmissionWorker(_AcknowledgedInventoryWorker):
     """Resolve admission identities with one outstanding GUI batch."""
 
-    batch_ready = Signal(object)
     failed = Signal(str)
 
     def __init__(
@@ -1021,30 +1057,11 @@ class InventoryAdmissionWorker(QThread):
     ):
         super().__init__(parent)
 
-        from threading import Event
-
         self.paths = tuple(paths)
         self.existing_paths = set(existing_paths)
         self.limit = limit
         self.batch_size = max(1, int(batch_size))
         self.advisory_observations = {} if collect_advisories else None
-        self._batch_consumed = Event()
-
-    def acknowledge_batch(self):
-        self._batch_consumed.set()
-
-    def emit_batch(self, batch):
-        if self.isInterruptionRequested():
-            return False
-
-        self._batch_consumed.clear()
-        self.batch_ready.emit(tuple(batch))
-
-        while not self._batch_consumed.wait(0.025):
-            if self.isInterruptionRequested():
-                return False
-
-        return not self.isInterruptionRequested()
 
     @trace_span("admission.selection")
     def run(self):
@@ -1640,9 +1657,19 @@ class OrderedImages(QWidget):
             return
         self.inspection_items = {path: self.admission_tokens[path] for path in paths}
         self.worker = ImageSourceInspector(paths, self, self.mode)
-        self.worker.inspected.connect(self.inspection_result)
+        self.worker.batch_ready.connect(self._admit_inspection_batch)
         self.worker.finished.connect(self.inspection_finished)
         self.worker.start()
+
+    def _admit_inspection_batch(self, batch):
+        worker = self.worker
+        if worker is None or self.sender() is not worker:
+            return
+        try:
+            for result in batch:
+                self.inspection_result(*result)
+        finally:
+            worker.acknowledge_batch()
 
     def inspection_result(self, path, status, reason, details):
         if (self.stopped or path not in self.states or self.states[path][0] != 'Inspecting'

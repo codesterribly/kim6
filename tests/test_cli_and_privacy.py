@@ -97,6 +97,22 @@ class CliContractTests(unittest.TestCase):
         ids = [item["id"] for item in report["actions"]]
         self.assertEqual(ids, sorted(ids))
 
+    def test_desktop_actions_match_registry(self):
+        from kim_desktop_exec import DIRECT_MODULES
+
+        cli_ids = {item["id"] for item in kim_cli.build_actions_report()[0]["actions"]}
+        desktop_dir = REPO_ROOT / "src"
+        direct_modules = set()
+        for template in sorted(desktop_dir.glob("kim_*.desktop.in")):
+            for line in template.read_text(encoding="utf-8").splitlines():
+                if line.startswith("Exec=kim_all "):
+                    cmd = line.split()[1]
+                    self.assertIn(cmd, cli_ids, (template.name, cmd))
+                elif line.startswith("Exec=python3 "):
+                    module = line.split()[1]
+                    direct_modules.add(module)
+        self.assertEqual(direct_modules - DIRECT_MODULES, set())
+
     def test_version_config_and_capabilities_json(self):
         r = _run_cli("--json", "--version")
         self.assertEqual(r.returncode, 0, r.stderr)

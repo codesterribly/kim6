@@ -27,7 +27,7 @@ from kim_icon_widgets import (
     field, heading, representation, rule,
 )
 from kim_dialog_buttons import style_button
-from kim_photo_selection import ImageCanvas, RECIPE_IMAGE_EXTENSIONS, choose_images, read_thumbnail
+from kim_photo_selection import ImageCanvas, STILL_IMAGE_EXTENSIONS, choose_images, read_thumbnail
 from kim_process import ProcessError, inspection_context
 from kim_job import create_job_progress_dialog
 from kim_image_cache import remember_bounded
@@ -70,7 +70,7 @@ def icon_thumbnail(path, size):
 def choose_source(owner, current):
     paths = choose_images(owner, str(current.parent) if current else '',
                           title='KIMng - Select a source image', multiple=False,
-                          extensions=RECIPE_IMAGE_EXTENSIONS | {'svg'}, accept_label='Select image',
+                          extensions=STILL_IMAGE_EXTENSIONS | {'svg'}, accept_label='Select image',
                           thumbnail_reader=icon_thumbnail)
     return Path(paths[0]) if paths else None
 

@@ -456,7 +456,8 @@ def verify(before, after, edits):
         editable.append((0xed, b"Photoshop 3.0\0"))
     # Semantic scope verification independently checks every EXIF
     # observation, including untargeted fields and binary MakerNotes.
-    if any(tag in edits for tag in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription")):
+    from kim_metadata_execution_plan import QUALIFIED_EXACT_EXIF_TAGS
+    if any(tag in edits for tag in QUALIFIED_EXACT_EXIF_TAGS):
         editable.append((0xe1, b"Exif\x00\x00"))
     original, updated = inspect(before), inspect(after)
     if original.kind != updated.kind or before[original.end:] != after[updated.end:]:

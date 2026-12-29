@@ -412,28 +412,123 @@ class Py01ExecutionAndSafetyTests(unittest.TestCase):
             self.assertFalse((td_path / "c2_compressed.jpg").exists())
 
     def test_hdr_jpeg_fails_closed_rather_than_silently_stripping_gainmap(self):
+        from copy import deepcopy
+        from kim_compress import build_compression_batch_report
+        from kim_jpeg_gainmap import ISO, MPF, XMP, inspect_container_full, payload, scan
+
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
             src = td_path / "hdr.jpg"
-            src.write_bytes((HDR_FIXTURES / "dual.jpg").read_bytes())
+            original = (HDR_FIXTURES / "dual.jpg").read_bytes()
+            src.write_bytes(original)
+            os.utime(src, ns=(1_600_000_000_000_000_000, src.stat().st_mtime_ns))
             before = _observe(src)
-            # R02: Blocked BEFORE approval during planning.
-            plan = kp.build_compression_plan(
-                "create", "", "compressed", "suffix", _default_options(), [str(src)]
-            )
-            self.assertEqual(plan["entries"][0]["status"], "error")
-            self.assertIn("HDR", plan["entries"][0]["error"])
-            # Even if a crafted ready plan bypassed planning, execution still fails closed.
-            crafted = kp.build_compression_plan(
-                "create", "", "compressed", "suffix", _default_options(), [str(src)],
-                check_eligibility=False,
-            )
-            batch = kcc.execute_compression(crafted)
-            self.assertEqual(batch.ok, 0)
-            self.assertEqual(batch.failed, 1)
-            self.assertIn("HDR", batch.results[0].error)
+            observed = inspect_container_full(original)
+            self.assertEqual(observed.representation, "Dual ISO/XMP")
+            self.assertIsNotNone(observed.layout.gain)
+
+            args = ("create", "", "compressed", "suffix", _default_options(), [str(src)])
+            plan = kp.build_compression_plan(*args)
+            entry = plan["entries"][0]
+            self.assertEqual(entry["status"], "change")
+            self.assertEqual(entry["preservation_class"], "Partial")
+            warning = "Standard SDR JPEG derivative: HDR gain map will not be retained. Original file is unchanged."
+            self.assertEqual(entry["warnings"], [warning])
+            record = kp.compression_review_records(plan)[0]
+            self.assertEqual(record[2], "Partial")
+            self.assertIn(warning, record[3])
+            target = Path(entry["target"])
+
+            tampered = deepcopy(plan)
+            tampered["entries"][0]["warnings"] = ["Different ancillary loss"]
+            crafted = kp.build_compression_plan(*args, check_eligibility=False)
+            for rejected in (crafted, tampered):
+                with self.subTest(warnings=rejected["entries"][0].get("warnings")):
+                    batch = kcc.execute_compression(rejected)
+                    self.assertEqual((batch.ok, batch.failed), (0, 1))
+                    self.assertIn("not disclosed", batch.results[0].error)
+                    self.assertFalse(target.exists())
+                    self.assertEqual(_observe(src), before)
+
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QApplication, QDialogButtonBox
+            from kim_compress_review import run_compression_review
+
+            app = QApplication.instance() or QApplication([])
+            timer = QTimer()
+            close_timer = QTimer()
+            close_timer.setSingleShot(True)
+            captured = []
+
+            def approve():
+                dialog = app.activeModalWidget()
+                if dialog is None:
+                    return
+                box = dialog.findChild(QDialogButtonBox)
+                if box is None:
+                    return
+                button = box.button(QDialogButtonBox.Ok)
+                if button.isEnabled():
+                    captured.append("apply")
+                    button.click()
+
+            def cancel():
+                dialog = app.activeModalWidget()
+                if dialog is not None:
+                    dialog.reject()
+
+            timer.timeout.connect(approve)
+            close_timer.timeout.connect(cancel)
+            timer.start(10)
+            close_timer.start(3000)
+            try:
+                outcome = run_compression_review(
+                    plan, sources=[str(src)], affix="compressed", position="suffix",
+                    option_args=_default_options(), policy="create", destination="",
+                    interactive=True, options=kca.CompressionOptions.from_args(*_default_options()),
+                    cache_dir=td_path / "preview",
+                )
+            finally:
+                timer.stop()
+                close_timer.stop()
+            self.assertEqual(captured, ["apply"])
+            self.assertEqual(outcome.action, "apply")
+            approved = outcome.approved_plan
+            removed = deepcopy(approved)
+            removed["entries"][0].pop("warnings")
+            removed["entries"][0].pop("preservation_class")
+            with self.assertRaisesRegex(ValueError, "preservation disclosures"):
+                kcc.execute_compression(removed)
+
+            batch = kcc.execute_compression(approved)
+            self.assertEqual((batch.ok, batch.failed), (1, 0))
+            self.assertEqual(batch.results[0].target, str(target))
             self.assertEqual(_observe(src), before)
-            self.assertFalse((td_path / "hdr_compressed.jpg").exists())
+
+            output = target.read_bytes()
+            jpeg_end, segments = scan(output)
+            self.assertEqual(jpeg_end, len(output))
+            for segment in segments:
+                data = payload(output, segment)
+                if segment.marker == 0xE2:
+                    self.assertFalse(data.startswith((ISO, MPF)))
+                if segment.marker == 0xE1 and data.startswith(XMP):
+                    self.assertNotIn(b"hdrgm:", data)
+            decoded = subprocess.check_output(
+                ["magick", str(target), "-format", "%m %wx%h", "info:"], timeout=10,
+            )
+            self.assertEqual(decoded, b"JPEG 640x384")
+            profile = subprocess.check_output(
+                ["exiftool", "-b", "-ICC_Profile", str(target)], timeout=10,
+            )
+            fixture_profile = subprocess.check_output(
+                ["exiftool", "-b", "-ICC_Profile", "-"], input=original, timeout=10,
+            )
+            self.assertTrue(fixture_profile)
+            self.assertEqual(profile, fixture_profile)
+            report = build_compression_batch_report(approved, batch)
+            self.assertEqual(report["succeeded"], 1)
+            self.assertEqual(report["failed"], 0)
 
     def test_direct_kim_all_dispatcher_handoff_validates_args(self):
         res = subprocess.run(
@@ -971,7 +1066,7 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             motion_plain_name = td_path / "looks_plain.jpg"
             motion_plain_name.write_bytes(base_jpg[:2] + app1 + base_jpg[2:])
 
-            # HDR gain-map JPEG -> MUST be Blocked.
+            # Qualified HDR gain-map JPEG remains actionable as a Partial SDR copy.
             hdr = td_path / "hdr.jpg"
             hdr.write_bytes((HDR_FIXTURES / "dual.jpg").read_bytes())
 
@@ -979,17 +1074,24 @@ class Py01CorrectiveReviewTests(unittest.TestCase):
             sef = td_path / "sef.jpg"
             sef.write_bytes(base_jpg + b"\x00\x00\x00\x00SEFT")
 
-            # 1. Entirely blocked selection: Review Changes MUST be disabled.
-            all_blocked = _inspect_dialog([motion_plain_name, hdr, sef])
+            ambiguous_hdr = td_path / "hdr-unknown-trailer.jpg"
+            ambiguous_hdr.write_bytes(hdr.read_bytes() + b"unqualified trailer")
+
+            # 1. Real blockers leave Review Changes disabled.
+            all_blocked = _inspect_dialog([motion_plain_name, ambiguous_hdr, sef])
             self.assertFalse(all_blocked["review_enabled"])
             self.assertEqual(all_blocked["eligible"], [])
             self.assertEqual([row[2] for row in all_blocked["rows"]], ["Blocked", "Blocked", "Blocked"])
 
-            # 2. Mixed batch: eligible files remain Ready and usable; blocked files stay Blocked.
+            # 2. Mixed batch keeps Ready and Partial actionable and excludes the blocker.
             mixed = _inspect_dialog([plain_mp_name, motion_plain_name, hdr])
             self.assertTrue(mixed["review_enabled"])
-            self.assertEqual(mixed["eligible"], [str(plain_mp_name)])
-            self.assertEqual([row[2] for row in mixed["rows"]], ["Ready", "Blocked", "Blocked"])
+            self.assertEqual(mixed["eligible"], [str(plain_mp_name), str(hdr)])
+            self.assertEqual([row[2] for row in mixed["rows"]], ["Ready", "Blocked", "Partial"])
+            partial = _inspect_dialog([hdr])
+            self.assertTrue(partial["review_enabled"])
+            self.assertEqual(partial["eligible"], [str(hdr)])
+            self.assertEqual(partial["rows"][0][2], "Partial")
 
 
 class CompressionInspectionReuseTests(unittest.TestCase):

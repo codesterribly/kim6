@@ -21,6 +21,12 @@ _IMAGE_RECORD = r"%m %w %h %[orientation] %[colorspace] %[gamma] %g %T %D %#\n"
 _PROFILE_VALUE = re.compile(r"base64:[A-Za-z0-9+/=]+|-")
 
 
+def _qualified_exact_exif_tags():
+    from kim_metadata_execution_plan import QUALIFIED_EXACT_EXIF_TAGS
+
+    return QUALIFIED_EXACT_EXIF_TAGS
+
+
 def checked_metadata_tool(arguments, *, reject_diagnostics=False, allowed_diagnostics=()):
     result = run_process(arguments, timeout=180)
     detail = result.stderr.decode("utf-8", errors="replace").strip()
@@ -1295,7 +1301,7 @@ def verify_metadata_scope(
         not removal
         and encoded_format == 'JPEG'
         and any(
-            (assignment.startswith('EXIF:') or assignment in ('IFD0:Artist', 'IFD0:Copyright', 'IFD0:ImageDescription')) and value
+            (assignment.startswith('EXIF:') or assignment in _qualified_exact_exif_tags()) and value
             for assignment, value in edits.items()
         )
         and not any(
@@ -1697,7 +1703,7 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
     # descriptive tag. Verification still checks every untargeted field.
     tool_options = (
         ["-api", "NoMandatory=1"]
-        if any(edits.get(tag) == "" for tag in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription")) else []
+        if any(edits.get(tag) == "" for tag in _qualified_exact_exif_tags()) else []
     )
     checked_metadata_tool(
         ["exiftool", "-overwrite_original_in_place", "-P",

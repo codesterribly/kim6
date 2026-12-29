@@ -1,6 +1,6 @@
 # KIMng architecture
 
-Version 1.6 | December 14, 2026
+Version 1.7 | December 28, 2026
 
 This document governs KIMng's architecture, engineering,
 dependencies, processing, safety and performance.
@@ -369,8 +369,7 @@ must retain their technically correct meanings.
 
 ### Composition implementation ownership
 
-The December 2026 composition consolidation introduces
-`kim_composition.py` as the shared Python execution controller
+`kim_composition.py` is the shared Python execution controller
 for TIFF Join, PDF Album, Print PDF, Contact Sheet, modern and
 legacy Collage, Web Gallery, GIF/APNG creation and MP4 Slideshow.
 
@@ -383,18 +382,13 @@ implementation. Shared execution does not imply interchangeable
 layout, frame, page, color or container validation contracts.
 
 Creation dialogs return structured approved plans directly to
-the controller. Superseded serialized dialog-to-dispatcher
-handoffs and unused constructor parameters have been removed.
+the controller.
 
 The Bash dispatcher retains invocation routing, applicable
 CLI argument processing and remaining specialized orchestration.
 Existing video processing has migrated to protected Python
 workflows. Broader video editing and metadata features remain
 separately deferred.
-
-Implementation and focused qualification are established for
-the consolidated composition architecture. Installed graphical
-acceptance remains a separate requirement.
 
 ## A03: Workflow and processing contracts
 
@@ -725,8 +719,7 @@ It does not authorize new original-update capabilities.
 
 ### Existing qualified preservation implementations
 
-Implemented production support and automated qualification as of
-December 3, 2026:
+Qualified preservation implementations:
 - **Unified preservation engine (`kim_jpeg_gainmap.py`,
   `kim_samsung_sef.py`, `kim_jpeg_lossless.py`)**: Shared across
   Recipe lossless transforms and ordinary Rotate / Flip workflows
@@ -759,18 +752,7 @@ December 3, 2026:
   disclosure when still-image orientation changes while embedded
   video remains unchanged.
 
-Qualified sample representations (temporary derivatives only; originals
-untouched):
-- Both real Samsung Galaxy S24 SEF v107 HDR originals (`20261202_153615.jpg`,
-  `20261202_153617.jpg`) passed lossless (`flip_h`) and full-frame
-  re-encoding (`rotate_90`) temporary-derivative qualification.
-- Real Pixel HDR and Motion Photo samples passed temporary-derivative
-  qualification across Ultra HDR XMP, Dual ISO/XMP (including `1/4096`
-  rational quantization and child-element `Container:Directory`),
-  minimal gain-side EXIF relocation, benign 2-byte APP11, and
-  HDR + Motion Photo layouts.
-
-Previously unqualified complete-preservation representations:
+Complete-preservation qualification boundaries:
 
 These are existing implementation limitations, not permanent
 prohibitions on otherwise valid derivatives. Apply A04A and
@@ -784,15 +766,6 @@ qualify safe partial-preservation alternatives.
   rounding.
 - Custom-angle rotations on HDR / Samsung SEF / Motion Photo JPEGs.
 - Unsupported or corrupt SEF structures and truncated MP4 boxes.
-
-Native Dolphin acceptance still required:
-- Installed KDE/Dolphin graphical acceptance for ordinary
-  Rotate and Flip (Ready, Partial, Blocked, directory-alias create
-  mode, overwrite mode, Samsung S24 SEF HDR, Pixel HDR, and Motion
-  Photo derivatives) has NOT yet been performed. No unverified
-  native acceptance is claimed by this document.
-
-Presentation clarification, December 2, 2026: the user-facing preservation classes are Ready, Partial and Blocked. Existing numbered filename allocation occurs before approval. Approved output paths remain immutable during execution.
 
 ## A04B: Logical paths, directory aliases and physical identity
 
@@ -963,9 +936,7 @@ and preservation checks remaining in their respective workflows.
 GPS inspection records an opaque MakerNotes digest when ExifTool
 cannot decode the payload. Verify its preservation where retained;
 any qualified omission from a derivative follows A04A.
-The previously blocked GoPro reduction case has focused
-inspection evidence, while full coordinate, pixel, profile and
-unrelated-metadata preservation qualification remains pending.
+
 HEIC source previews use the shared protected thumbnail path;
 this does not imply general HEIC auxiliary-content preservation.
 
@@ -1797,20 +1768,14 @@ where their contracts permit.
 Do not introduce reverse dependencies from foundational
 publication services into preview or GUI planning.
 
-December 26 qualification demonstrated that seven headless
-consumers import independently of kim_preview, kim_image_encoding
-and PySide6. Each loads four fewer modules. Median import latency
-improved by approximately 17 to 27 percent in five paired
-fresh-process measurements per consumer. The complete relocation
-and preceding video import migration reduced production code by
-25 lines.
-
-These measurements describe module import latency, not complete
-application startup time.
-
 kim_image_encoding owns compatible protected image inspection,
-decoded-image record parsing, staged encoding and output
-verification.
+decoded-image record parsing, shared planned geometry, staged
+encoding and output verification.
+
+Ordinary image actions, previews and Recipe processing reuse
+planned_geometry with operation-specific error handling and
+eligibility. Shared still-image selection definitions remain
+independent of Recipe-specific processing.
 
 Operation-specific controllers supply explicit settings,
 preservation requirements and approved publication plans.
@@ -1966,6 +1931,16 @@ Review Changes and Back navigation.
 
 Successful source inspection is reusable while the complete
 source identity and required observation scope remain valid.
+
+Compression admission retains qualified auxiliary-content fallback
+observations across compatible settings and review navigation.
+Empty fallback observations do not establish Partial preservation.
+Actual warnings remain available independently of optional cache
+limits.
+
+Compression inventory presentation reuses table items, maintains
+incremental status counts and avoids redundant visibility updates.
+Reused rows must not retain stale identities, icons or styling.
 
 Compression uses inventory-only Review Changes. It does not
 generate Original and Planned comparison panels or encode
@@ -2299,6 +2274,11 @@ selection, ordering, inspection and previews.
 
 Initial and subsequent source admission occurs outside
 the GUI thread with bounded batch delivery.
+
+Compatible creation admission and source inspection workers share
+acknowledged batch delivery. Producers wait for consumer acknowledgment
+before submitting another batch. Cancellation releases waiting
+producers, and obsolete workers cannot update replacement inventories.
 
 Source deduplication uses physical source identity,
 not destination-entry identity.
@@ -2649,6 +2629,10 @@ settings and validation failures.
 Privacy-conscious defaults apply to metadata, location,
 configuration and diagnostic reports.
 
+Live Photo creation uses the shared create-only CLI action
+classification. Its dependencies, resource association validation,
+review and coordinated publication retain operation-specific contracts.
+
 The authoritative backlog defines proposed CLI features
 and implementation scope. This architecture does not
 authorize new command execution, metadata writing,
@@ -2840,10 +2824,6 @@ and timestamp behavior (rotations and EXIF auto-orientation
 preserve source timestamps) are derived from each entry's action.
 All transformations remain create-only.
 
-Status: integrated, installed and manually checked in Dolphin
-(Rotate, Flip and Flop work correctly). The current action-button
-layout in the table cell is preserved.
-
 ### Ordinary transformation concurrent execution
 
 Orthogonal Rotate, Flip and Flop share the existing
@@ -2881,7 +2861,6 @@ each operation and worker configuration.
 | flip | 4 | 7.222 | 23.492 | 3.14x |
 | flop | 1 | 22.372 | 24.468 | 1.00x |
 | flop | 4 | 7.049 | 23.341 | 3.17x |
-
 
 All 60 benchmark derivatives passed output equivalence,
 source invariance and staging cleanup checks. Focused
@@ -2929,15 +2908,6 @@ warnings and approval are rebuilt for the current request.
 Exact ICC extraction and specialized representations retain their
 independently qualified inspection paths. Execution verification
 must not be replaced with cached planning observations.
-
-December 26 paired measurements of a quality change from 95 to 85
-reduced median review preparation from 105.28 ms to 0.53 ms on
-the qualified JPEG fixture. One ExifTool invocation and one JPEG
-auxiliary scan were eliminated per unchanged eligible cached source.
-
-Initial inspection, actual encoding and independent output
-verification remain necessary. These measurements must not be
-represented as whole-conversion speed improvements.
 
 ### Protected decoding
 
@@ -3012,6 +2982,11 @@ The reviewed Partial entry identifies applicable omissions of
 HDR gain maps, embedded Motion Photo video, extended XMP camera
 metadata and invalidated Content Credentials.
 
+Compression and Resize bind required preservation disclosures
+to their approved plans. Removed, substituted or inconsistent
+warnings invalidate approval. Execution must not silently introduce
+additional fallback losses.
+
 Auxiliary XMP groups are removed using the established qualified
 metadata restoration contract. Unrelated descriptive XMP is
 retained. Metadata within removed auxiliary namespaces remains
@@ -3022,8 +2997,6 @@ unsupported retained auxiliary segments or trailing payload bytes.
 Source identity, original bytes and filesystem attributes remain
 protected. Unknown or malformed layouts remain fail-closed.
 
-Native acceptance on December 26 produced five verified Compression
-outputs from three Ready and two Partial images, with no failures.
 Qualified GoPro and DJI dependent-thumbnail compression paths remain
 independent of the SDR fallback.
 
@@ -3046,11 +3019,6 @@ misleading aggregate savings.
 Completion preferences are shared across compatible workflows.
 Operation-specific presentation must not introduce an independent
 completion-notification policy.
-
-The combined optimization and reporting regression suite passed
-220 tests and 143 subtests before native workflow acceptance.
-Performance measurements for individual optimizations must not be
-represented as cumulative whole-workflow speedups.
 
 ## Descriptive JPEG preservation and verified publication
 
@@ -3172,8 +3140,8 @@ publication verification remains mandatory.
 
 Classification does not authorize retaining precise location data
 that the requested privacy operation requires removing. Qualified Samsung descriptive SEF MCCData removal is supported
-during GPS Reduce. DJI GPS compatibility and Samsung GPS Remove
-remain separate qualification boundaries.
+during GPS Reduce. GPS compatibility remains representation-specific. Outstanding
+camera-specific qualification belongs in the development backlog.
 
 ### Video representation preservation and shared previews
 
@@ -3235,7 +3203,6 @@ sampled H.264 and H.265 metadata preservation and
 representation-precision differences for SVT-AV1.
 This does not establish universal HDR metadata preservation.
 
-
 ### Batch-scoped metadata verification transport
 
 Complete duplicate-aware source and output ICC observations
@@ -3272,7 +3239,6 @@ operation requires separate authorization.
 
 Destination identity, exact filenames and atomic no-replace
 publication remain independently enforced.
-
 
 ## Image Health inspection
 
@@ -3403,37 +3369,6 @@ Maintenance is restricted to recognized cache-owned files.
 Fresh inspection bypasses observation lookup while retaining
 source qualification and eligible cache publication.
 
-### Qualification and consolidation evidence
-
-The December 2026 F06 consolidation established:
-
-- 109 representative files with equivalent structural and
-  metadata inspection results in the single-pass qualification.
-- ExifTool invocations reduced from 218 to 115.
-- Serial qualification time reduced from 36.488 to 21.112
-  seconds. These are inspection harness measurements, not
-  end-to-end GUI performance claims.
-- Protected source hashes and filesystem attributes preserved
-  throughout the representative qualification.
-- A 10,000-item synthetic bounded scheduling qualification.
-- 256 real PNG structural and decoding observations qualified,
-  including persistent observation equivalence.
-- Equivalent collection aggregation across four grouping
-  modes using 10,000 synthetic records.
-- 288 equivalent cache qualification combinations.
-- 83 passing focused Image Health and cache regression tests.
-
-The Q03F3 through Q03N consolidation batches reduced net
-physical production source size by 11 lines, including
-13 lines of whitespace cleanup.
-
-This accounting applies to the specified consolidation
-batches, not the entire F06 implementation.
-
-Repeated JPEG marker parsing was measured separately.
-Its absolute cost did not justify expanding the shared
-auxiliary-container parser interfaces during F06.
-
 Shared implementation reuse must continue to be justified by
 compatible semantics. Do not merge format recognition,
 decoder eligibility and extension-correction inventories
@@ -3498,9 +3433,9 @@ operation-specific admission, configuration, review and execution
 workflows. Metadata editing is reached through Metadata Browser.
 Refresh explicitly reinspects the original selection.
 
-F08 must reuse compatible observations and geographic analysis.
-No independent mapping or statistical inspection pipeline is required.
-
+Image Journey Map reuses compatible statistical observations and
+geographic analysis rather than maintaining an independent inspection
+pipeline.
 
 ## Image Journey Map
 
@@ -3565,6 +3500,12 @@ shared by all geographic website renderers. No third-party map
 tiles or external JavaScript libraries are required.
 The basemap provides country-level context, not street-level detail.
 
+Website publication uses the shared batch completion handler.
+Successful directory outputs resolve to the published directory;
+archive and other file outputs resolve to their containing directory.
+After Report, notification, sound and output-opening preferences
+remain owned by the shared completion infrastructure.
+
 ### Scaling and verification
 
 Collection inspection does not decode every image. Existing
@@ -3582,7 +3523,6 @@ navigation and Gallery GIF frame preservation.
 
 Automated qualification does not substitute for native KDE and
 Dolphin acceptance.
-
 
 ### Geographic thumbnail presentation
 
@@ -3607,57 +3547,8 @@ viewport admission. At most 72 thumbnail instances are admitted to
 active map markers. Static location galleries remain available
 without JavaScript.
 
-Real Chrome qualification with 10,000 geographic records produced
-42 desktop clusters, four mobile clusters and exact image counts.
-The measured initial browser rendering was 2.079 seconds, with a
-34 ms median for 20 pan updates including DevTools overhead.
-No external network requests or JavaScript exceptions were observed.
-
-The generated geographic HTML occupied 6,805,031 bytes in this
-10,000-location synthetic fixture. Active marker geometry is bounded;
-the complete static location inventory is still retained.
-
-## F08 geographic presentation and completion checkpoint
-
-Image Journey Map shares the protected collection inspection,
-metadata interpretation, thumbnail scheduling, map cache, GPX
-processing and geographic publication infrastructure.
-
-Native inventory thumbnails and map preview markers share a bounded
-256-entry cache and one InventoryThumbnailScheduler lifecycle.
-Map preview admission is limited to 24 visible clusters and three
-representative thumbnails per cluster.
-
-Published Journey reports, Photo Story and Image Gallery reuse
-existing prepared thumbnail derivatives. Geographic presentation
-supports preview stacks, numbered locations, simple markers,
-expandable location galleries, progressive clustering, zoom,
-panning and keyboard navigation.
-
-Offline basemaps use bundled Natural Earth 5.1.2 public-domain
-1:110m country geometry. No external map requests, redistributed
-map tiles or external JavaScript libraries are required.
-
-Real Chrome qualification with 10,000 geographic records measured:
-
-- HTML preparation: 0.282 seconds.
-- Initial browser rendering: 2.079 seconds.
-- Median pan update including DevTools overhead: 34 milliseconds.
-- Desktop: 42 clusters and 72 active thumbnail instances.
-- Mobile: four clusters and 12 active thumbnail instances.
-- Complete geographic membership retained.
-- No external network requests or JavaScript exceptions observed.
-
-The synthetic geographic HTML occupied 6,805,031 bytes. Active
-map rendering is bounded, but the static location inventory
-remains proportional to collection size.
-
-Website publication now uses the shared batch completion handler.
-Successful directory outputs resolve to the published directory;
-archive and other file outputs resolve to their containing directory.
-After Report, notification, sound and output-opening preferences
-remain owned by the existing completion infrastructure.
-
+Active marker geometry is bounded. The complete static location
+inventory remains proportional to collection size.
 
 ## Execution performance diagnostics
 
@@ -3890,7 +3781,7 @@ of the platform's presentation layer.
 New UI helpers require demonstrated reuse. Extend the existing
 owner and remove superseded implementations when consolidating.
 
-## GPS reduction and profile editing checkpoint
+## GPS reduction and profile editing
 
 Create-only GPS reduction retains the complete reviewed inventory while
 excluding blocked images from execution. The original inventory digest is
@@ -3908,26 +3799,28 @@ saved profile definitions on return without replacing pending image drafts.
 Resource lookup reuses the existing development and runtime roots.
 
 Batch profile values reuse existing Editor drafts, target permissions,
-review and publication. Current assignment support covers the six existing
-descriptive fields through unqualified selectors. Explicitly qualified
-selectors, including IFD0:Artist, remain unsupported by this loader.
+review and publication. Unqualified descriptive selectors retain their
+representation policy. Qualified exact-source selectors use the shared
+metadata execution contract and operation-specific writer qualification.
 Fields without values do not authorize assignments or clearing.
 
-## Exact EXIF Artist and profile transfer checkpoint
+## Exact EXIF assignments and profile transfer
 
 - Profile import/export uses the unified profile document and shared
   create-only JSON export publisher. Imports remain pending until Settings
   is saved. Conflicting imported names require explicit renaming.
-- Exact `IFD0:Artist` assignments use the existing Editor drafts, immutable
-  execution contract, mandatory review, protected staging and publication.
-  Qualification currently covers ASCII scalar values in JPEG images.
-- Missing Artist targets require explicit creation consent. Common Creator
-  values remain separate from the exact EXIF assignment.
-- Clearing Artist suppresses ExifTool's automatic mandatory-directory
-  cleanup. Untargeted metadata preservation checks remain enforced.
+- Exact `IFD0:Artist`, `IFD0:Copyright`, `IFD0:ImageDescription`
+and `IFD0:Software` assignments share the qualified exact-EXIF tag
+inventory, Editor drafts, immutable execution contract, mandatory
+review, protected staging and publication.
+Qualification covers ASCII scalar values in JPEG images.
+- Missing exact targets require explicit creation consent. Common
+descriptive values remain separate from exact EXIF assignments.
+- Clearing exact targets preserves required directory structures
+and untargeted metadata. Automatic backend cleanup must not remove
+unapproved metadata.
 - Batch profile creation reuses central Settings. Responsive layouts
   rearrange existing controls without replacing drafts.
-
 
 ### Preview reuse and background processing
 
@@ -3945,7 +3838,6 @@ approved settings and full resolution.
 Verify reuse with real workers across dialog instances. A mocked cache
 insertion alone does not establish live preview performance.
 
-
 ### Review and bounded PDF processing
 
 Compatible reviews share destination invalidation and replanning through
@@ -3960,8 +3852,7 @@ assembly requires pdfunite and pdfseparate.
 Print layout labels follow the existing measurement preference while
 retaining the same layout identifiers and page geometry.
 
-
-## December 27, 2026: Accepted processing checkpoint
+## Shared processing and inspection contracts
 
 Qualified Samsung GPS Reduce removes the explicitly reviewed
 MCC_Data record from a version-107, 143-byte descriptive SEF
@@ -3976,16 +3867,13 @@ remains mandatory.
 
 Compression admission validates sources incrementally. Resize
 geometry planning reuses bounded shared inspection concurrency
-and synchronized memoization. The 10,000-image synthetic
-Compression benchmark improved first progress from 149.35 ms
-to 3.04 ms, with a 63.3 ms increase in total admission time.
-The 60-image Resize benchmark improved from 606 ms to 446 ms.
+and synchronized memoization.
 
 Headless video probing, protected commands and source stamps
 belong to kim_video_process. Compatible video operations reuse
 these services without pulling in unrelated presentation code.
 
-CLI-01 measures shared lifecycle boundaries through opt-in,
+Execution diagnostics measure shared lifecycle boundaries through opt-in,
 bounded and privacy-conscious tracing. Distinguish application
 paint, usable preview and actionable review, and distinguish
 elapsed, cumulative and inclusive measurements.

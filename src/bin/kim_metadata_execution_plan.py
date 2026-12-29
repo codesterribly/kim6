@@ -15,6 +15,14 @@ import stat
 from types import MappingProxyType
 
 
+QUALIFIED_EXACT_EXIF_TAGS = (
+    "IFD0:Artist",
+    "IFD0:Copyright",
+    "IFD0:ImageDescription",
+    "IFD0:Software",
+)
+
+
 @dataclass(frozen=True)
 class FileIdentity:
     path: str
@@ -245,7 +253,7 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
         if target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF"):
             errors.append("Unsupported metadata source")
         if target.source == "EXIF":
-            if spec.exact_exif not in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription") or fmt != "JPEG":
+            if spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS or fmt != "JPEG":
                 errors.append(f"Exact {spec.exact_exif or 'EXIF'} editing requires a qualified JPEG")
             if target.language is not None:
                 errors.append(f"{spec.exact_exif} cannot have a language target")
@@ -786,7 +794,7 @@ def compile_image_assignments(image: ImageContract):
             or target.source_path != image.source
             or target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF")
         or (target.source == "EXIF" and (
-            spec.exact_exif not in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription")
+            spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS
             or image.metadata_format != "JPEG"
         ))
         ):
@@ -824,7 +832,7 @@ def compile_image_assignments(image: ImageContract):
         elif not isinstance(value, str):
             raise ValueError("Expected a typed scalar value")
 
-        if field in ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription") and not value.isascii():
+        if field in QUALIFIED_EXACT_EXIF_TAGS and not value.isascii():
             raise ValueError(f"{field} requires ASCII text")
 
         if target.source == "IPTC-IIM" and spec.iim_limit:

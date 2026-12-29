@@ -779,14 +779,93 @@ class Workspace:
         if rename_mod.exists() and not rename_real.exists():
             shutil.copyfile(rename_mod, rename_real)
             rename_mod.write_text(
-                "import os\n"
+                "import json, os\n"
+                "from pathlib import Path\n"
                 "from PySide6.QtCore import QTimer\n"
-                "from PySide6.QtWidgets import QApplication, QMessageBox\n"
+                "from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox\n"
                 "from kim_rename_real import *\n"
                 "import kim_rename_real as _rm\n"
+                "import kim_job as _job\n"
                 "_orig_run = _rm.run\n"
-                "def run(args):\n"
+                "_orig_main = _rm.main\n"
+                "_orig_present = _job.present_batch_completion\n"
+                "def _log_ui(record):\n"
+                "    log_path = os.environ.get('KIM_TEST_UI_EVENTS')\n"
+                "    if log_path:\n"
+                "        with Path(log_path).open('a', encoding='utf-8') as stream:\n"
+                "            stream.write(json.dumps(record, ensure_ascii=False) + '\\n')\n"
+                "def _present_hook(report, *args, **kwargs):\n"
+                "    _log_ui({\n"
+                "        'kind': 'completion',\n"
+                "        'title': report.get('title'),\n"
+                "        'succeeded': report.get('succeeded', 0),\n"
+                "        'failed': report.get('failed', 0),\n"
+                "        'cancelled': report.get('cancelled', 0),\n"
+                "        'skipped': report.get('skipped', 0),\n"
+                "        'stopped': bool(report.get('stopped')),\n"
+                "        'retained': list(report.get('groups', {}).get('retained', ())),\n"
+                "        'diagnostics': list(report.get('groups', {}).get('diagnostic', ())),\n"
+                "        'outputs': [str(p) for p in kwargs.get('outputs', ())],\n"
+                "    })\n"
+                "    if os.environ.get('KIM_TEST_DISMISS_COMPLETION') == 'yes':\n"
+                "        return None\n"
+                "    return _orig_present(report, *args, **kwargs)\n"
+                "_job.present_batch_completion = _present_hook\n"
+                "def _make_input_queue():\n"
+                "    raw = os.environ.get('KIM_TEST_INPUT_DIALOGS')\n"
+                "    return list(json.loads(raw)) if raw else None\n"
+                "def _install_input_hooks():\n"
+                "    queue = _make_input_queue()\n"
+                "    if queue is None:\n"
+                "        return None\n"
+                "    orig_text = QInputDialog.getText\n"
+                "    orig_item = QInputDialog.getItem\n"
+                "    def _get_text(parent, title, label, *args, **kwargs):\n"
+                "        if not queue:\n"
+                "            _log_ui({'kind': 'input_exhausted', 'label': label})\n"
+                "            return '', False\n"
+                "        value = queue.pop(0)\n"
+                "        _log_ui({'kind': 'input_text', 'label': label, 'value': value})\n"
+                "        return ('', False) if value is None else (str(value), True)\n"
+                "    def _get_item(parent, title, label, items, *args, **kwargs):\n"
+                "        if not queue:\n"
+                "            _log_ui({'kind': 'input_exhausted', 'label': label})\n"
+                "            return '', False\n"
+                "        value = queue.pop(0)\n"
+                "        _log_ui({'kind': 'input_item', 'label': label, 'value': value})\n"
+                "        if value is None:\n"
+                "            return '', False\n"
+                "        if isinstance(value, int):\n"
+                "            return str(items[value]), True\n"
+                "        return str(value), True\n"
+                "    QInputDialog.getText = staticmethod(_get_text)\n"
+                "    QInputDialog.getItem = staticmethod(_get_item)\n"
+                "    return orig_text, orig_item\n"
+                "def _run_with_timers(fn, *args, **kwargs):\n"
+                "    saved_input = _install_input_hooks()\n"
+                "    saved_msgs = None\n"
+                "    capture = os.environ.get('KIM_TEST_CAPTURE_ERRORS') == 'yes'\n"
+                "    if capture:\n"
+                "        saved_msgs = (QMessageBox.critical, QMessageBox.warning, QMessageBox.information)\n"
+                "        def _critical(parent, title, text, *a, **kw):\n"
+                "            _log_ui({'kind': 'critical', 'title': title, 'text': text})\n"
+                "            return QMessageBox.Ok\n"
+                "        def _warning(parent, title, text, *a, **kw):\n"
+                "            _log_ui({'kind': 'warning', 'title': title, 'text': text})\n"
+                "            if title == 'Confirm renaming originals':\n"
+                "                allow = (os.environ.get('KIM_TEST_POLICY_CHOICE') == 'overwrite'\n"
+                "                         and os.environ.get('KIM_POLICY') != 'create')\n"
+                "                return QMessageBox.Yes if allow else QMessageBox.Cancel\n"
+                "            return QMessageBox.Cancel\n"
+                "        def _information(parent, title, text, *a, **kw):\n"
+                "            _log_ui({'kind': 'information', 'title': title, 'text': text})\n"
+                "            return QMessageBox.Ok\n"
+                "        QMessageBox.critical = staticmethod(_critical)\n"
+                "        QMessageBox.warning = staticmethod(_warning)\n"
+                "        QMessageBox.information = staticmethod(_information)\n"
                 "    timer = QTimer()\n"
+                "    deadline = QTimer()\n"
+                "    deadline.setSingleShot(True)\n"
                 "    def _confirm():\n"
                 "        if os.environ.get('KIM_TEST_POLICY_CHOICE') != 'overwrite' or os.environ.get('KIM_POLICY') == 'create':\n"
                 "            return\n"
@@ -795,17 +874,67 @@ class Workspace:
                 "            yes = dlg.button(QMessageBox.Yes)\n"
                 "            if yes is not None:\n"
                 "                yes.click()\n"
-                "    timer.timeout.connect(_confirm)\n"
-                "    timer.start(10)\n"
-                "    try:\n"
-                "        return _orig_run(args)\n"
-                "    finally:\n"
+                "    def _stop():\n"
                 "        timer.stop()\n"
+                "        deadline.stop()\n"
+                "    deadline.timeout.connect(_stop)\n"
+                "    timer.timeout.connect(_confirm)\n"
+                "    if not capture:\n"
+                "        timer.start(10)\n"
+                "    deadline.start(15000)\n"
+                "    try:\n"
+                "        return fn(*args, **kwargs)\n"
+                "    finally:\n"
+                "        _stop()\n"
+                "        timer.deleteLater()\n"
+                "        deadline.deleteLater()\n"
+                "        if saved_msgs is not None:\n"
+                "            QMessageBox.critical, QMessageBox.warning, QMessageBox.information = saved_msgs\n"
+                "        if saved_input is not None:\n"
+                "            QInputDialog.getText, QInputDialog.getItem = saved_input\n"
+                "def run(args):\n"
+                "    return _run_with_timers(_orig_run, args)\n"
+                "def main(argv=None):\n"
+                "    return _run_with_timers(_orig_main, argv)\n"
                 "_rm.run = run\n"
+                "_rm.main = main\n"
                 "if __name__ == '__main__':\n"
-                "    raise SystemExit(_rm.main())\n",
+                "    raise SystemExit(main())\n",
                 encoding="utf-8",
             )
+
+    def script_input_dialogs(self, answers):
+        """Supply explicit answers to Qt QInputDialog prompts in test runs."""
+        self.env["KIM_TEST_INPUT_DIALOGS"] = json.dumps(list(answers))
+
+    def capture_ui_events(self, *, dismiss_completion=True, capture_errors=True):
+        """Record real Qt error/info/completion events for assertions."""
+        log = self.control / "ui_events.jsonl"
+        log.touch(exist_ok=True)
+        self.env["KIM_TEST_UI_EVENTS"] = str(log)
+        if dismiss_completion:
+            self.env["KIM_TEST_DISMISS_COMPLETION"] = "yes"
+        if capture_errors:
+            self.env["KIM_TEST_CAPTURE_ERRORS"] = "yes"
+        return log
+
+    def read_ui_events(self):
+        log = self.control / "ui_events.jsonl"
+        if not log.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def install_module_hook(self, module_name, body):
+        """Wrap an isolated workspace copy of a Python module without editing src/."""
+        target = self.control / f"{module_name}.py"
+        backup = self.control / f"{module_name}_real.py"
+        if not backup.exists():
+            shutil.copyfile(target, backup)
+        target.write_text(body, encoding="utf-8")
 
     def python_action(self, module, *args):
         allowed = {

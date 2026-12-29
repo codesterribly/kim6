@@ -73,9 +73,12 @@ def configure_resize_dimension_table(table, settings=False):
         table.setCurrentItem(None)
 
 
-def resize_status_summary(ready, skipped=0, blocked=0):
+def resize_status_summary(ready, skipped=0, blocked=0, *, partial=0):
     """Display actionable and nonzero exceptional counts."""
     parts = [f"{ready} Ready"]
+
+    if partial:
+        parts.append(f"{partial} Partial")
 
     if skipped:
         parts.append(f"{skipped} Skipped")
@@ -100,6 +103,7 @@ class SourceHeaders(QThread):
         self.headers = {}
         self.stamps = {}
         self.auxiliary = {}
+        self.fallback_warnings = {}
         self.problems = {}
         self.error = None
         self.kind = getattr(parent, 'kind', None)
@@ -207,6 +211,7 @@ class SourceHeaders(QThread):
         self.headers = {}
         self.stamps = {}
         self.auxiliary = {}
+        self.fallback_warnings = {}
         self.problems = {}
         self.error = None
         seen_identities = set()
@@ -217,10 +222,11 @@ class SourceHeaders(QThread):
                 filename, seen_identities
             )
             if is_pdf:
-                return path, (None, None, 'PDF', None), None, None, ''
+                return path, (None, None, 'PDF', None), None, None, '', ''
 
             record = None
             observed_aux = []
+            fallbacks = []
 
             def remember_format(coder):
                 nonlocal record
@@ -231,11 +237,13 @@ class SourceHeaders(QThread):
                     Path(path), before_stamp, timeout=30,
                     observed_format=remember_format,
                     observe_auxiliary=observed_aux.append,
+                    observe_fallback=fallbacks.append,
                 )
                 if before_stamp != source_token(Path(path).lstat()):
                     raise ValueError('Source changed during inspection')
                 auxiliary = bool(observed_aux[-1]) if observed_aux else None
-                return path, (width, height, coder, None), before_stamp, auxiliary, ''
+                warning = fallbacks[0]['warning'] if fallbacks else ''
+                return path, (width, height, coder, None), before_stamp, auxiliary, '', warning
 
             except ProcessCancelled:
                 raise
@@ -255,7 +263,7 @@ class SourceHeaders(QThread):
                     unchanged = False
                 if not unchanged:
                     record = None
-                return path, record, before_stamp if record is not None else None, None, str(exc)
+                return path, record, before_stamp if record is not None else None, None, str(exc), ''
 
         try:
             with inspection_context(
@@ -266,13 +274,17 @@ class SourceHeaders(QThread):
                 with ordered_inspections(
                     inspect_one, self.files, workers=1
                 ) as results:
-                    for index, (path, record, stamp, auxiliary, problem) in enumerate(results, 1):
+                    for index, (path, record, stamp, auxiliary, problem, warning) in enumerate(results, 1):
                         if record is not None:
                             self.headers[path] = record
                         if stamp is not None:
                             self.stamps[path] = stamp
                         if auxiliary is not None:
                             self.auxiliary[path] = auxiliary
+                        if warning or (
+                            auxiliary and len(self.fallback_warnings) < 4096
+                        ):
+                            self.fallback_warnings[path] = warning
                         if problem:
                             self.problems[path] = problem
                         self.compression_progress.emit(
@@ -392,7 +404,7 @@ class ActionDialog(QDialog):
             raise ValueError(
                 'Compress received no selected files from Dolphin'
             )
-        self.worker=None; self.headers={}; self.header_stamps={}; self.header_auxiliary={}; self.compress_eligible=[]; self.header_error=None; self.closing=False; self.geometry_cache={}
+        self.worker=None; self.headers={}; self.header_stamps={}; self.header_auxiliary={}; self.header_fallback_warnings={}; self.compress_eligible=[]; self.header_error=None; self.closing=False; self.geometry_cache={}
         self.setWindowTitle('KIMng - '+{'rotate':'Rotate','resize':'Resize images','percent':'Resize by percentage',
             'convert':'Convert format','compress':'Compress custom','copyright':'Set creator and copyright','strip':'Remove metadata','rename':'Rename images'}[kind])
         self.layout=QVBoxLayout(self)
@@ -1805,22 +1817,17 @@ class ActionDialog(QDialog):
 
     def populate_compression_table(self):
         """Display every selected file, including failed inspections."""
-        from kim_preview import (
-            fit_review_table,
-            review_row_style,
-        )
+        from kim_preview import fit_review_table
+        from kim_review_classification import classify_preservation
 
         self._compression_thumbnail_scheduler.reset_inventory()
-        self.compress_table.setUpdatesEnabled(False)
-        self.compress_table.setSortingEnabled(False)
+        table = self.compress_table
+        table.setUpdatesEnabled(False)
+        table.setSortingEnabled(False)
 
-        self.compress_table.setRowCount(
-            len(self.files)
-        )
-
-        # Each item is rebound below to its actual source.
-        # Never retain an icon belonging to a previous row.
-        self.compress_table.clearContents()
+        row_count = len(self.files)
+        previous_rows = table.rowCount()
+        table.setRowCount(row_count)
 
         problems = getattr(
             self,
@@ -1830,102 +1837,146 @@ class ActionDialog(QDialog):
 
         inspected = self.worker is None
 
-        self.compress_table.verticalHeader().setDefaultSectionSize(
+        table.verticalHeader().setDefaultSectionSize(
             74 if inspected else 30
         )
 
         eligible = set(self.compress_eligible)
+        total_counts = {'Ready': 0, 'Partial': 0, 'Blocked': 0, 'Skipped': 0}
+        counts_by_format = {}
+        empty_brush = None
+        skip_fg = None
+        skip_bg = None
+        if previous_rows or row_count:
+            from PySide6.QtGui import QBrush, QPalette
+            from PySide6.QtWidgets import QApplication
 
-        for index, filename in enumerate(self.files):
-            path = str(filename)
-            record = self.headers.get(path)
+            empty_brush = QBrush()
+            palette = QApplication.palette()
+            skip_fg = QBrush(palette.color(QPalette.Disabled, QPalette.Text))
+            skip_bg = QBrush(palette.color(QPalette.AlternateBase))
 
-            fmt = (
-                str(record[2])
-                if record
-                else 'Unknown'
-            )
+        import os
+        basename = os.path.basename
 
-            issue = problems.get(path)
+        try:
+            for index, filename in enumerate(self.files):
+                path = str(filename)
+                record = self.headers.get(path)
 
-            if not inspected and not record and not issue:
-                status = 'Inspecting…'
-                explanation = (
-                    'Checking the selected image format'
+                fmt = (
+                    str(record[2])
+                    if record
+                    else 'Unknown'
                 )
 
-            elif issue:
-                status = 'Blocked'
-                explanation = issue
+                issue = problems.get(path)
 
-            elif path in eligible:
-                status = 'Ready'
-                explanation = (
-                    'Eligible for format-specific compression'
-                )
-
-            elif record:
-                status = 'Skipped'
-                explanation = (
-                    'Compression supports JPEG, PNG, '
-                    'WebP, AVIF and JPEG XL'
-                )
-
-            else:
-                status = 'Blocked'
-                explanation = (
-                    'No verified image-format result'
-                )
-
-            values = (
-                Path(path).name,
-                fmt,
-                status,
-            )
-
-            for column, value in enumerate(values):
-                item = self.compress_table.item(index, column)
-
-                if item is None:
-                    item = QTableWidgetItem(str(value))
-                    self.compress_table.setItem(
-                        index, column, item
+                if not inspected and not record and not issue:
+                    status = 'Inspecting…'
+                    explanation = (
+                        'Checking the selected image format'
                     )
+
+                elif issue:
+                    status = 'Blocked'
+                    explanation = issue
+
+                elif path in eligible:
+                    warning = self.header_fallback_warnings.get(path)
+                    status = classify_preservation(
+                        warnings=(warning,) if warning else ()
+                    )
+                    explanation = warning or (
+                        'Eligible for format-specific compression'
+                    )
+
+                elif record:
+                    status = 'Skipped'
+                    explanation = (
+                        'Compression supports JPEG, PNG, '
+                        'WebP, AVIF and JPEG XL'
+                    )
+
                 else:
-                    item.setText(str(value))
+                    status = 'Blocked'
+                    explanation = (
+                        'No verified image-format result'
+                    )
 
-                item.setData(Qt.UserRole, path)
+                if status in total_counts:
+                    total_counts[status] += 1
+                    bucket = counts_by_format.get(fmt)
+                    if bucket is None:
+                        bucket = {'Ready': 0, 'Partial': 0, 'Blocked': 0, 'Skipped': 0}
+                        counts_by_format[fmt] = bucket
+                    bucket[status] += 1
 
-                item.setToolTip(
-                    path + '\\n' + explanation
+                values = (
+                    basename(path),
+                    fmt,
+                    status,
                 )
+                tooltip = path + '\\n' + explanation
+                skipped = status == 'Skipped'
+                fg = skip_fg if skipped else empty_brush
+                bg = skip_bg if skipped else empty_brush
 
-                if column == 0:
-                    self._compression_thumbnail_scheduler.bind_item(path, item)
+                for column, value in enumerate(values):
+                    item = table.item(index, column)
 
-            review_row_style(
-                self.compress_table,
-                index,
-                status == 'Skipped',
+                    if item is None:
+                        item = QTableWidgetItem(value)
+                        item.setData(Qt.UserRole, path)
+                        item.setToolTip(tooltip)
+                        if skipped:
+                            item.setForeground(fg)
+                            item.setBackground(bg)
+                        table.setItem(index, column, item)
+                    else:
+                        if item.text() != value:
+                            item.setText(value)
+                        prev_path = item.data(Qt.UserRole)
+                        if prev_path != path:
+                            item.setData(Qt.UserRole, path)
+                            # Never retain an icon belonging to a previous row.
+                            if column == 0:
+                                item.setIcon(QIcon())
+                        elif column == 0 and not item.icon().isNull():
+                            item.setIcon(QIcon())
+                        if item.toolTip() != tooltip:
+                            item.setToolTip(tooltip)
+                        if item.foreground() != fg:
+                            item.setForeground(fg)
+                        if item.background() != bg:
+                            item.setBackground(bg)
+
+                    if column == 0:
+                        self._compression_thumbnail_scheduler.bind_item(path, item)
+
+            self._compression_total_counts = total_counts
+            self._compression_counts_by_format = counts_by_format
+            self._compression_has_hidden_rows = any(
+                table.isRowHidden(row) for row in range(table.rowCount())
             )
 
-        self.compress_table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
-        self.compress_table.setSortingEnabled(
-            inspected and self.kind == 'compress'
-        )
+            table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+            table.setSortingEnabled(
+                inspected and self.kind == 'compress'
+            )
 
-        self.compress_table.setUpdatesEnabled(True)
-
-        if inspected and self.kind == 'compress':
-            self.filter_compression_inventory()
+            if inspected and self.kind == 'compress':
+                self.filter_compression_inventory()
+        finally:
+            table.setUpdatesEnabled(True)
 
         table_height = fit_review_table(
-            self.compress_table,
+            table,
             maximum_rows=3 if inspected else 6,
         )
 
-        self.compress_table.setMinimumHeight(table_height)
-        self.compress_table.setMaximumHeight(16777215)
+        table.setMinimumHeight(table_height)
+        table.setMaximumHeight(16777215)
 
         if inspected:
             self.schedule_compression_thumbnails()
@@ -1973,32 +2024,40 @@ class ActionDialog(QDialog):
             return
 
         selected = self.compression_type.currentData()
+        show_all = selected in (None, 'ALL')
+        table = self.compress_table
+        has_hidden = getattr(self, '_compression_has_hidden_rows', False)
 
-        for row in range(self.compress_table.rowCount()):
-            item = self.compress_table.item(row, 0)
-
-            if item is None:
-                continue
-
-            path = item.data(Qt.UserRole)
-            record = self.headers.get(path)
-
-            visible = (
-                selected in (None, 'ALL')
-                or (
-                    record is not None
-                    and record[2] == selected
-                )
-            )
-
-            self.compress_table.setRowHidden(
-                row,
-                not visible,
-            )
+        # Fast-path O(1): when unfiltered and no rows are hidden, avoid
+        # scanning the full table on every population or redundant refresh.
+        if not (show_all and not has_hidden):
+            any_hidden = False
+            was_enabled = table.updatesEnabled()
+            table.setUpdatesEnabled(False)
+            try:
+                headers = self.headers
+                for row in range(table.rowCount()):
+                    item = table.item(row, 0)
+                    if item is None:
+                        continue
+                    path = item.data(Qt.UserRole)
+                    record = headers.get(path)
+                    hide = not (
+                        show_all
+                        or (record is not None and record[2] == selected)
+                    )
+                    if hide:
+                        any_hidden = True
+                    if table.isRowHidden(row) != hide:
+                        table.setRowHidden(row, hide)
+            finally:
+                self._compression_has_hidden_rows = any_hidden
+                if was_enabled:
+                    table.setUpdatesEnabled(True)
 
         self.form.setRowVisible(
             self.compression_stack,
-            selected not in (None, 'ALL'),
+            not show_all,
         )
 
         self.update_compression_tab_summary()
@@ -2014,22 +2073,39 @@ class ActionDialog(QDialog):
         ):
             return
 
-        counts = {
-            'Ready': 0,
-            'Blocked': 0,
-            'Skipped': 0,
-        }
+        selected = self.compression_type.currentData()
+        total_counts = getattr(self, '_compression_total_counts', None)
+        by_format = getattr(self, '_compression_counts_by_format', None)
 
-        for row in range(self.compress_table.rowCount()):
-            if self.compress_table.isRowHidden(row):
-                continue
+        if total_counts is not None and by_format is not None:
+            if selected in (None, 'ALL'):
+                counts = total_counts
+            else:
+                counts = by_format.get(
+                    selected,
+                    {'Ready': 0, 'Partial': 0, 'Blocked': 0, 'Skipped': 0},
+                )
+        else:
+            counts = {
+                'Ready': 0,
+                'Partial': 0,
+                'Blocked': 0,
+                'Skipped': 0,
+            }
 
-            item = self.compress_table.item(row, 2)
+            for row in range(self.compress_table.rowCount()):
+                if self.compress_table.isRowHidden(row):
+                    continue
 
-            if item is not None and item.text() in counts:
-                counts[item.text()] += 1
+                item = self.compress_table.item(row, 2)
+
+                if item is not None and item.text() in counts:
+                    counts[item.text()] += 1
 
         parts = [f"{counts['Ready']} Ready"]
+
+        if counts['Partial']:
+            parts.append(f"{counts['Partial']} Partial")
 
         if counts['Blocked']:
             parts.append(f"{counts['Blocked']} blocked")
@@ -2078,6 +2154,7 @@ class ActionDialog(QDialog):
         self.headers = dict(worker.headers)
         self.header_stamps = dict(worker.stamps)
         self.header_auxiliary = dict(getattr(worker, 'auxiliary', {}))
+        self.header_fallback_warnings = dict(getattr(worker, 'fallback_warnings', {}))
         self.header_error = worker.error
 
         self.header_errors = dict(
@@ -2799,7 +2876,10 @@ class ActionDialog(QDialog):
                     raise ValueError(summary)
                 blocked_count = len(problems)
                 skipped_count = len(self.files) - len(self.compress_eligible) - blocked_count
-                parts = [f'{len(self.compress_eligible)} Ready']
+                partial = sum(bool(self.header_fallback_warnings.get(path)) for path in self.compress_eligible)
+                parts = [f'{len(self.compress_eligible) - partial} Ready']
+                if partial:
+                    parts.append(f'{partial} Partial')
                 if skipped_count:
                     parts.append(f'{skipped_count} skipped')
                 if blocked_count:
@@ -3984,7 +4064,8 @@ def resize_output_review(
     from kim_destination import logical_absolute, target_snapshot
     from kim_process import identity, inspection_path
     from kim_preview import classified_approval_plan
-    from kim_recipe_image import planned_geometry
+    from kim_review_classification import FULL, PARTIAL
+    from kim_image_encoding import planned_geometry
     from kim_review_ui import (
         DestinationControls,
         DestinationReviewLifecycle,
@@ -4286,6 +4367,9 @@ def resize_output_review(
 
                         if preservation_note:
                             display_note = preservation_note
+                            authorization = hdr_authorizations.get(reviewed_source, {})
+                            if authorization.get("mode") == "primary-jpeg" or authorization.get("c2pa_removed"):
+                                display_status = PARTIAL
 
                         # Resource observations do not authorize
                         # preservation exceptions. Only ordinary
@@ -4423,6 +4507,7 @@ def resize_output_review(
         for record in displayed_records
     )
 
+    partial = 0
     blocked = 0
 
     summary = QLabel(
@@ -4711,7 +4796,7 @@ def resize_output_review(
                 "Planned: " + table.item(row, 3).text()
             )
 
-            if status not in ("Ready", "Skipped", "Blocked"):
+            if status not in (FULL, PARTIAL, "Skipped", "Blocked"):
                 set_preview_images(QImage(), QImage(), note)
                 return
 
@@ -4806,7 +4891,7 @@ def resize_output_review(
     first_ready = next(
         (
             row for row, record in enumerate(displayed_records)
-            if record[2] == "Ready"
+            if record[2] in (FULL, PARTIAL)
         ),
         -1,
     )
@@ -4829,7 +4914,7 @@ def resize_output_review(
         return (
             inspection_complete
             and not inspection_closing
-            and ready > 0
+            and (ready + partial) > 0
             and (policy == "create" or blocked == 0)
         )
 
@@ -4949,7 +5034,7 @@ def resize_output_review(
                             "Source changed since review opened: " + source
                         )
 
-                    if status == "Ready" and target_snapshot(
+                    if status in (FULL, PARTIAL) and target_snapshot(
                         logical_absolute(target)
                     ) != reviewed_destinations[source_key]:
                         raise ValueError(
@@ -5066,7 +5151,7 @@ def resize_output_review(
 
     def preparation_finished():
         nonlocal inspection_complete
-        nonlocal ready, skipped, blocked
+        nonlocal ready, partial, skipped, blocked
 
         if inspection_closing:
             return
@@ -5142,10 +5227,11 @@ def resize_output_review(
             for record in displayed_records
         )
 
-        blocked = len(displayed_records) - ready - skipped
+        partial = sum(record[2] == PARTIAL for record in displayed_records)
+        blocked = len(displayed_records) - ready - partial - skipped
 
         summary.setText(
-            resize_status_summary(ready, skipped, blocked)
+            resize_status_summary(ready, skipped, blocked, partial=partial)
         )
 
         standard_jpeg_count = sum(
@@ -5153,7 +5239,7 @@ def resize_output_review(
                 logical_absolute(source), {}
             ).get("mode") == "primary-jpeg"
             for source, _, status, _ in displayed_records
-            if status == "Ready"
+            if status == PARTIAL
         )
 
         if standard_jpeg_count:
@@ -5173,7 +5259,7 @@ def resize_output_review(
                 ).get("c2pa_removed")
             )
             for source, _, status, _ in displayed_records
-            if status == "Ready"
+            if status == PARTIAL
         )
 
         if signed_count:
@@ -5202,7 +5288,7 @@ def resize_output_review(
         first_ready = next(
             (
                 row for row, record in enumerate(displayed_records)
-                if record[2] == "Ready"
+                if record[2] in (FULL, PARTIAL)
             ),
             -1,
         )

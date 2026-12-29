@@ -5090,13 +5090,158 @@ def conversion_output_geometry(
         width, height = height, width
 
     if output in ("ICO", "CUR"):
-        from kim_recipe_image import planned_geometry
-
         width, height = planned_geometry(
             width, height, "256x256>"
         )
 
     return width, height
+
+
+def planned_geometry(width, height, geometry, *, error_type=ValueError):
+    """Use the same bounded ImageMagick rounding in previews and execution."""
+    import math
+    import re
+    from kim_process import run_process
+
+    if geometry.endswith('%'):
+        ratio = int(geometry[:-1]) / 100
+        return (
+            max(1, math.floor(width * ratio + .5)),
+            max(1, math.floor(height * ratio + .5)),
+        )
+
+    # A bare width is ImageMagick's width-only resize form.
+    if re.fullmatch(r'[0-9]+', geometry):
+        geometry += 'x'
+
+    # Resize offsets do not affect output dimensions.
+    # Normalize only an otherwise valid absolute geometry
+    # followed by two explicit integer offsets.
+    offset_geometry = re.fullmatch(
+        r'([0-9]*x[0-9]*)([+-][0-9]+)([+-][0-9]+)',
+        geometry,
+    )
+
+    if offset_geometry:
+        geometry = offset_geometry.group(1)
+
+    if '@' in geometry:
+        bound = int(geometry.split('@')[0])
+    else:
+        match = re.fullmatch(r'(\d*)x(\d*)([!^]?)([<>]?)', geometry)
+        w, h, method, condition = match.groups()
+        ratios = ([int(w) / width] if w else []) + ([int(h) / height] if h else [])
+        ratio = max(ratios) if method == '^' else min(ratios)
+        if condition == '>':
+            ratio = min(1, ratio)
+        if condition == '<':
+            ratio = max(1, ratio)
+        bound = (
+            int(w or width) * int(h or height)
+            if method == '!'
+            else math.ceil(width * ratio) * math.ceil(height * ratio)
+        )
+    if bound > 256_000_000:
+        raise error_type(
+            'Custom geometry exceeds the 256 megapixel safety limit. Choose smaller dimensions.'
+        )
+
+    # Common absolute geometries do not require allocating and
+    # resizing a synthetic ImageMagick canvas during planning.
+    # Keep unusual geometries and rounding boundaries on the
+    # original implementation.
+    absolute = re.fullmatch(
+        r'([0-9]*)x([0-9]*)([!^]?)([<>]?)',
+        geometry,
+    )
+    if (
+        absolute
+        and 0 < width <= 32768
+        and 0 < height <= 32768
+        and width * height <= 256_000_000
+    ):
+        raw_w, raw_h, method, condition = absolute.groups()
+        tw = int(raw_w) if raw_w else None
+        th = int(raw_h) if raw_h else None
+
+        if (
+            (tw is not None or th is not None)
+            and (tw is None or 0 < tw <= 32768)
+            and (th is None or 0 < th <= 32768)
+        ):
+            if method == '!':
+                if tw is not None and th is not None and not condition:
+                    if tw * th <= 16000000:
+                        return tw, th
+            elif method in ('', '^'):
+                if tw is None:
+                    numerator, denominator = th, height
+                elif th is None:
+                    numerator, denominator = tw, width
+                else:
+                    horizontal = tw * height
+                    vertical = th * width
+                    use_width = (
+                        horizontal >= vertical
+                        if method == '^'
+                        else horizontal <= vertical
+                    )
+                    numerator, denominator = (
+                        (tw, width)
+                        if use_width
+                        else (th, height)
+                    )
+
+                if condition == '>' and numerator > denominator:
+                    numerator = denominator
+                elif condition == '<' and numerator < denominator:
+                    numerator = denominator
+
+                def rounded_dimension(value):
+                    whole, remainder = divmod(
+                        value * numerator, denominator
+                    )
+                    # Delegate exact half-pixel ties to ImageMagick,
+                    # including its floating-point rounding behavior.
+                    if remainder * 2 == denominator:
+                        return None
+                    return max(
+                        1,
+                        whole + int(remainder * 2 > denominator),
+                    )
+
+                ow = rounded_dimension(width)
+                oh = rounded_dimension(height)
+
+                if (
+                    ow is not None
+                    and oh is not None
+                    and ow <= 32768
+                    and oh <= 32768
+                    and ow * oh <= 16000000
+                ):
+                    return ow, oh
+
+    result = run_process(
+        [
+            'magick',
+            '-limit', 'memory', '256MiB',
+            '-limit', 'map', '512MiB',
+            '-limit', 'disk', '1GiB',
+            '-limit', 'thread', '2',
+            '-size', f'{width}x{height}',
+            'xc:none',
+            '-resize', geometry,
+            '-format', '%w %h',
+            'info:',
+        ],
+        timeout=30,
+    )
+    if result.returncode:
+        detail = result.stderr.decode(errors='replace').strip()
+        raise error_type(detail or 'ImageMagick geometry planning failed.')
+    out_w, out_h = map(int, result.stdout.decode(errors='replace').split())
+    return out_w, out_h
 
 
 def conversion_geometry_flags(output_format):
@@ -7005,9 +7150,12 @@ def primary_jpeg_resize_authorization(
 
 def primary_jpeg_resize_disclosure(authorization):
     """Describe the exact approved loss before publication."""
+    discarded = list(authorization["discarded"])
+    if authorization["c2pa_removed"]:
+        discarded.append("C2PA Content Credentials")
     return (
         "Standard JPEG derivative: "
-        + " and ".join(authorization["discarded"])
+        + " and ".join(discarded)
         + " will not be retained. Original file is unchanged."
     )
 
@@ -7337,7 +7485,6 @@ def encode_resized_image(
 
         from kim_jpeg_gainmap import protected_read, scan
         from kim_process import checkpoint, check_source
-        from kim_recipe_image import planned_geometry
 
         checkpoint()
         check_source(source, identity)
@@ -7424,8 +7571,6 @@ def encode_resized_image(
             raise ValueError(
                 "Invalid reviewed HDR Resize dimensions."
             )
-
-        from kim_recipe_image import planned_geometry
 
         authoritative_dimensions = tuple(
             planned_geometry(

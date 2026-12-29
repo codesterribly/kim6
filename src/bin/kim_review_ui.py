@@ -2642,7 +2642,7 @@ def grouped_image_review_details(records):
 
     sections = []
 
-    for status in ("Blocked", "Skipped", "Ready", "Pending"):
+    for status in ("Blocked", "Skipped", "Ready", "Partial", "Pending"):
         items = groups.get(status, ())
 
         if not items:

@@ -11,7 +11,7 @@ import stat
 import sys
 import time
 from pathlib import Path
-from kim_photo_selection import choose_images, RECIPE_IMAGE_EXTENSIONS
+from kim_photo_selection import choose_images, STILL_IMAGE_EXTENSIONS
 from PySide6.QtCore import QThread, Signal, Slot, Qt, QTimer, QStandardPaths, QSettings, QUrl
 from PySide6.QtGui import QPalette, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QWidget, QVBoxLayout, QHBoxLayout,
@@ -2143,7 +2143,7 @@ class RunRecipeDialog(QDialog):
         if not Path(start).is_dir(): start = str(Path.home())
         extensions = set(re.findall(r'\*\.([a-zA-Z0-9]+)', self._input_filters[0]))
         paths = choose_images(self, start, title='Add images',
-                              extensions=extensions or RECIPE_IMAGE_EXTENSIONS,
+                              extensions=extensions or STILL_IMAGE_EXTENSIONS,
                               accept_label='Add images')
         self.add_files(paths)
         self.update_summary()

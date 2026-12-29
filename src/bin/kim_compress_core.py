@@ -907,6 +907,8 @@ def verify_compression_jpeg_preservation(
     source,
     expected_token,
     output_path,
+    *,
+    reviewed_entry=None,
 ):
     """Verify qualified JPEG auxiliary preservation in final staging."""
 
@@ -951,7 +953,15 @@ def verify_compression_jpeg_preservation(
             )
 
     if sdr_fallback:
-        _verify_sdr_fallback_output(Path(output_path), sdr_fallback[0][1])
+        from kim_review_classification import PARTIAL
+
+        fallback = sdr_fallback[0][1]
+        if reviewed_entry is not None and (
+            reviewed_entry.get("preservation_class") != PARTIAL
+            or fallback["warning"] not in (reviewed_entry.get("warnings") or ())
+        ):
+            raise ValueError("HDR or Motion Photo SDR fallback was not disclosed in the approved plan.")
+        _verify_sdr_fallback_output(Path(output_path), fallback)
     elif dependent_mpf:
         from kim_jpeg_gainmap import verify_dependent_thumbnail_mpf
 
@@ -1330,6 +1340,7 @@ def execute_compression(
                         source_path,
                         expected_token,
                         stage_path,
+                        reviewed_entry=entry,
                     )
 
                 os.chmod(stage_path, source_mode)

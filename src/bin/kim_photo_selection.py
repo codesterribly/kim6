@@ -37,7 +37,7 @@ CREATE_IMAGE_EXTENSIONS = frozenset({
     'jpg', 'jpeg', 'jpe', 'png', 'webp', 'avif', 'avifs', 'heic', 'heif',
     'tif', 'tiff', 'bmp', 'gif', 'jxl', 'jp2', 'j2k', 'jpf', 'apng', 'psd',
 })
-RECIPE_IMAGE_EXTENSIONS = frozenset({
+STILL_IMAGE_EXTENSIONS = frozenset({
     'jpg', 'jpeg', 'jpe', 'jfif', 'png', 'webp', 'avif', 'tif', 'tiff',
     'heic', 'heif', 'bmp', 'gif', 'jp2', 'jxl', 'psd', 'ppm', 'pnm',
 })

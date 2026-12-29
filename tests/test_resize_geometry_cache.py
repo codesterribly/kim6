@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "bin"))
 
 import kim_preview
-from kim_recipe_image import planned_geometry
+from kim_image_encoding import planned_geometry
 
 
 class ResizeGeometryCacheTests(unittest.TestCase):
