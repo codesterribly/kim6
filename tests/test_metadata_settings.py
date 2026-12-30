@@ -104,6 +104,48 @@ class MetadataSettingsTests(unittest.TestCase):
             result.append(canonical)
         return tuple(result)
 
+    def test_general_publication_failure_preserves_saved_metadata(self):
+        import kim_settings_checkpoints as configuration
+
+        dialog = self.open_settings()
+        self.sync.setChecked(True)
+        self.jpeg_quality(dialog).setValue(72)
+
+        with patch.object(
+            configuration,
+            "publish_settings_file",
+            side_effect=OSError("Injected general publication failure"),
+        ) as publish, patch.object(
+            settings.QMessageBox, "critical"
+        ) as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        publish.assert_called_once()
+        error.assert_called_once()
+        self.assertIn(
+            "Metadata preferences were saved and verified.",
+            error.call_args.args[2],
+        )
+        self.assertIn(
+            "General preferences were not published.",
+            error.call_args.args[2],
+        )
+        self.assertTrue(self.read_preferences().sync_default)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(QDialog.Rejected, dialog.result())
+        self.assertEqual(72, self.jpeg_quality(dialog).value())
+
+        # Retry the pending general changes without republishing metadata.
+        with patch.object(
+            self.preferences, "save",
+            side_effect=AssertionError("Metadata was already saved"),
+        ):
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertTrue(self.path.exists())
+        self.assertTrue(self.read_preferences().sync_default)
+
     def test_save_reordered_priority_keeps_general_settings_byte_for_byte(self):
         values = {**settings.DEFAULTS, 'KIM_WEB_QUALITY_JPEG': '83',
                   'KIM_LOCATION_UNITS': settings.system_location_units(),
@@ -164,14 +206,15 @@ assert browser.metadata_preferences.priority[0] == 'XMP sidecar'
         dialog = self.open_settings()
         self.sync.setChecked(True)
         self.jpeg_quality(dialog).setValue(72)
-        prepare = settings.prepare_settings_file
+        import kim_settings_checkpoints as configuration
+        prepare = configuration.prepare_settings_file
 
         def interleave(*args):
             result = prepare(*args)
             self.save_browser_order()
             return result
 
-        with patch.object(settings, 'prepare_settings_file', side_effect=interleave), \
+        with patch.object(configuration, 'prepare_settings_file', side_effect=interleave), \
              patch.object(settings.QMessageBox, 'critical') as error:
             self.buttons.button(QDialogButtonBox.Ok).click()
 
@@ -186,14 +229,15 @@ assert browser.metadata_preferences.priority[0] == 'XMP sidecar'
         self.click(self.tab, 'Move up')
         draft = self.order()
         self.jpeg_quality(dialog).setValue(72)
-        prepare = settings.prepare_settings_file
+        import kim_settings_checkpoints as configuration
+        prepare = configuration.prepare_settings_file
 
         def interleave(*args):
             result = prepare(*args)
             self.save_browser_order()
             return result
 
-        with patch.object(settings, 'prepare_settings_file', side_effect=interleave), \
+        with patch.object(configuration, 'prepare_settings_file', side_effect=interleave), \
              patch.object(settings.QMessageBox, 'critical') as error:
             self.buttons.button(QDialogButtonBox.Ok).click()
 

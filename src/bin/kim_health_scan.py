@@ -275,12 +275,13 @@ class HealthScanWorker(QThread):
                 self.total = len(candidates)
                 self.discovered.emit(self.total)
 
-                workers = min(6, inspection_worker_count(6))
+                workers = inspection_worker_count(len(candidates), ceiling=16)
 
                 with ordered_inspections(
                     self.inspect,
                     candidates,
                     workers=workers,
+                    completion_order=True,
                 ) as results:
                     if self.profile_check is not None:
                         results = profile_health_rows(

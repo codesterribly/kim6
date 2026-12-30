@@ -2669,3 +2669,81 @@ Native acceptance on December 30, 2026 covered Resize destination
 recovery and execution, conversion review geometry and thumbnail
 scrolling, PDF Pages and PDF Extract destination recovery, and GPS
 unit preference persistence.
+
+## Integrated collection-analysis presentation
+
+Image Statistics, Image Health and Image Journey retain independent
+Dolphin entry points and consistent interactions wherever their
+responsibilities overlap.
+
+### Cross-tool navigation
+
+Use compatible inventory buttons and context-menu actions to launch
+related collection tools with selected images.
+
+Never silently substitute the entire collection for an empty
+selection. Preserve existing Metadata Browser and map actions.
+
+### Progressive presentation
+
+Present available inspection results while background work continues.
+Keep read-only filtering, sorting, selection and previews responsive.
+
+Use consistent elapsed-time, throughput and estimated-completion
+presentation. Distinguish inspected, admitted and excluded images
+where applicable.
+
+Provisional analysis identifies the subset represented by the current
+snapshot. Completed inspection replaces provisional presentation.
+Cancelled inspection must remain distinguishable from complete results.
+
+Preserve active analytical groups, filters, sorting and preview
+continuity as results arrive. Bound refresh frequency and pending
+result delivery. Avoid unnecessary preview requests.
+
+### Health analytical workspace
+
+Use persistent left-hand navigation, an analytical distribution above
+the image inventory, and specialized image findings and preview
+details below it.
+
+Overview presents collection totals first, followed by frequent
+semantic findings ranked by affected-image count. Overview retains
+its authored ordering rather than interactive alphabetical sorting.
+
+Equipment contains Camera manufacturer and Camera model.
+
+Collection contains Image format and conditional Directory navigation.
+Directory is shown only when the inspected collection spans multiple
+parent directories.
+
+Inspection contains Recurring findings, Inspection coverage and
+Processing performance.
+
+Do not provide dedicated Recorded software or Camera and software
+navigation.
+
+### Analytical tables
+
+Use the shared distribution model and native percentage-bar delegate.
+Display the percentage inside its bar, without a redundant adjacent
+percentage column.
+
+Right-align numeric values and sort using underlying numeric values
+rather than formatted strings.
+
+Size descriptive columns to accommodate their contents. Preserve wider
+user adjustments during progressive updates. Allow the analytical
+area and navigation pane to be resized and persist their geometry.
+
+Selecting an analytical group filters the inventory to its exact
+image membership. Clear collection filter removes that restriction.
+Changing analytical views clears the previous analytical selection.
+
+Distinguish affected-image counts from repeated findings and overlapping
+categories. Explain limited individual inspection coverage separately
+from the overall Not fully checked status.
+
+Preserve specialized Health findings, severity, correction eligibility
+and mandatory correction review. Do not authorize corrections from
+incomplete inspection.

@@ -129,7 +129,7 @@ FIELD_ACTIONS = {
         "gps_state", "city", "state", "country",
         "country_name", "geography",
     ), ("gps",)),
-    "format": ("convert", "health"),
+    "format": ("convert",),
     "storage": ("compress",),
     "dimensions": ("resize",),
     "sample_depth": ("convert",),
@@ -210,102 +210,10 @@ def range_text(field, value):
     )
 
 
-class DistributionModel(TableModel):
-    """Sort displayed statistics with their authoritative memberships."""
-
-    def __init__(self, headers, parent=None):
-        super().__init__(headers, parent)
-        self.sort_values = []
-        self.members = []
-        self.sortable = False
-
-    def replace_distribution(self, rows, members, sort_values=()):
-        assert len(rows) == len(members)
-
-        self.beginResetModel()
-
-        self.rows = list(rows)
-        self.members = list(members)
-        self.sort_values = list(sort_values)
-        self.sortable = bool(sort_values)
-
-        self.endResetModel()
-
-    def sort(self, column, order=Qt.AscendingOrder):
-        if not self.sortable:
-            return
-
-        if not 0 <= column < len(self.headers):
-            return
-
-        known = []
-        missing = []
-
-        for index, values in enumerate(self.sort_values):
-            value = values[column]
-
-            if value is None:
-                missing.append(index)
-            else:
-                known.append(index)
-
-        known.sort(
-            key=lambda index: self.sort_values[index][column],
-            reverse=order == Qt.DescendingOrder,
-        )
-
-        indices = known + missing
-
-        if indices == list(range(len(self.rows))):
-            return
-
-        old_indexes = self.persistentIndexList()
-        positions = {
-            old: new
-            for new, old in enumerate(indices)
-        }
-
-        self.layoutAboutToBeChanged.emit()
-
-        self.rows = [self.rows[index] for index in indices]
-        self.members = [self.members[index] for index in indices]
-        self.sort_values = [
-            self.sort_values[index] for index in indices
-        ]
-
-        new_indexes = [
-            self.index(positions[index.row()], index.column())
-            for index in old_indexes
-        ]
-
-        self.changePersistentIndexList(old_indexes, new_indexes)
-        self.layoutChanged.emit()
+from kim_collection_ui import DistributionModel
 
 
-class ShareDelegate(QStyledItemDelegate):
-    """Native distribution bars without an additional chart dependency."""
-
-    def paint(self, painter, option, index):
-        value = index.data(Qt.UserRole)
-
-        if not isinstance(value, (int, float)):
-            return super().paint(painter, option, index)
-
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        opt.text = ""
-
-        style = opt.widget.style() if opt.widget else QApplication.style()
-        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
-
-        rect = option.rect.adjusted(5, 4, -5, -4)
-        bar = rect.adjusted(0, 0, 0, 0)
-        bar.setWidth(round(rect.width() * max(0, min(100, value)) / 100))
-
-        painter.save()
-        painter.setOpacity(.35)
-        painter.fillRect(bar, option.palette.brush(QPalette.Highlight))
-        painter.restore()
+from kim_collection_ui import ShareDelegate
 
 
 class StatisticsWindow(QMainWindow):
@@ -324,6 +232,7 @@ class StatisticsWindow(QMainWindow):
         self.closing = False
         self.group_members = []
         self.current_paths = ()
+        self.current_group_label = ""
 
         central = QWidget(self)
         self.setCentralWidget(central)
@@ -361,7 +270,9 @@ class StatisticsWindow(QMainWindow):
 
             action = (
                 lambda category=key: self.open_diagnostics(category)
-            ) if key in ("warnings", "failed", "excluded") else None
+            ) if key in (
+                "geotagged", "warnings", "failed", "excluded"
+            ) else None
 
             panel = MetricTile(
                 label, icons[key], action=action
@@ -724,9 +635,24 @@ class StatisticsWindow(QMainWindow):
         self.open_gps_button.clicked.connect(self.open_gps)
         image_actions.addWidget(self.open_gps_button)
 
+        self.open_journey_button = QPushButton("Image Journey…")
+        self.open_journey_button.setIcon(QIcon.fromTheme("globe"))
+        self.open_journey_button.clicked.connect(self.open_journey_map)
+        image_actions.addWidget(self.open_journey_button)
+
+        label, icon, script, arguments = CONTEXT_ACTIONS["health"]
+        self.open_health_button = QPushButton(label)
+        self.open_health_button.setIcon(QIcon.fromTheme(icon))
+        self.open_health_button.clicked.connect(
+            lambda: self.launch_related_action("health")
+        )
+        image_actions.addWidget(self.open_health_button)
+
         self.context_buttons = {}
 
         for key, (label, icon, script, arguments) in CONTEXT_ACTIONS.items():
+            if key == "health":
+                continue
             button = QPushButton(label)
             button.setIcon(QIcon.fromTheme(icon))
             button.clicked.connect(
@@ -938,9 +864,10 @@ class StatisticsWindow(QMainWindow):
 
         start_collection_worker(
             self,
-            lambda progress: inspect_collection(
-                self.inputs, priority, progress
+            lambda progress, partial: inspect_collection(
+                self.inputs, priority, progress, partial=partial,
             ),
+            partial=self.partial_inspected,
         )
 
     inspection_progress = inspection_progress
@@ -975,14 +902,25 @@ class StatisticsWindow(QMainWindow):
             button.setEnabled(False)
         self.export_button.setEnabled(
             not busy and self.statistics is not None
+            and getattr(self, "inspection_complete", True)
         )
 
         if not busy:
             self.update_browser_button()
 
-    def inspected(self, result):
+    def partial_inspected(self, result):
+        worker = self.worker
+        try:
+            self.inspected(result, provisional=True)
+        finally:
+            if worker is not None:
+                worker.acknowledge_partial()
+
+    def inspected(self, result, *, provisional=False):
         if self.closing:
             return
+
+        self.inspection_complete = not provisional
 
         (
             self.statistics, self.geography,
@@ -1000,16 +938,58 @@ class StatisticsWindow(QMainWindow):
         ):
             self.metrics[key].setText(value)
 
-        self.summary.hide()
-        self.elapsed_timer.stop()
-        self.startup_page.hide()
+        if not provisional:
+            self.summary.hide()
+            self.elapsed_timer.stop()
+            self.startup_page.hide()
 
         for panel in self.metric_panels:
             panel.show()
 
         self.workspace.show()
+        self.workspace.setEnabled(True)
         self.reflow_metrics()
-        self.refresh()
+
+        previous_path = self.selected_path.text()
+        previous_group = self.current_group_label
+        self._refreshing_snapshot = bool(previous_path)
+
+        try:
+            self.refresh()
+
+            if previous_group:
+                for row, values in enumerate(self.distribution_model.rows):
+                    if str(values[0]) == previous_group:
+                        self.distribution.selectRow(row)
+                        break
+
+            if previous_path:
+                for row, values in enumerate(self.image_model.rows):
+                    if values[-1] == previous_path:
+                        index = self.inventory_proxy.mapFromSource(
+                            self.image_model.index(row, 0)
+                        )
+                        if index.isValid():
+                            self.images.setCurrentIndex(index)
+                            self.images.selectRow(index.row())
+                        break
+        finally:
+            self._refreshing_snapshot = False
+
+        current = self.images.currentIndex()
+        if self.source_image_path(current) != previous_path:
+            self.preview_selected(current, QModelIndex())
+
+        if provisional:
+            self.note.setText(
+                "Inspection in progress. Results are provisional."
+            )
+            self.note.show()
+            self.field.setEnabled(True)
+            self.navigation.setEnabled(True)
+            self.inventory_search.setEnabled(True)
+            self.grouping.setEnabled(True)
+            self.export_button.setEnabled(False)
 
     def failed(self, message):
         self.elapsed_timer.stop()
@@ -1123,7 +1103,14 @@ class StatisticsWindow(QMainWindow):
         self.reflow_metrics()
 
     def open_diagnostics(self, category):
-        if self.statistics is None or self.worker is not None:
+        if self.statistics is None or self.closing:
+            return
+
+        if category == "geotagged":
+            self.navigation.setCurrentItem(
+                self.navigation_items["geography"]
+            )
+            self.distribution.selectRow(0)
             return
 
         field = "excluded" if category == "excluded" else "diagnostics"
@@ -1577,6 +1564,16 @@ class StatisticsWindow(QMainWindow):
             headers = ("Geographic property", "Value", "")
             geo = self.geography
 
+            geotagged_paths = tuple(
+                observation.path
+                for observation in stats.observations.values()
+                if "position" in observation.values
+            )
+            add(
+                "Geotagged", geo["geotagged"],
+                geotagged_paths, stats.total,
+            )
+
             for state, count in geo["states"].items():
                 paths = stats.members["gps_state"].get(
                     None if state == "unavailable" else state, ()
@@ -1617,7 +1614,7 @@ class StatisticsWindow(QMainWindow):
 
             self.distribution_model.headers = (
                 headers if storage_view
-                else (*headers, "Distribution" if show_share else "")
+                else (*headers, headers[2] if show_share else "")
             )
 
             self.distribution.setSortingEnabled(False)
@@ -1648,7 +1645,7 @@ class StatisticsWindow(QMainWindow):
                     3, self.share_delegate
                 )
 
-                self.distribution.setColumnHidden(2, not show_share)
+                self.distribution.setColumnHidden(2, True)
                 self.distribution.setColumnHidden(3, not show_share)
 
             em = self.fontMetrics().horizontalAdvance("M")
@@ -1733,13 +1730,15 @@ class StatisticsWindow(QMainWindow):
 
         self.current_paths = ()
         self.current_group_label = ""
-        self.preview.set_path("")
-        self.preview_info.clear()
-        self.preview_diagnostics.clear()
-        self.diagnostics_toggle.setChecked(False)
-        self.diagnostics_toggle.hide()
-        self.preview_diagnostics.hide()
-        self.selected_path.clear()
+        if not getattr(self, "_refreshing_snapshot", False):
+            self.preview.set_path("")
+        if not getattr(self, "_refreshing_snapshot", False):
+            self.preview_info.clear()
+            self.preview_diagnostics.clear()
+            self.diagnostics_toggle.setChecked(False)
+            self.diagnostics_toggle.hide()
+            self.preview_diagnostics.hide()
+            self.selected_path.clear()
         self.image_model.replace([])
         self.image_summary.setText("Images in selected group")
         self.update_inventory_count()
@@ -1782,8 +1781,10 @@ class StatisticsWindow(QMainWindow):
                     path,
                 )
 
-        self.preview.set_path("")
-        self.selected_path.clear()
+        if not getattr(self, "_refreshing_snapshot", False):
+            self.preview.set_path("")
+        if not getattr(self, "_refreshing_snapshot", False):
+            self.selected_path.clear()
         self.image_model.replace(image_rows())
 
         if self.inventory_proxy.rowCount():
@@ -1866,6 +1867,9 @@ class StatisticsWindow(QMainWindow):
         )
 
     def preview_selected(self, current, _previous):
+        if getattr(self, "_refreshing_snapshot", False):
+            return
+
         path = self.source_image_path(current)
 
         self.preview.set_path(path)
@@ -1954,7 +1958,10 @@ class StatisticsWindow(QMainWindow):
         self.preview_diagnostics.setVisible(expanded)
 
     def export_report(self):
-        if self.statistics is None or self.worker is not None:
+        if (
+            self.statistics is None or self.worker is not None
+            or not getattr(self, "inspection_complete", True)
+        ):
             return
 
         filename, selected_filter = QFileDialog.getSaveFileName(
@@ -2064,6 +2071,8 @@ class StatisticsWindow(QMainWindow):
 
         self.open_browser.setEnabled(available)
         self.open_gps_button.setEnabled(available)
+        self.open_journey_button.setEnabled(available)
+        self.open_health_button.setEnabled(available)
         for button in self.context_buttons.values():
             button.setEnabled(available)
 
@@ -2102,8 +2111,16 @@ class StatisticsWindow(QMainWindow):
             "Image journey map…",
         )
 
-        journey.triggered.connect(
-            self.open_journey_map
+        journey.setEnabled(self.open_journey_button.isEnabled())
+        journey.triggered.connect(self.open_journey_map)
+
+        health = menu.addAction(
+            self.open_health_button.icon(),
+            self.open_health_button.text(),
+        )
+        health.setEnabled(self.open_health_button.isEnabled())
+        health.triggered.connect(
+            lambda: self.launch_related_action("health")
         )
 
 

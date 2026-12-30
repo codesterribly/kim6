@@ -681,7 +681,8 @@ def summarize_health_collection(records, *, group_by="directory"):
     from pathlib import Path
 
     if group_by not in (
-        "directory", "format", "make", "model"
+        "directory", "format", "make", "model",
+        "software", "camera_software", "coverage",
     ):
         raise ValueError("Unsupported collection grouping")
 
@@ -693,6 +694,19 @@ def summarize_health_collection(records, *, group_by="directory"):
 
         elif group_by == "format":
             name = record.get("format") or tr("Unknown")
+
+        elif group_by == "coverage":
+            coverage = record.get("coverage")
+
+            name = {
+                "complete": tr("Complete"),
+                "limited": tr("Limited"),
+            }.get(coverage, tr("Unknown"))
+
+        elif group_by == "software":
+            name = " / ".join(
+                record.get("software", ())
+            ) or tr("Unknown")
 
         else:
             camera = record.get("camera", {})
@@ -709,10 +723,21 @@ def summarize_health_collection(records, *, group_by="directory"):
                     if part
                 ) or tr("Unknown")
 
+            if group_by == "camera_software":
+                software = " / ".join(
+                    record.get("software", ())
+                ) or tr("Unknown")
+
+                name = name + " | " + software
+
         if name not in groups:
             groups[name] = {
                 "name": name,
                 "images": 0,
+                "paths": [],
+                "warning_paths": [],
+                "failed_paths": [],
+                "limited_paths": [],
                 "warnings": 0,
                 "advisories": 0,
                 "failed": 0,
@@ -730,6 +755,16 @@ def summarize_health_collection(records, *, group_by="directory"):
             counts = summarize_health_checks(record["checks"])
 
         group["images"] += 1
+        group["paths"].append(record["path"])
+
+        if counts["warnings"]:
+            group["warning_paths"].append(record["path"])
+
+        if counts["failed"]:
+            group["failed_paths"].append(record["path"])
+
+        if record.get("coverage") == "limited":
+            group["limited_paths"].append(record["path"])
 
         for key in ("warnings", "advisories", "failed"):
             group[key] += int(counts[key] > 0)
@@ -752,6 +787,21 @@ def summarize_health_collection(records, *, group_by="directory"):
         group["processing_costs"].update(
             record.get("processing_costs", {})
         )
+
+    for group in groups.values():
+        count = group["images"]
+
+        group["warning_rate"] = 100.0 * group["warnings"] / count
+        group["failure_rate"] = 100.0 * group["failed"] / count
+        group["limited_rate"] = 100.0 * group["limited"] / count
+        group["average_processing_seconds"] = (
+            group["processing_seconds"] / count
+        )
+
+        for key in (
+            "paths", "warning_paths", "failed_paths", "limited_paths",
+        ):
+            group[key] = tuple(group[key])
 
     return sorted(
         groups.values(),
@@ -936,3 +986,67 @@ def compare_health_reports(previous, current):
         "common": len(before.keys() & after.keys()),
         "changes": changes,
     }
+
+
+def write_health_report(
+    stream, suffix, rows, *,
+    inspection, complete, inspected, total, check_titles,
+):
+    """Serialize an inspected collection into an already-open report."""
+    import csv
+    import json
+
+    if suffix == ".json":
+        json.dump(
+            {
+                "inspection": inspection,
+                "complete": complete,
+                "inspected": inspected,
+                "total": total,
+                "results": rows,
+            },
+            stream,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    elif suffix == ".csv":
+        writer = csv.writer(stream)
+
+        writer.writerow((
+            "Path", "Format", "Status",
+            "Dimensions", "Bytes", "Frames",
+            "Coverage", "Check", "Result", "Findings",
+        ))
+
+        from kim_metadata_reader import spreadsheet_safe
+
+        for row in rows:
+            for key, result in row["checks"].items():
+                writer.writerow([
+                    spreadsheet_safe(value)
+                    for value in (
+                        row["path"],
+                        row["format"],
+                        row["status"],
+                        row["dimensions"],
+                        row["bytes"],
+                        row["frames"],
+                        row["coverage"],
+                        check_titles.get(key, key),
+                        result["status"],
+                        result["message"],
+                    )
+                ])
+
+    else:
+
+        write_health_html_report(
+            stream,
+            rows,
+            inspection=inspection,
+            complete=complete,
+            inspected=inspected,
+            total=total,
+            check_titles=check_titles,
+        )

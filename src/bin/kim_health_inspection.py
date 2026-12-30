@@ -902,6 +902,35 @@ def inspect_metadata_health(row):
 
         row["camera"] = camera
 
+        software = set()
+
+        for key, value in record.items():
+            parts = key.split(":")
+
+            if not (
+                (
+                    parts[-1] == "Software"
+                    and "IFD0" in parts[:-1]
+                )
+                or (
+                    parts[-1] == "CreatorTool"
+                    and "XMP-xmp" in parts[:-1]
+                )
+            ):
+                continue
+
+            values = value if isinstance(value, list) else [value]
+
+            software.update(
+                item.strip()
+                for item in values
+                if isinstance(item, str) and item.strip()
+            )
+
+        row["software"] = tuple(
+            sorted(software, key=lambda item: (item.casefold(), item))
+        )
+
         row["property_result"] = inspect_properties(
             row, record
         )

@@ -51,34 +51,25 @@ does not authorize implementation, commits or pushes.
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01: Shared review lifecycle
-- Investigate remaining measured review duplication and incremental
-  eligibility accounting beyond the consolidated summary passes.
 - Qualify remaining review navigation and destination lifecycle
   consumers where demonstrated defects remain.
 - Preserve specialized previews, operation-specific validation
   and exact approved publication.
 
-### ARCH-05A / ARCH-09: Configuration ownership
-- Reconcile remaining multi-store checkpoint orchestration.
-- Decide execution tracing inclusion in Reset All and selective
-  configuration backup and restore before implementation.
-- Preserve existing checked-write, locking and conflict detection
-  contracts.
-
-### Remaining module boundaries
-- Assess independent Image Health export and correction-review
-  orchestration where separation demonstrably reduces coupling.
-- Assess Settings checkpoint-controller and page-construction
-  boundaries without duplicating persistence contracts.
-
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
   destination pickers.
-- Measure and evaluate direct model sorting for the 10,000-row
-  `TableModel` / `InventoryProxy` sorting bottleneck (`~810 ms`
-  baseline due to PySide6 C++→Python virtual-method dispatch).
 - Investigate additional inventory or processing bottlenecks only
   where measured evidence establishes a need.
+
+### COLLECTION: Integrated collection analysis
+
+- **COLLECTION-05**: Qualify shared large-selection transport between
+  Statistics, Health and Journey without exceeding process argument
+  limits. Consolidate additional infrastructure only where demonstrated
+  duplication or measured bottlenecks justify the change.
+- **COLLECTION-06**: Qualify identity-bound cross-tool observation reuse
+  without weakening protected inspection or required coverage.
 
 ## 4. UI and accessibility
 

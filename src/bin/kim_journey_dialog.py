@@ -84,9 +84,14 @@ from kim_journey_map import JourneyMap, ProjectedRoute
 from kim_journey_widgets import ElevationProfile, CaptureTimeline
 
 
-def inspect_journey(inputs, priority, progress=None):
+def inspect_journey(inputs, priority, progress=None, *, partial=None):
     observations, excluded = inspect_collection_observations(
-        inputs, priority, progress
+        inputs, priority, progress,
+        snapshot=(
+            lambda admitted, skipped: partial(
+                JourneyCollection(admitted, skipped)
+            )
+        ) if partial is not None else None,
     )
 
     if progress:
@@ -122,8 +127,15 @@ from kim_journey import match_capture_to_track
 
 
 class JourneyInventoryModel(TableModel):
+    def inventory_rows_reordered(self):
+        self.source_rows = {
+            row[-1]: index
+            for index, row in enumerate(self.rows)
+        }
+
 
     def __init__(self, headers, parent=None):
+        self.source_rows = {}
         super().__init__(headers, parent)
 
         self.thumbnails = OrderedDict()
@@ -165,7 +177,6 @@ class JourneyWindow(QMainWindow):
         self.marker_paths = None
         self.timeline_paths = ()
         self.timeline_indexes = {}
-        self.source_rows = {}
         self.camera_keys = [None]
         self.area_filter = None
         self.gpx_data = None
@@ -1103,6 +1114,10 @@ class JourneyWindow(QMainWindow):
                 "Image statistics…", "view-statistics",
                 "kim_metadata_launch.py", "statistics",
             ),
+            (
+                "Check image health…", "document-properties",
+                "kim_extensions_dialog.py", "--integrity",
+            ),
         ):
             button = QPushButton(QIcon.fromTheme(icon), label)
 
@@ -1203,7 +1218,7 @@ class JourneyWindow(QMainWindow):
         if evicted:
             self.thumbnail_scheduler.invalidate(evicted)
 
-        row = self.source_rows.get(path)
+        row = self.model.source_rows.get(path)
 
         if row is not None:
             source = self.model.index(row, 0)
@@ -1408,20 +1423,63 @@ class JourneyWindow(QMainWindow):
         self.thumbnail_scheduler.reset_inventory()
         self.model.thumbnails.clear()
 
+        self._progressive_journey_presented = False
         prepare_collection_inspection(self)
 
         priority = MetadataSourcePreferences().priority
 
         start_collection_worker(
             self,
-            lambda progress: inspect_journey(
-                self.inputs, priority, progress
+            lambda progress, partial: inspect_journey(
+                self.inputs, priority, progress, partial=partial,
             ),
+            partial=self.partial_inspected,
         )
 
-    def inspected(self, journey):
+    def partial_inspected(self, journey):
+        worker = self.worker
+        try:
+            self.inspected(journey, provisional=True)
+        finally:
+            if worker is not None:
+                worker.acknowledge_partial()
+
+    def inspected(self, journey, *, provisional=False):
         if self.closing:
             return
+
+        self.inspection_complete = not provisional
+
+        continuing = self.journey is not None and getattr(
+            self, "_progressive_journey_presented", False
+        )
+
+        previous_camera = None
+        previous_day = None
+        previous_location = None
+        previous_range = False
+        previous_area = None
+        previous_markers = None
+        previous_selected = ()
+        previous_current = ""
+
+        if continuing:
+            camera_id = self.camera_filter.currentData()
+            if (
+                type(camera_id) is int
+                and 0 <= camera_id < len(self.camera_keys)
+            ):
+                previous_camera = self.camera_keys[camera_id]
+
+            previous_day = self.date_filter.currentData()
+            previous_location = self.location_filter.currentData()
+            previous_range = self.limit_dates.isChecked()
+            previous_first = self.first_date.date()
+            previous_last = self.last_date.date()
+            previous_area = self.area_filter
+            previous_markers = self.marker_paths
+            previous_selected = self.selected_paths()
+            previous_current = self.path_at(self.images.currentIndex())
 
         self.journey = journey
         self.track_match_cache.clear()
@@ -1492,6 +1550,32 @@ class JourneyWindow(QMainWindow):
             self.last_date.setEnabled(False)
             self.date_filter.setEnabled(True)
 
+            if continuing:
+                if previous_camera in self.camera_keys:
+                    self.camera_filter.setCurrentIndex(
+                        self.camera_keys.index(previous_camera)
+                    )
+
+                day_index = self.date_filter.findData(previous_day)
+                if day_index >= 0:
+                    self.date_filter.setCurrentIndex(day_index)
+
+                location_index = self.location_filter.findData(
+                    previous_location
+                )
+                if location_index >= 0:
+                    self.location_filter.setCurrentIndex(location_index)
+
+                self.area_filter = previous_area
+                self.clear_area.setVisible(previous_area is not None)
+
+                if previous_range and days:
+                    self.first_date.setDate(previous_first)
+                    self.last_date.setDate(previous_last)
+                    self.limit_dates.setChecked(True)
+                    self.first_date.setEnabled(True)
+                    self.last_date.setEnabled(True)
+
         finally:
             self.updating = False
 
@@ -1508,9 +1592,22 @@ class JourneyWindow(QMainWindow):
         ):
             self.metrics[key].setText(f"{value:,}")
 
-        self.startup_page.hide()
+        if not provisional:
+            self.startup_page.hide()
         self.workspace.show()
-        self.apply_filters()
+        self.workspace.setEnabled(True)
+        self._snapshot_selection = (
+            previous_selected, previous_current
+        ) if continuing else None
+        self._snapshot_markers = previous_markers
+
+        try:
+            self.apply_filters(fit=not continuing)
+        finally:
+            self._snapshot_selection = None
+            self._snapshot_markers = None
+
+        self._progressive_journey_presented = provisional
 
     def failed(self, message):
         if self.closing:
@@ -1577,7 +1674,16 @@ class JourneyWindow(QMainWindow):
             )
 
         self.filtered = paths
-        self.marker_paths = None
+        previous_markers = getattr(self, "_snapshot_markers", None)
+
+        if previous_markers is None:
+            self.marker_paths = None
+        else:
+            available = set(paths)
+            self.marker_paths = tuple(
+                path for path in previous_markers
+                if path in available
+            ) or None
 
         self.map.set_collection(self.journey, paths, fit=fit)
         self.rebuild_inventory()
@@ -1656,11 +1762,6 @@ class JourneyWindow(QMainWindow):
                     path,
                 ))
 
-            self.source_rows = {
-                row[-1]: index
-                for index, row in enumerate(rows)
-            }
-
             self.thumbnail_scheduler.reset_inventory()
 
             for path in self.model.thumbnails:
@@ -1693,12 +1794,57 @@ class JourneyWindow(QMainWindow):
                 else "Images"
             )
 
-            self.select_first_visible()
+            preserved = getattr(self, "_snapshot_selection", None)
+
+            if preserved is None:
+                self.select_first_visible()
+            else:
+                selected, current = preserved
+                selection = self.images.selectionModel()
+                selection.clearSelection()
+
+                for path in selected:
+                    row = self.model.source_rows.get(path)
+                    if row is None:
+                        continue
+
+                    index = self.proxy.mapFromSource(
+                        self.model.index(row, 0)
+                    )
+
+                    if index.isValid():
+                        selection.select(
+                            index,
+                            QItemSelectionModel.Select
+                            | QItemSelectionModel.Rows,
+                        )
+
+                row = self.model.source_rows.get(current)
+                index = (
+                    self.proxy.mapFromSource(self.model.index(row, 0))
+                    if row is not None else QModelIndex()
+                )
+
+                if index.isValid():
+                    selection.setCurrentIndex(
+                        index, QItemSelectionModel.NoUpdate
+                    )
+                elif not selection.selectedRows():
+                    self.select_first_visible()
+                else:
+                    selection.setCurrentIndex(
+                        selection.selectedRows()[0],
+                        QItemSelectionModel.NoUpdate,
+                    )
 
         finally:
             self.updating = False
 
-        self.image_selected(self.images.currentIndex())
+        current = self.images.currentIndex()
+        preserved = getattr(self, "_snapshot_selection", None)
+
+        if preserved is None or self.path_at(current) != preserved[1]:
+            self.image_selected(current)
         self.selection_changed()
         self.thumbnail_scheduler.schedule()
 
@@ -2183,7 +2329,7 @@ class JourneyWindow(QMainWindow):
             return
 
         path = self.timeline_paths[index]
-        source_row = self.source_rows.get(path)
+        source_row = self.model.source_rows.get(path)
 
         if source_row is None:
             return
@@ -2203,6 +2349,9 @@ class JourneyWindow(QMainWindow):
         self.update_timeline_label()
 
     def create_photo_story(self):
+        if not getattr(self, "inspection_complete", True):
+            return
+
         if (
             self.journey is None
             or self.worker is not None
@@ -2246,6 +2395,9 @@ class JourneyWindow(QMainWindow):
         dialog.deleteLater()
 
     def export_geographic_data(self, *, website=False):
+        if not getattr(self, "inspection_complete", True):
+            return
+
         if (
             self.journey is None
             or self.worker is not None

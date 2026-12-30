@@ -56,6 +56,7 @@ src/bin/kim_extensions_dialog.py|bin/kim_extensions_dialog.py|0644
 src/bin/kim_health_properties.py|bin/kim_health_properties.py|0644
 src/bin/kim_health_cache.py|bin/kim_health_cache.py|0644
 src/bin/kim_health_findings.py|bin/kim_health_findings.py|0644
+src/bin/kim_health_correction.py|bin/kim_health_correction.py|0644
 src/bin/kim_health_inspection.py|bin/kim_health_inspection.py|0644
 src/bin/kim_health_formats.py|bin/kim_health_formats.py|0644
 src/bin/kim_health_sidecars.py|bin/kim_health_sidecars.py|0644
@@ -170,6 +171,8 @@ src/bin/kim_video_gif.py|bin/kim_video_gif.py|0644
 src/bin/kim_video_workflow_ui.py|bin/kim_video_workflow_ui.py|0644
 src/bin/kim_album_dialog.py|bin/kim_album_dialog.py|0644
 src/bin/kim_settings_dialog.py|bin/kim_settings_dialog.py|0644
+src/bin/kim_settings_checkpoints.py|bin/kim_settings_checkpoints.py|0644
+src/bin/kim_settings_pages.py|bin/kim_settings_pages.py|0644
 src/bin/kim_settings_reporting.py|bin/kim_settings_reporting.py|0644
 src/bin/kim_diagnostics.py|bin/kim_diagnostics.py|0644
 src/bin/kim_dependencies.sh|bin/kim_dependencies.sh|0644

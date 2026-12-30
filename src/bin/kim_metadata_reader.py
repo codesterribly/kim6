@@ -879,7 +879,7 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                   timeout: float = 120.0,
                   fields: Iterable[str] | None = None,
                   numeric: bool = False,
-                  progress=None) -> dict[str, MetadataRecord]:
+                  progress=None, image_ready=None) -> dict[str, MetadataRecord]:
     """Read images and adjacent XMP sidecars through inherited no-atime stdin.
 
     No binary extraction option is used. ExifTool therefore reports binary
@@ -1017,26 +1017,14 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
         record.identities[filename] = expected
         return record, None
 
-    with ordered_inspections(
-        inspect_input,
-        inputs,
-        workers=inspection_worker_count(len(inputs)),
-    ) as inspected:
-        for completed_count, (filename, (record, error)) in enumerate(
-            zip(inputs, inspected), 1
-        ):
-            checkpoint()
+    def reconcile_image(image):
+        from copy import copy
 
-            if progress is not None:
-                progress(completed_count, len(inputs), filename)
-
-            if error is not None:
-                input_errors[filename] = error
-            else:
-                records[filename] = record
-
-    for image in images:
-        record = records.setdefault(image, MetadataRecord(path=image))
+        original = records.get(image, MetadataRecord(path=image))
+        record = copy(original)
+        record.entries = list(original.entries)
+        record.identities = dict(original.identities)
+        record.warnings = list(original.warnings)
         record.sidecars = sidecars_by_image[image]
         if image in input_errors:
             record.error = input_errors[image]
@@ -1052,7 +1040,53 @@ def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",
                 record.warnings.extend(sidecar_record.warnings)
                 if sidecar_record.error:
                     record.warnings.append(f"{Path(sidecar).name}: {sidecar_record.error}")
-    return {image: records[image] for image in images}
+        return record
+
+    completed_images = {}
+    waiting = {}
+    dependents = {}
+    if image_ready is not None:
+        for image in dict.fromkeys(images):
+            dependencies = set((image, *sidecars_by_image[image]))
+            waiting[image] = len(dependencies)
+            for dependency in dependencies:
+                dependents.setdefault(dependency, []).append(image)
+
+    def inspect_named(filename):
+        return filename, inspect_input(filename)
+
+    with ordered_inspections(
+        inspect_named,
+        inputs,
+        workers=inspection_worker_count(len(inputs), ceiling=16),
+        completion_order=True,
+    ) as inspected:
+        for completed_count, (filename, (record, error)) in enumerate(
+            inspected, 1
+        ):
+            checkpoint()
+
+            if progress is not None:
+                progress(completed_count, len(inputs), filename)
+
+            if error is not None:
+                input_errors[filename] = error
+            else:
+                records[filename] = record
+
+            if image_ready is not None:
+                for image in dependents.pop(filename, ()):
+                    waiting[image] -= 1
+                    if waiting[image] == 0:
+                        completed = reconcile_image(image)
+                        completed_images[image] = completed
+                        image_ready(completed)
+
+    if image_ready is None:
+        completed_images = {
+            image: reconcile_image(image) for image in images
+        }
+    return {image: completed_images[image] for image in images}
 
 
 def spreadsheet_safe(value):

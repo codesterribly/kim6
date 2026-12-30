@@ -438,14 +438,15 @@ def stage(message):
     elif os.environ.get('KIM_JOB_STAGE'): Path(os.environ['KIM_JOB_STAGE']).write_text(message)
 
 
-def inspection_worker_count(count):
-    """Conservative CPU-aware limit for protected metadata inspection."""
+def inspection_worker_count(count, *, ceiling=8):
+    """CPU-aware limit for protected metadata inspection."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
 
-    return max(1, min(count, 8, max(1, cpus // 2)))
+    budget = cpus if ceiling > 8 else max(1, cpus // 2)
+    return max(1, min(count, ceiling, budget))
 
 
 

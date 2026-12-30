@@ -13,6 +13,11 @@ from kim_annotations import identity
 from kim_translation import tr
 from kim_health_formats import inspect_extended_structure
 from kim_health_sidecars import inspect_sidecars
+from kim_health_correction import (
+    source_stamp,
+    build_extension_plan,
+    review_extensions,
+)
 
 # Deliberately distinguish JPEG 2000 containers from raw codestreams. Generic
 # HEIF content is accepted under either established HEIF/HEIC image suffix.
@@ -40,11 +45,6 @@ def format_health_size(size):
     )
 
 
-def source_stamp(path):
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError(tr('Select an ordinary file with no symlinks or hardlink aliases'))
-    return ':'.join(map(str, identity(info)))
 
 
 def jpeg_auxiliary_results(row, data, inspected=None):
@@ -476,400 +476,10 @@ def health_problem_count(counts):
     )
 
 
-def build_extension_plan(rows, directory=""):
-    """Create an exact, collision-safe plan from inspected sources."""
-    from kim_destination import (
-        DestinationReservations,
-        logical_absolute,
-        physical_target_key,
-        reserve_numbered_destination,
-        target_snapshot,
-        validate_shared_directory,
-    )
-    from kim_plan_validation import verify_plan
-    from kim_process import (
-        checkpoint,
-        identity as reviewed_identity,
-        validate_workflow_component,
-    )
 
-    directory = validate_shared_directory(
-        directory, preserve_alias=True
-    )
 
-    entries = []
-    identities = set()
-    reserved = DestinationReservations()
 
-    allowed = CORRECTABLE_SUFFIXES
 
-    for row in rows:
-        checkpoint()
-
-        source = Path(logical_absolute(row["path"]))
-
-        extension = row["suggested"]
-        expected = row["stamp"]
-
-        if extension not in allowed:
-            raise ValueError("Unsupported proposed extension")
-
-        if source_stamp(source) != expected:
-            raise ValueError(
-                "An inspected source changed. Inspect it again."
-            )
-
-        reviewed = reviewed_identity(source)
-
-        key = tuple(reviewed[:2])
-
-        if key in identities:
-            raise ValueError("Duplicate selected source")
-
-        identities.add(key)
-
-        base = source.name
-
-        if "." in base and not (
-            base.startswith(".") and base.count(".") == 1
-        ):
-            stem = base.rsplit(".", 1)[0]
-        else:
-            stem = base
-
-        correct_suffix = "." + extension
-
-        if (
-            stem.casefold().endswith(correct_suffix.casefold())
-            and len(stem) > len(correct_suffix)
-        ):
-            stem = stem[:-len(correct_suffix)]
-
-        parent = Path(directory) if directory else source.parent
-
-        def candidate_for(number):
-            suffix = "" if number == 0 else "_" + str(number)
-
-            return parent / (
-                stem + suffix + "." + extension
-            )
-
-        planned_parent = physical_target_key(
-            parent / (stem + "." + extension)
-        )[:2]
-        parent_dev, parent_ino = planned_parent
-
-        target, _ = reserve_numbered_destination(
-            candidate_for,
-            lambda candidate: (parent_dev, parent_ino, candidate.name),
-            reserved,
-            maximum=100000,
-            family=(parent_dev, parent_ino, stem, "_", "." + extension),
-        )
-
-        validate_workflow_component(target.name)
-
-        destination = target_snapshot(target)
-
-        if tuple(destination["parent"]) != tuple(planned_parent):
-            raise ValueError(
-                "Destination directory changed during planning"
-            )
-
-        if destination["entry"] is not None:
-            raise ValueError(
-                "Destination changed during planning"
-            )
-
-        if source_stamp(source) != expected:
-            raise ValueError(
-                "Inspected source changed during planning"
-            )
-
-        if reviewed_identity(source) != reviewed:
-            raise ValueError(
-                "Source identity changed during planning"
-            )
-
-        entries.append({
-            "source": str(source),
-            "target": str(target),
-            "identity": reviewed,
-            "destination": destination,
-            "status": "change",
-            "publication": "create",
-            "warnings": [],
-            "rows": [],
-            "args": [],
-        })
-
-    plan = {
-        "operation": "checkextensions",
-        "policy": "create",
-        "config": {
-            "directory": directory,
-        },
-        "entries": entries,
-        "total": len(entries),
-    }
-
-    verify_plan(plan)
-
-    return plan
-
-
-
-
-def review_extensions(parent, rows, directory=""):
-    """Use shared destination controls and review button conventions."""
-    from PySide6.QtCore import QSize
-    from PySide6.QtWidgets import (
-        QDialog,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLabel,
-        QTableWidget,
-        QTableWidgetItem,
-        QAbstractItemView,
-        QMessageBox,
-    )
-
-    from kim_review_ui import (
-        DestinationControls,
-        DestinationReviewLifecycle,
-        review_title,
-        review_buttons,
-        remember_dialog_size,
-        configure_review_columns,
-        save_review_columns,
-    )
-
-    from kim_plan_validation import verify_plan
-
-    plan = build_extension_plan(rows, directory)
-
-    dialog = QDialog(parent)
-
-    dialog.setWindowTitle(
-        review_title("Check image health")
-    )
-
-    layout = QVBoxLayout(dialog)
-
-    summary = QLabel()
-    layout.addWidget(summary)
-
-    note = QLabel(
-        tr("Image content will remain unchanged. Original files will be kept.")
-    )
-
-    note.setWordWrap(True)
-
-    layout.addWidget(note)
-
-    table = QTableWidget(0, 5)
-
-    table.setHorizontalHeaderLabels([
-        tr("Current"),
-        tr("Proposed"),
-        tr("Source directory"),
-        tr("Action"),
-        tr("Status"),
-    ])
-
-    table.setEditTriggers(
-        QAbstractItemView.NoEditTriggers
-    )
-
-    table.setSelectionBehavior(
-        QAbstractItemView.SelectRows
-    )
-
-    from PySide6.QtCore import Qt
-    table.setTextElideMode(Qt.ElideMiddle)
-    table.verticalHeader().hide()
-
-    layout.addWidget(table, 1)
-
-    settings_name = "ImageHealthCorrectionReviewV2"
-
-    configure_review_columns(
-        table,
-        settings_name,
-        [240, 240, 240, 115, 85],
-        adaptive=True,
-        compact_columns=(3, 4),
-    )
-
-    destination = DestinationControls(
-        directory,
-        str(Path(rows[0]["path"]).parent),
-        tr("Change destination"),
-        editable=True,
-        preserve_alias=True,
-        parent=dialog,
-    )
-
-    layout.addSpacing(8)
-    layout.addWidget(destination)
-
-    button_row = QHBoxLayout()
-    layout.addLayout(button_row)
-
-    approved = None
-
-    def approve():
-        nonlocal approved
-
-        if not apply_button.isEnabled():
-            return
-
-        try:
-            verify_plan(plan)
-
-        except (OSError, ValueError, RuntimeError) as exc:
-            apply_button.setEnabled(False)
-
-            QMessageBox.warning(
-                dialog,
-                tr("Review Changes"),
-                str(exc),
-            )
-
-            return
-
-        approved = plan
-        dialog.accept()
-
-    apply_button, _, _ = review_buttons(
-        button_row,
-        approve,
-        dialog.reject,
-        back=lambda: dialog.done(2),
-    )
-
-    def refresh():
-        table.setSortingEnabled(False)
-
-        entries = plan["entries"]
-
-        table.setRowCount(len(entries))
-
-        for row_number, entry in enumerate(entries):
-            source = Path(entry["source"])
-            target = Path(entry["target"])
-
-            values = (
-                source.name,
-                target.name,
-                str(source.parent),
-                tr("Fix extension"),
-                tr("Ready"),
-            )
-
-            tooltips = (
-                str(source),
-                str(target),
-                str(source.parent),
-                tr("Fix extension"),
-                tr("Ready"),
-            )
-
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-
-                item.setToolTip(tooltips[column])
-
-                table.setItem(
-                    row_number,
-                    column,
-                    item,
-                )
-
-        table.setSortingEnabled(True)
-
-        summary.setText(
-            (
-                tr("Create 1 correctly named image copy.")
-                if len(entries) == 1
-                else tr("Create {count:,} correctly named image copies.").format(
-                    count=len(entries)
-                )
-            )
-        )
-
-        apply_button.setEnabled(bool(entries))
-
-    def invalidate():
-        apply_button.setEnabled(False)
-
-    def replan(new_directory):
-        nonlocal plan
-
-        apply_button.setEnabled(False)
-
-        try:
-            replacement = build_extension_plan(
-                rows,
-                new_directory,
-            )
-
-        except (OSError, ValueError, RuntimeError) as exc:
-            destination.feedback.setText(str(exc))
-
-            # Do not allow an old plan to be applied while
-            # the destination control displays a new path.
-
-            return False
-
-        plan = replacement
-
-        refresh()
-        return True
-
-    def unchanged():
-        return replan(destination.entry.text())
-
-    lifecycle = DestinationReviewLifecycle(
-        destination,
-        dialog,
-        invalidate=invalidate,
-        replan=replan,
-        unchanged=unchanged,
-    )
-
-    # Retain the lifecycle throughout the modal review.
-    dialog._destination_lifecycle = lifecycle
-
-    remember_dialog_size(
-        dialog,
-        settings_name,
-        QSize(1000, 440),
-    )
-
-    dialog.finished.connect(
-        lambda *_: save_review_columns(
-            table,
-            settings_name,
-        )
-    )
-
-    refresh()
-
-    import shiboken6
-
-    try:
-        result = dialog.exec()
-
-        return (
-            result,
-            approved,
-            plan["config"]["directory"],
-        )
-
-    finally:
-        lifecycle.close()
-        shiboken6.delete(dialog)
 
 
 def run_selection(inputs, *, integrity=True):
@@ -1133,6 +743,121 @@ def run_selection(inputs, *, integrity=True):
             summary_separator.setFrameShadow(QFrame.Sunken)
             layout.addWidget(summary_separator)
 
+            from kim_collection_ui import (
+                DistributionModel, ShareDelegate, make_table,
+            )
+            from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+
+            self.health_workspace = QSplitter(Qt.Horizontal)
+            self.health_navigation = QTreeWidget()
+            self.health_navigation.setHeaderHidden(True)
+            self.health_navigation.setUniformRowHeights(True)
+            self.health_navigation.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarAlwaysOff
+            )
+            self.health_navigation.setAccessibleName(
+                tr("Image health categories")
+            )
+
+            self.health_workspace.addWidget(self.health_navigation)
+
+            content = QWidget()
+            content_layout = QVBoxLayout(content)
+            content_layout.setContentsMargins(4, 0, 0, 0)
+            self.health_workspace.addWidget(content)
+            self.health_workspace.setStretchFactor(0, 0)
+            self.health_workspace.setStretchFactor(1, 1)
+            self.health_workspace.setChildrenCollapsible(False)
+
+            def add_view(key, label, parent=None, icon=None):
+                item = QTreeWidgetItem([tr(label)])
+                item.setData(0, Qt.UserRole, key)
+                if icon:
+                    item.setIcon(0, QIcon.fromTheme(icon))
+                if parent is None:
+                    self.health_navigation.addTopLevelItem(item)
+                else:
+                    parent.addChild(item)
+                return item
+
+            def add_category(label, icon, views):
+                item = QTreeWidgetItem([tr(label)])
+                item.setIcon(0, QIcon.fromTheme(icon))
+                item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+                font = item.font(0)
+                font.setBold(True)
+                item.setFont(0, font)
+                self.health_navigation.addTopLevelItem(item)
+                for key, title in views:
+                    view = add_view(key, title, item)
+                    if key == "directory":
+                        self.health_directory_view = view
+                        view.setHidden(True)
+                item.setExpanded(True)
+
+            self.health_overview = add_view(
+                "overview", "Overview", icon="view-statistics"
+            )
+
+            add_category("Equipment", "camera-photo", (
+                ("make", "Camera manufacturer"),
+                ("model", "Camera model"),
+            ))
+            add_category("Collection", "folder", (
+                ("directory", "Directory"),
+                ("format", "Image format"),
+            ))
+            add_category("Inspection", "document-properties", (
+                ("findings", "Recurring findings"),
+                ("coverage", "Inspection coverage"),
+                ("performance", "Processing performance"),
+            ))
+
+            self.health_heading = QLabel(tr("Overview"))
+            font = self.health_heading.font()
+            font.setBold(True)
+            font.setPointSizeF(font.pointSizeF() * 1.3)
+            self.health_heading.setFont(font)
+            content_layout.addWidget(self.health_heading)
+
+            self.health_description = QLabel()
+            self.health_description.setWordWrap(True)
+            content_layout.addWidget(self.health_description)
+
+            self.health_analysis_splitter = QSplitter(Qt.Vertical)
+            content_layout.addWidget(self.health_analysis_splitter, 1)
+
+            self.health_distribution_model = DistributionModel(
+                (tr("Group"),), self
+            )
+            self.health_distribution = make_table(
+                self.health_distribution_model, self
+            )
+            self.health_distribution.setSelectionBehavior(
+                QAbstractItemView.SelectRows
+            )
+            self.health_distribution.setSelectionMode(
+                QAbstractItemView.SingleSelection
+            )
+            self.health_distribution.setSortingEnabled(True)
+            self.health_share_delegate = ShareDelegate(
+                self.health_distribution
+            )
+            self.health_default_delegate = (
+                self.health_distribution.itemDelegate()
+            )
+            self.health_analysis_splitter.addWidget(
+                self.health_distribution
+            )
+            self.health_distribution.hide()
+
+            inventory_content = QWidget()
+            inventory_content_layout = QVBoxLayout(inventory_content)
+            inventory_content_layout.setContentsMargins(0, 0, 0, 0)
+            self.health_analysis_splitter.addWidget(inventory_content)
+
+            layout.addWidget(self.health_workspace, 1)
+
             filters = QHBoxLayout()
 
             self.search = QLineEdit()
@@ -1141,6 +866,18 @@ def run_selection(inputs, *, integrity=True):
             )
             self.search.setClearButtonEnabled(True)
             filters.addWidget(self.search, 1)
+
+            self.clear_collection_filter = QPushButton(
+                tr("Clear collection filter")
+            )
+            self.clear_collection_filter.setIcon(
+                QIcon.fromTheme("edit-clear")
+            )
+            self.clear_collection_filter.hide()
+            self.clear_collection_filter.clicked.connect(
+                self.clear_analytical_filter
+            )
+            filters.addWidget(self.clear_collection_filter)
 
             filters.addWidget(QLabel(tr("Show:")))
 
@@ -1182,7 +919,7 @@ def run_selection(inputs, *, integrity=True):
             self.collection_button.setIconSize(QSize(20, 20))
 
             self.collection_button.setToolTip(
-                tr("Collection summary and report comparison")
+                tr("Report comparison and inspection cache")
             )
 
             self.collection_button.setAccessibleName(
@@ -1197,7 +934,7 @@ def run_selection(inputs, *, integrity=True):
 
             filters.addWidget(self.collection_button)
 
-            layout.addLayout(filters)
+            inventory_content_layout.addLayout(filters)
 
             self.model = HealthInventoryModel(
                 self,
@@ -1452,7 +1189,24 @@ def run_selection(inputs, *, integrity=True):
                 self.toggle_details
             )
 
-            layout.addWidget(self.splitter, 1)
+            inventory_content_layout.addWidget(self.splitter, 1)
+            self.health_navigation.currentItemChanged.connect(
+                self.health_view_changed
+            )
+            self.health_distribution.selectionModel().selectionChanged.connect(
+                self.health_group_changed
+            )
+            self.health_navigation.setCurrentItem(self.health_overview)
+            self.health_workspace.setSizes([260, 1100])
+            self.health_analysis_splitter.setSizes([150, 720])
+
+            for key, splitter in (
+                ("healthWorkspace", self.health_workspace),
+                ("healthAnalysisSplitter", self.health_analysis_splitter),
+            ):
+                state = self.settings.value(key)
+                if state:
+                    splitter.restoreState(state)
 
             self.notice = QLabel()
             self.notice.setWordWrap(True)
@@ -1547,6 +1301,14 @@ def run_selection(inputs, *, integrity=True):
             QTimer.singleShot(0, self.start_scan)
 
         def save_presentation(self):
+            self.settings.setValue(
+                "healthWorkspace",
+                self.health_workspace.saveState(),
+            )
+            self.settings.setValue(
+                "healthAnalysisSplitter",
+                self.health_analysis_splitter.saveState(),
+            )
             self.settings.setValue(
                 "splitter", self.splitter.saveState()
             )
@@ -2468,6 +2230,20 @@ def run_selection(inputs, *, integrity=True):
             if index >= 0:
                 self.status_filter.setCurrentIndex(index)
 
+        def clear_analytical_filter(self):
+            distribution = getattr(
+                self, "health_distribution", None
+            )
+            if distribution is not None:
+                distribution.clearSelection()
+
+            self.proxy.set_collection_paths()
+            self.collection_filter_active = False
+            self.clear_collection_filter.hide()
+            self.search.setPlaceholderText(
+                tr("Search filenames or paths…")
+            )
+
         def apply_filter(self, *_):
             term = self.search.text().strip().casefold()
             status = self.status_filter.currentData() or ""
@@ -2501,13 +2277,38 @@ def run_selection(inputs, *, integrity=True):
                 )
             )
 
-            if self.complete and self.elapsed > 0:
-                self.progress_count.setText(
-                    self.progress_count.text()
-                    + tr(" · {seconds:.1f} s · {rate:.1f} files/s").format(
-                        seconds=self.elapsed,
-                        rate=self.inspected / self.elapsed,
+            from kim_collection_ui import collection_progress_rate
+
+            elapsed = (
+                monotonic() - self.started_at
+                if self.worker is not None and self.started_at is not None
+                else self.elapsed
+            )
+
+            if elapsed > 0:
+                rate, remaining = collection_progress_rate(
+                    self.inspected, self.total, elapsed,
+                )
+
+                detail = tr(
+                    " · {seconds:.1f} s · {rate:.1f} files/s"
+                ).format(seconds=elapsed, rate=rate)
+
+                if self.worker is not None and remaining is not None:
+                    minutes, seconds = divmod(remaining, 60)
+                    eta = (
+                        tr("{minutes} min {seconds} s").format(
+                            minutes=minutes, seconds=seconds,
+                        )
+                        if minutes
+                        else tr("{seconds} s").format(seconds=seconds)
                     )
+                    detail += tr(
+                        " · Remaining: approximately {eta}"
+                    ).format(eta=eta)
+
+                self.progress_count.setText(
+                    self.progress_count.text() + detail
                 )
 
             if self.complete:
@@ -2546,6 +2347,17 @@ def run_selection(inputs, *, integrity=True):
             self.model.clear()
             self.complete = False
             self.refresh_inventory_actions()
+            self.clear_analytical_filter()
+            self.health_distribution_model.replace_analysis(
+                (tr("Group"),), [], [], []
+            )
+            self.health_distribution.hide()
+            self.health_description.setText(
+                tr("Waiting for inspection results…")
+            )
+            self._health_analysis_next = 0.0
+            self._health_analysis_count = 0
+            self._health_analysis_view = None
             self.started_at = monotonic()
             self.elapsed = 0.0
             self.inspected = 0
@@ -2663,6 +2475,13 @@ def run_selection(inputs, *, integrity=True):
                 self.progress.setValue(self.inspected)
 
             if worker.isRunning() or not worker.results.empty():
+                now = monotonic()
+                if (
+                    len(self.model.rows)
+                    != self._health_analysis_count
+                    and now >= self._health_analysis_next
+                ):
+                    self.refresh_health_distribution()
                 return
 
             self.timer.stop()
@@ -2690,6 +2509,7 @@ def run_selection(inputs, *, integrity=True):
                 self.notice.show()
 
             self.worker = None
+            self.refresh_health_distribution()
             worker.deleteLater()
 
             if self.started_at is not None:
@@ -2710,7 +2530,7 @@ def run_selection(inputs, *, integrity=True):
             self.refresh_review()
             self.refresh_summary()
 
-            if self.complete:
+            if self.complete and not self.collection_filter_active:
                 problems = health_problem_count(self.counts)
 
                 index = self.status_filter.findData(
@@ -2731,225 +2551,479 @@ def run_selection(inputs, *, integrity=True):
                     self.proxy.index(0, 0)
                 )
 
-        def show_collection_summary(self):
-            from kim_health_findings import summarize_health_collection
 
-            from PySide6.QtWidgets import (
-                QTableWidget, QTableWidgetItem,
+        def health_view_changed(self, current, previous):
+            if current is None:
+                return
+
+            key = current.data(0, Qt.UserRole)
+            if not key:
+                return
+
+            self.health_heading.setText(current.text(0))
+            self.clear_analytical_filter()
+            self.refresh_health_distribution()
+
+        def refresh_health_distribution(self):
+            refresh_started = monotonic()
+
+            from kim_health_findings import (
+                group_health_findings,
+                summarize_health_collection,
             )
+
+            current = self.health_navigation.currentItem()
+            if current is None:
+                return
+
+            key = current.data(0, Qt.UserRole)
+            if not key:
+                return
 
             records = self.report_rows(export_messages=False)
+            total = len(records)
 
-            dialog = QDialog(self)
-            dialog.setWindowTitle(
-                tr("KIMng - Image Health - Collection summary")
+            directories = {
+                str(Path(record["path"]).parent)
+                for record in records
+            }
+
+            directory_visible = len(directories) > 1
+
+            if (
+                not directory_visible
+                and current == self.health_directory_view
+            ):
+                self.health_navigation.setCurrentItem(
+                    self.health_overview
+                )
+                return
+
+            self.health_directory_view.setHidden(
+                not directory_visible
             )
 
-            layout = QVBoxLayout(dialog)
+            if not records:
+                self.health_distribution_model.replace_analysis(
+                    (tr("Group"),), [], [], []
+                )
+                self.health_distribution.hide()
+                self.health_description.setText(
+                    tr("Collection analysis will appear after inspection.")
+                )
+                return
 
-            controls = QHBoxLayout()
-            controls.addWidget(QLabel(tr("Group by:")))
-
-            grouping = QComboBox()
-            grouping.addItem(tr("Directory"), "directory")
-            grouping.addItem(tr("Image format"), "format")
-            grouping.addItem(tr("Camera manufacturer"), "make")
-            grouping.addItem(tr("Camera model"), "model")
-            controls.addWidget(grouping, 1)
-
-            layout.addLayout(controls)
-
-            summary = QLabel()
-            layout.addWidget(summary)
-
-            class FileSizeItem(QTableWidgetItem):
-                def __init__(self, size):
-                    self.size = size
-
-                    super().__init__(format_health_size(size))
-                    self.setToolTip(f"{size:,} bytes")
-                    self.setData(Qt.UserRole, size)
-
-                def __lt__(self, other):
-                    if isinstance(other, FileSizeItem):
-                        return self.size < other.size
-
-                    return super().__lt__(other)
-
-            table = QTableWidget()
-            table.setColumnCount(8)
-
-            table.setHorizontalHeaderLabels([
-                tr("Group"),
-                tr("Images"),
-                tr("With warnings"),
-                tr("With advisories"),
-                tr("With errors"),
-                tr("Limited coverage"),
-                tr("File size"),
-                tr("Processing time (s)"),
-            ])
-
-            table.setEditTriggers(
-                QAbstractItemView.NoEditTriggers
-            )
-
-            table.setSelectionBehavior(
-                QAbstractItemView.SelectRows
-            )
-
-            table.setAlternatingRowColors(True)
-            table.verticalHeader().hide()
-
+            model = self.health_distribution_model
+            table = self.health_distribution
             header = table.horizontalHeader()
-            header.setSectionResizeMode(
-                0, QHeaderView.Stretch
+
+            same_view = (
+                getattr(self, "_health_analysis_view", None) == key
             )
 
-            for column in range(1, 8):
-                header.setSectionResizeMode(
-                    column, QHeaderView.ResizeToContents
+            selected_key = None
+            sort_column = -1
+            sort_order = Qt.AscendingOrder
+            column_widths = ()
+
+            if same_view:
+                sort_column = header.sortIndicatorSection()
+                sort_order = header.sortIndicatorOrder()
+                column_widths = tuple(
+                    table.columnWidth(column)
+                    for column in range(model.columnCount())
                 )
 
-            layout.addWidget(table, 1)
+                selected = table.selectionModel().selectedRows()
 
-            explanation = QLabel(tr(
-                "Counts represent affected images, not individual "
-                "diagnostics. Categories may overlap. "
-                "Processing time sums per-image worker times; "
-                "parallel processing means it may exceed elapsed time."
-            ))
+                if selected:
+                    index = selected[0].row()
 
-            explanation.setWordWrap(True)
-            layout.addWidget(explanation)
+                    if 0 <= index < len(model.rows):
+                        identity_columns = 3 if key == "findings" else 1
+                        selected_key = tuple(
+                            model.rows[index][:identity_columns]
+                        )
 
-            processing = QLabel()
-            processing.setWordWrap(True)
+            rows = []
+            members = []
+            sort_values = []
+            numeric = set()
+            percentages = set()
+            bars = set()
 
-            layout.addWidget(processing)
+            def append(display, values, paths):
+                rows.append(tuple(display))
+                sort_values.append(tuple(values))
+                members.append(tuple(paths))
 
-            def populate(*_):
+            if key == "overview":
+                headers = (
+                    tr("Collection finding"),
+                    tr("Images"),
+                    tr("Share"),
+                )
+                numeric = {1}
+                percentages = {2}
+                bars = {2}
+
+                groups = summarize_health_collection(
+                    records, group_by="coverage"
+                )
+
+                all_paths = tuple(
+                    record["path"] for record in records
+                )
+
+                def summary_row(label, paths):
+                    paths = tuple(paths)
+                    count = len(paths)
+                    rate = 100 * count / total if total else 0
+
+                    append(
+                        (label, f"{count:,}", f"{rate:.2f}%"),
+                        (label.casefold(), count, rate),
+                        paths,
+                    )
+
+                summary_row(tr("All inspected images"), all_paths)
+
+                for label, field in (
+                    ("Images with warnings", "warning_paths"),
+                    ("Images with errors", "failed_paths"),
+                    ("Images with limited individual checks", "limited_paths"),
+                ):
+                    paths = dict.fromkeys(
+                        path
+                        for group in groups
+                        for path in group[field]
+                    )
+                    summary_row(tr(label), paths)
+
+                findings = group_health_findings(records)
+
+                for finding in sorted(
+                    findings,
+                    key=lambda item: -item["count"],
+                )[:5]:
+                    summary_row(
+                        tr("Recurring: {finding}").format(
+                            finding=finding["title"]
+                        ),
+                        finding["paths"],
+                    )
+
+                description = tr(
+                    "Collection summary and most frequent findings. "
+                    "Select a row to investigate affected images."
+                )
+
+            elif key == "findings":
+                headers = (
+                    tr("Finding"),
+                    tr("Inspection"),
+                    tr("Severity"),
+                    tr("Images"),
+                    tr("Share"),
+                )
+
+                numeric = {3}
+                percentages = {4}
+                bars = {4}
+
+                for finding in group_health_findings(records):
+                    title = finding["title"]
+                    check = check_titles.get(
+                        finding["check"], finding["check"]
+                    )
+                    severity = finding["severity"]
+                    count = finding["count"]
+                    rate = 100 * count / total if total else 0
+
+                    append(
+                        (
+                            title, check,
+                            tr(severity.capitalize()),
+                            f"{count:,}", f"{rate:.2f}%",
+                        ),
+                        (
+                            title.casefold(), check.casefold(),
+                            severity, count, rate,
+                        ),
+                        finding["paths"],
+                    )
+
+                description = tr(
+                    "Recurring semantic findings across the collection. "
+                    "Counts represent affected images, not repeated diagnostics."
+                )
+
+            else:
                 groups = summarize_health_collection(
                     records,
-                    group_by=grouping.currentData(),
+                    group_by="format" if key == "performance" else key,
                 )
 
-                table.setSortingEnabled(False)
-                table.setRowCount(len(groups))
+                if key == "performance":
+                    columns = (
+                        ("images", "Images"),
+                        ("bytes", "File size"),
+                        ("processing_seconds", "Processing time (s)"),
+                        ("average_processing_seconds", "Average time (s)"),
+                    )
 
-                for number, group in enumerate(groups):
-                    item = QTableWidgetItem(group["name"])
-                    item.setToolTip(group["name"])
-                    table.setItem(number, 0, item)
+                    description = tr(
+                        "Worker processing times by image format. "
+                        "Parallel worker times may exceed elapsed time."
+                    )
 
-                    for column, key in enumerate((
-                        "images", "warnings", "advisories",
-                        "failed", "limited", "bytes",
-                        "processing_seconds",
-                    ), 1):
-                        if key == "bytes":
-                            item = FileSizeItem(group[key])
+                elif key == "coverage":
+                    columns = (
+                        ("images", "Images"),
+                        ("limited", "Limited coverage"),
+                        ("limited_rate", "Limited coverage (%)"),
+                    )
 
-                        else:
-                            item = QTableWidgetItem()
+                    description = tr(
+                        "Limited individual checks may occur on images "
+                        "with warnings or advisories. This differs from "
+                        "the overall Not fully checked status."
+                    )
 
-                            item.setData(
-                                Qt.DisplayRole,
-                                round(group[key], 2)
-                                if key == "processing_seconds"
-                                else group[key]
-                            )
+                else:
+                    columns = (
+                        ("images", "Images"),
+                        ("warnings", "With warnings"),
+                        ("warning_rate", "Warning rate (%)"),
+                        ("advisories", "With advisories"),
+                        ("failed", "With errors"),
+                    )
 
-                        item.setTextAlignment(
-                            Qt.AlignRight | Qt.AlignVCenter
-                        )
+                    description = tr(
+                        "Select a group to show its images in the inventory."
+                    )
 
-                        table.setItem(number, column, item)
+                headers = [tr("Group")]
+                headers.extend(
+                    tr(label) for field, label in columns
+                )
 
-                table.setSortingEnabled(True)
-                table.sortItems(1, Qt.DescendingOrder)
+                numeric = set(range(1, len(headers)))
 
-                from collections import Counter as CostCounter
+                rate_field = next(
+                    (
+                        field for field, label in columns
+                        if field.endswith("_rate")
+                    ),
+                    None,
+                )
 
-                costs = CostCounter()
+                if rate_field:
+                    rate_column = next(
+                        index
+                        for index, (field, label)
+                        in enumerate(columns, start=1)
+                        if field == rate_field
+                    )
+                    bars = {rate_column}
+                    percentages = {rate_column}
+                    numeric.discard(rate_column)
 
                 for group in groups:
-                    costs.update(group["processing_costs"])
+                    name = group["name"]
+                    display = [name]
+                    values = [name.casefold()]
 
-                processing.setText(
-                    tr("Processing time by inspection:")
-                    + " "
-                    + " · ".join(
-                        (
-                            tr("Format and structure")
-                            if key == "preliminary"
-                            else check_titles.get(key, key)
+                    for field, label in columns:
+                        value = group[field]
+                        values.append(value)
+
+                        if field == "bytes":
+                            display.append(format_health_size(value))
+                        elif field == rate_field:
+                            display.append(f"{value:.2f}%")
+                        elif isinstance(value, float):
+                            display.append(f"{value:.2f}")
+                        else:
+                            display.append(f"{value:,}")
+
+                    append(display, values, group["paths"])
+
+            self._health_distribution_refreshing = True
+
+            try:
+                table.setSortingEnabled(False)
+                for column in range(model.columnCount()):
+                    table.setItemDelegateForColumn(
+                        column, self.health_default_delegate
+                    )
+
+                model.replace_analysis(
+                    headers, rows, members, sort_values,
+                    numeric_columns=numeric,
+                    percentage_columns=percentages,
+                )
+
+                header.setStretchLastSection(False)
+                header.setMinimumSectionSize(70)
+
+                for column, label in enumerate(headers):
+                    header.setSectionResizeMode(
+                        column, QHeaderView.Interactive
+                    )
+
+                    descriptive = (
+                        column == 0
+                        or (key == "findings" and column in (1, 2))
+                    )
+
+                    if (
+                        same_view
+                        and column < len(column_widths)
+                        and not descriptive
+                    ):
+                        width = column_widths[column]
+                    elif column in bars:
+                        width = 170
+                    elif descriptive:
+                        metrics = table.fontMetrics()
+                        labels = {str(row[column]) for row in rows}
+                        content_width = max(
+                            (
+                                metrics.horizontalAdvance(value)
+                                for value in labels
+                            ),
+                            default=0,
                         )
-                        + f": {seconds:.2f} s"
-                        for key, seconds in
-                        costs.most_common()
+
+                        width = min(
+                            650 if column == 0 else 350,
+                            max(
+                                300 if column == 0 else 120,
+                                content_width + 32,
+                                metrics.horizontalAdvance(label) + 32,
+                            ),
+                        )
+
+                        if same_view and column < len(column_widths):
+                            width = max(width, column_widths[column])
+                    else:
+                        width = max(
+                            105,
+                            table.fontMetrics().horizontalAdvance(label) + 32,
+                        )
+
+                    table.setColumnWidth(column, width)
+
+                    if column in bars:
+                        table.setItemDelegateForColumn(
+                            column, self.health_share_delegate
+                        )
+
+                if key != "overview":
+                    if same_view and 0 <= sort_column < model.columnCount():
+                        column, order = sort_column, sort_order
+                    elif key == "findings":
+                        column, order = 3, Qt.DescendingOrder
+                    else:
+                        column, order = 1, Qt.DescendingOrder
+
+                    header.setSortIndicator(column, order)
+                    table.setSortingEnabled(True)
+
+                restored_index = None
+
+                if selected_key is not None:
+                    for index, row in enumerate(model.rows):
+                        if tuple(row[:len(selected_key)]) == selected_key:
+                            restored_index = index
+                            table.selectRow(index)
+                            break
+
+            finally:
+                self._health_distribution_refreshing = False
+
+            if selected_key is not None:
+                if restored_index is None:
+                    self.clear_analytical_filter()
+                else:
+                    self.proxy.set_collection_paths(
+                        model.members[restored_index]
                     )
-                )
 
-                hits = sum(
-                    record.get("persistent_cache_hit", False)
-                    for record in records
-                )
+            if self.worker is not None:
+                description += " " + tr(
+                    "Provisional analysis: {count} images."
+                ).format(count=f"{total:,}")
+            elif not self.complete:
+                description += " " + tr(
+                    "Partial inspection: {count} images."
+                ).format(count=f"{total:,}")
 
-                count = len(records)
-                group_count = len(groups)
+            self.health_description.setText(description)
+            table.show()
 
-                image_text = (
-                    tr("1 inspected image")
-                    if count == 1
-                    else tr("{count:,} inspected images").format(
-                        count=count
-                    )
-                )
+            self._health_analysis_view = key
+            self._health_analysis_count = total
 
-                group_text = (
-                    tr("in 1 group.")
-                    if group_count == 1
-                    else tr("in {count:,} groups.").format(
-                        count=group_count
-                    )
-                )
+            finished = monotonic()
+            refresh_cost = finished - refresh_started
 
-                cache_message = (
-                    tr("Persistent cache disabled.")
-                    if not self.settings.value(
-                        "persistentHealthCache", False, type=bool
-                    )
-                    else tr(
-                        "{count:,} reused saved inspection results."
-                    ).format(count=hits)
-                    if hits
-                    else tr("No saved inspection results reused.")
-                )
-
-                summary.setText(
-                    image_text + " " + group_text
-                    + " " + cache_message
-                )
-
-            grouping.currentIndexChanged.connect(populate)
-
-            buttons = QDialogButtonBox(
-                QDialogButtonBox.Close
+            self._health_analysis_next = finished + max(
+                1.0,
+                total / 1000,
+                refresh_cost * 10,
             )
-            buttons.rejected.connect(dialog.reject)
 
-            layout.addWidget(buttons)
+            # Keep the default distribution compact while allowing
+            # the user to resize the splitter.
+            if not getattr(self, "_health_analysis_presented", False):
+                height = min(
+                    250,
+                    max(110, 36 + len(rows) * 25),
+                )
 
-            populate()
+                available = max(
+                    500, self.health_analysis_splitter.height()
+                )
 
-            remember_dialog_size(
-                dialog,
-                "ImageHealthCollectionSummary",
-                QSize(1050, 560),
+                if not self.settings.value("healthAnalysisSplitter"):
+                    self.health_analysis_splitter.setSizes([
+                        height,
+                        max(300, available - height),
+                    ])
+
+                self._health_analysis_presented = True
+
+        def health_group_changed(self, *_):
+            if getattr(self, "_health_distribution_refreshing", False):
+                return
+
+            selected = (
+                self.health_distribution.selectionModel().selectedRows()
             )
+            if not selected:
+                return
 
-            dialog.exec()
+            index = selected[0].row()
+            model = self.health_distribution_model
+            if not 0 <= index < len(model.members):
+                return
+
+            paths = model.members[index]
+
+            self.search.clear()
+            self.status_filter.setCurrentIndex(
+                max(0, self.status_filter.findData(""))
+            )
+            self.proxy.set_collection_paths(paths)
+            self.collection_filter_active = True
+            self.clear_collection_filter.show()
+            self.search.setPlaceholderText(
+                tr("Filtered by: {group}").format(
+                    group=model.rows[index][0]
+                )
+            )
 
         def compare_previous_report(self):
             import json
@@ -3100,10 +3174,6 @@ def run_selection(inputs, *, integrity=True):
         def collection_menu(self):
             menu = QMenu(self)
 
-            summary = menu.addAction(
-                tr("Collection summary…")
-            )
-
             compare = menu.addAction(
                 tr("Compare previous report…")
             )
@@ -3146,10 +3216,7 @@ def run_selection(inputs, *, integrity=True):
                     )
                 )
 
-                if selected == summary:
-                    self.show_collection_summary()
-
-                elif selected == compare:
+                if selected == compare:
                     self.compare_previous_report()
 
             finally:
@@ -4014,6 +4081,7 @@ def run_selection(inputs, *, integrity=True):
                     ),
                     "diagnostic_counts": summarize_health_checks(checks),
                     "camera": row.get("camera", {}),
+                    "software": row.get("software", ()),
                     "persistent_cache_hit": bool(
                         row.get("persistent_cache_hit", False)
                     ),
@@ -4029,9 +4097,6 @@ def run_selection(inputs, *, integrity=True):
             return rows
 
         def export_report(self):
-            import csv
-            import json
-
             from PySide6.QtWidgets import QFileDialog
 
             filters = tr(
@@ -4119,61 +4184,16 @@ def run_selection(inputs, *, integrity=True):
                 ) as stream:
                     created = True
 
-                    if suffix == ".json":
-                        json.dump(
-                            {
-                                "inspection": self.model.mode,
-                                "complete": self.complete,
-                                "inspected": self.inspected,
-                                "total": self.total,
-                                "results": rows,
-                            },
-                            stream,
-                            ensure_ascii=False,
-                            indent=2,
-                        )
+                    from kim_health_findings import write_health_report
 
-                    elif suffix == ".csv":
-                        writer = csv.writer(stream)
-
-                        writer.writerow((
-                            "Path", "Format", "Status",
-                            "Dimensions", "Bytes", "Frames",
-                            "Coverage", "Check", "Result", "Findings",
-                        ))
-
-                        from kim_metadata_reader import spreadsheet_safe
-
-                        for row in rows:
-                            for key, result in row["checks"].items():
-                                writer.writerow([
-                                    spreadsheet_safe(value)
-                                    for value in (
-                                        row["path"],
-                                        row["format"],
-                                        row["status"],
-                                        row["dimensions"],
-                                        row["bytes"],
-                                        row["frames"],
-                                        row["coverage"],
-                                        check_titles.get(key, key),
-                                        result["status"],
-                                        result["message"],
-                                    )
-                                ])
-
-                    else:
-                        from kim_health_findings import write_health_html_report
-
-                        write_health_html_report(
-                            stream,
-                            rows,
-                            inspection=self.model.mode,
-                            complete=self.complete,
-                            inspected=self.inspected,
-                            total=self.total,
-                            check_titles=check_titles,
-                        )
+                    write_health_report(
+                        stream, suffix, rows,
+                        inspection=self.model.mode,
+                        complete=self.complete,
+                        inspected=self.inspected,
+                        total=self.total,
+                        check_titles=check_titles,
+                    )
 
             except (OSError, ValueError) as exc:
                 # Do not unlink by pathname after a failed write:
@@ -4295,8 +4315,8 @@ def run_selection(inputs, *, integrity=True):
                 self.show_details(current)
 
         def open_metadata_application(self, mode, paths):
-            """Reuse the installed metadata application launcher."""
-            from PySide6.QtCore import QProcess
+            """Launch metadata tools through shared collection infrastructure."""
+            from kim_collection_ui import launch_collection_application
 
             paths = sorted(set(paths))
 
@@ -4309,24 +4329,10 @@ def run_selection(inputs, *, integrity=True):
             else:
                 raise ValueError("Unsupported metadata application")
 
-            launcher = Path(__file__).with_name(
-                "kim_metadata_launch.py"
+            launch_collection_application(
+                self, "kim_metadata_launch.py",
+                mode, paths, tr("Metadata"),
             )
-
-            started, _ = QProcess.startDetached(
-                sys.executable,
-                [
-                    "-B", str(launcher),
-                    mode, "--", *paths,
-                ],
-            )
-
-            if not started:
-                QMessageBox.warning(
-                    self,
-                    tr("Metadata"),
-                    tr("Could not start the metadata application."),
-                )
 
         def result_menu(self, position):
             index = self.table.indexAt(position)
@@ -4365,6 +4371,8 @@ def run_selection(inputs, *, integrity=True):
                 ("locate", tr("Show in Dolphin"), "system-file-manager"),
                 ("metadata", tr("View metadata"), "document-properties"),
                 ("compare", tr("Compare metadata"), "document-compare"),
+                ("statistics", tr("Image Statistics…"), "view-statistics"),
+                ("journey", tr("Image Journey…"), "globe"),
                 ("copy", tr("Copy"), "edit-copy"),
                 ("recheck", tr("Recheck"), "view-refresh"),
                 ("corrections", tr("Corrections"), "edit-rename"),
@@ -4411,6 +4419,8 @@ def run_selection(inputs, *, integrity=True):
             self.inventory_buttons["metadata"].setEnabled(selected)
             self.inventory_buttons["compare"].setEnabled(count == 2)
             self.inventory_buttons["copy"].setEnabled(selected)
+            self.inventory_buttons["statistics"].setEnabled(selected)
+            self.inventory_buttons["journey"].setEnabled(selected)
 
             self.inventory_buttons["recheck"].setEnabled(
                 self.complete and bool(self.model.rows)
@@ -4431,7 +4441,8 @@ def run_selection(inputs, *, integrity=True):
 
             try:
                 if key in (
-                    "open", "locate", "metadata", "compare"
+                    "open", "locate", "metadata", "compare",
+                    "statistics", "journey",
                 ):
                     execute(actions[key])
                     return
@@ -4607,6 +4618,18 @@ def run_selection(inputs, *, integrity=True):
                 tr("Compare metadata"),
             )
 
+            statistics_action = menu.addAction(
+                QIcon.fromTheme("view-statistics"),
+                tr("Image Statistics…"),
+            )
+            journey_action = menu.addAction(
+                QIcon.fromTheme("globe"),
+                tr("Image Journey…"),
+            )
+
+            statistics_action.setEnabled(bool(selected_paths))
+            journey_action.setEnabled(bool(selected_paths))
+
             metadata_browser.setEnabled(
                 bool(selected_paths)
             )
@@ -4635,6 +4658,8 @@ def run_selection(inputs, *, integrity=True):
                 "locate": locate,
                 "metadata": metadata_browser,
                 "compare": metadata_compare,
+                "statistics": statistics_action,
+                "journey": journey_action,
                 "copy_findings": copy,
                 "copy_names": copy_names,
                 "copy_paths": copy_paths,
@@ -4686,6 +4711,21 @@ def run_selection(inputs, *, integrity=True):
                 elif selected == exclude:
                     self.set_correction_selection(
                         correction_paths, False
+                    )
+
+                elif selected in (statistics_action, journey_action):
+                    from kim_collection_ui import launch_collection_application
+
+                    mode = (
+                        "statistics"
+                        if selected == statistics_action
+                        else "journey"
+                    )
+
+                    launch_collection_application(
+                        self, "kim_metadata_launch.py",
+                        mode, sorted(selected_paths),
+                        selected.text().rstrip("…"),
                     )
 
                 elif selected == metadata_browser:

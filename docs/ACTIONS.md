@@ -514,3 +514,44 @@ The native launcher accepts explicitly selected image files and
 nonrecursive directory contents:
 
     python3 kim_metadata_launch.py statistics -- <images-or-directories>
+
+## Collection analysis workflows
+
+KIMng provides three complementary collection-analysis tools:
+
+- **Check Image Health:** Inspect image integrity, metadata consistency,
+  format compatibility and inspection coverage.
+- **Image Statistics:** Explore equipment, exposure, storage, capture
+  dates, location and other photographic characteristics.
+- **Image Journey:** Explore geotagged images geographically and
+  chronologically.
+
+Use the related-tool buttons and inventory context menus to investigate
+selected images in another collection tool.
+
+### Investigating collection health
+
+The Image Health workspace includes an Overview, camera distributions,
+image-format distributions, recurring findings, inspection coverage and
+processing performance. Directory analysis is available when inspected
+images span multiple parent directories.
+
+Select an analytical row to show its associated images. Use Clear
+collection filter to remove the analytical restriction.
+
+Percentage bars display the share of images represented by a group.
+Recurring finding counts represent affected images, not the number of
+individual diagnostic messages. An image can belong to multiple
+finding categories.
+
+Limited individual inspection coverage is distinct from the overall
+Not fully checked status. Processing-time totals may exceed elapsed
+time because multiple workers operate concurrently.
+
+Available analytical results are presented during inspection.
+Provisional results represent the inspected subset and are replaced
+by final results when inspection finishes.
+
+Inspect individual image findings and technical diagnostics in the
+details pane. Report export and correction review remain separate
+operations. Corrections require explicit review and approval.

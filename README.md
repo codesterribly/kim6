@@ -291,3 +291,17 @@ KIMng's current code was rewritten by hand. Much of the unit testing and portion
 ## License
 
 KIMng is free and open-source software licensed under the [GNU General Public License, version 3 or later](LICENSE.md).
+
+## Integrated collection analysis
+
+Image Statistics, Check Image Health and Image Journey provide
+complementary collection views with selected-image navigation between
+the tools.
+
+Image Health includes camera and format distributions, recurring
+findings, inspection coverage and processing performance. Analytical
+groups link directly to affected images, with percentage bars and
+progressive inspection results.
+
+See the [collection analysis workflows](docs/ACTIONS.md#collection-analysis-workflows)
+for usage details.

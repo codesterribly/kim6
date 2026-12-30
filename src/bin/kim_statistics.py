@@ -486,23 +486,32 @@ def observe(record, priority=SOURCE_PRIORITY_DEFAULT):
 
 def inspect_images(
     paths, *, priority=SOURCE_PRIORITY_DEFAULT,
-    timeout=3600, progress=None,
+    timeout=3600, progress=None, observation_ready=None,
 ):
     """Use the shared protected reader without decoding image pixels."""
+    observations = {}
+
+    def admit(record):
+        checkpoint()
+        observation = observe(record, priority)
+        observations[record.path] = observation
+        if observation_ready is not None:
+            observation_ready(observation)
+
     records = read_metadata(
         paths,
         fields=STATISTICS_FIELDS,
         numeric=True,
         timeout=timeout,
         progress=progress,
+        **({"image_ready": admit} if observation_ready is not None else {}),
     )
 
-    observations = []
-    for record in records.values():
-        checkpoint()
-        observations.append(observe(record, priority))
+    if observation_ready is None:
+        for record in records.values():
+            admit(record)
 
-    return observations
+    return [observations[path] for path in records]
 
 
 GROUP_FIELDS = (

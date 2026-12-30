@@ -55,11 +55,21 @@ class ImageHealthEndToEndScanTests(unittest.TestCase):
                             lbl.text() for lbl in win.findChildren(QLabel)
                             if lbl.text().strip()
                         ]
+                        inventory = win.splitter.findChildren(QTableView)
                         rows = [
                             view.model().rowCount()
-                            for view in win.findChildren(QTableView)
+                            for view in inventory
                             if view.model()
                         ]
+                        captured["distribution_visible"] = (
+                            win.health_distribution.isVisible()
+                        )
+                        if win.worker is not None:
+                            return
+                        model = win.health_distribution_model
+                        captured["overview_rows"] = model.rowCount()
+                        captured["overview_total"] = model.sort_values[0][1]
+                        captured["overview_members"] = len(set(model.members[0]))
                         captured['labels'] = texts
                         captured['rows'] = rows
                         joined = ' | '.join(texts)
@@ -91,6 +101,10 @@ class ImageHealthEndToEndScanTests(unittest.TestCase):
             self.assertIn('6 of 6 files checked', joined)
             self.assertIn('All selected checks passed', joined)
             self.assertEqual(captured['rows'], [6])
+            self.assertTrue(captured["distribution_visible"])
+            self.assertGreaterEqual(captured["overview_rows"], 4)
+            self.assertEqual(captured["overview_total"], 6)
+            self.assertEqual(captured["overview_members"], 6)
             for path in sources:
                 self.assertEqual(_snapshot(Path(path)), before[path])
 

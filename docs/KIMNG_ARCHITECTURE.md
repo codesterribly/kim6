@@ -1733,9 +1733,9 @@ under the configuration lock, preserving unrelated settings
 and unknown entries. Partial updates do not authorize changes
 to output policy or other protected preferences.
 
-Settings presentation retains multi-store checkpoint orchestration.
-Remaining configuration ownership consolidation is tracked in
-the development backlog.
+`kim_settings_checkpoints.py` owns checkpoint storage, validation,
+coordinated capture and multi-store save orchestration. Settings
+retains draft management, widget reconciliation and error presentation.
 
 kim_compress_core owns the shared Recommended and Maximum
 compression preset definitions consumed by CLI parsing and
@@ -4164,10 +4164,139 @@ when they return to the viewport.
 Validated scalar configuration reads reuse the existing settings
 parser, schema validation and setting normalization without
 normalizing unrelated setting values. Location units and online
-map preferences use this path. Coordinated multi-store
-configuration transactions remain separate outstanding work.
+map preferences use this path. Multi-store save coordination uses
+the shared configuration controller, preserving independent publication
+boundaries and partial-save recovery.
 
 Reviewed publication enforcement continues to require independent
 expected targets. Historical publication and cancellation fixtures
 supply explicit expected paths rather than deriving authority from
 the plan under test.
+
+## Integrated collection analysis
+
+Image Statistics, Image Health and Image Journey are complementary
+collection-analysis tools with independent Dolphin entry points.
+
+Statistics describes collection contents, equipment, storage and
+photographic activity. Health evaluates integrity, compatibility,
+metadata consistency and inspection coverage. Journey explores
+geographic and chronological relationships.
+
+The tools provide compatible selected-image navigation and reuse
+shared collection infrastructure. Specialized inspection policies
+and operation-specific eligibility remain independently owned.
+
+### Shared collection infrastructure
+
+`kim_collection_ui.py` provides shared inventory models, distribution
+models, percentage-bar presentation, collection launching and progress
+rate calculations.
+
+Inventory sorting uses source-model row permutations rather than
+repeated Python comparison callbacks through the Qt proxy model.
+Persistent indexes and image identities are remapped when rows move.
+Distribution sorting preserves numeric values and exact group membership.
+
+A 10,000-row synthetic production-model benchmark on the development
+workstation measured approximately 11 ms for the Statistics inventory
+and 13 ms for the Journey inventory, compared with approximately
+859 ms for the previous cold proxy sort. These measurements cover
+sorting, not complete collection inspection or application startup.
+
+### Protected inspection and progressive delivery
+
+Collection metadata inspection retains protected source access,
+identity verification and sidecar association. Completion-order
+processing permits completed observations to become available without
+waiting for earlier, slower inputs.
+
+The shared inspection scheduler supports bounded worker admission,
+cancellation and operation-specific concurrency ceilings. Collection
+metadata and Health inspection can use up to 16 workers where
+available CPU resources permit. Other consumers retain their
+established concurrency policies.
+
+Statistics and Journey use progressive observation snapshots with
+bounded partial-result delivery. Final results are delivered
+independently of provisional updates.
+
+Health uses its existing bounded result queue and GUI drain lifecycle
+to update inventory and analytical presentation. Analytical refresh
+intervals adapt to collection size and presentation cost.
+
+Provisional analytical results describe the inspected subset represented
+by the current snapshot. Final reconciliation replaces provisional
+results with completed inspection results. Cancellation must not
+misrepresent partial inspection as complete coverage.
+
+### Health analytical workspace
+
+Health provides an ordered Overview and selectable distributions for:
+
+- Camera manufacturer and camera model.
+- Image format.
+- Directory, when inspected images span multiple parent directories.
+- Recurring semantic findings.
+- Inspection coverage.
+- Processing performance.
+
+Distribution membership identifies the affected images. Counts describe
+affected images rather than repeated diagnostic messages. Categories
+can overlap, and limited individual checks are distinct from the
+overall Not fully checked classification.
+
+Processing-time distributions distinguish summed worker processing
+time from elapsed wall-clock time.
+
+Recorded software metadata remains available to reporting and
+analytical infrastructure, but is not exposed as a dedicated
+navigation category.
+
+Health analytics reuse existing inspection results. Changing analytical
+views does not require reopening source images or invoking additional
+metadata inspection.
+
+### Reporting and correction boundaries
+
+`kim_health_findings.py` owns semantic finding aggregation, collection
+summaries and report serialization. The Health dialog retains report
+destination selection, exclusive file creation and error presentation.
+
+`kim_health_correction.py` owns extension-correction planning and review
+orchestration. Corrections retain source identity checks, destination
+reservations, exact reviewed targets and mandatory approval.
+
+Analytical filtering does not authorize correction or publication.
+
+### Configuration ownership
+
+`kim_settings_checkpoints.py` owns checkpoint storage, validation,
+coordinated capture and multi-store save orchestration. Independent
+publication boundaries permit recovery after partial save failures.
+
+Execution tracing participates in selective Diagnostics checkpoints
+and Reset All. Environment overrides retain precedence. Trace reports
+and captured diagnostic data are not configuration checkpoint contents.
+
+`kim_settings_pages.py` owns construction of the informational Settings
+pages. The Settings dialog retains draft management, widget
+reconciliation and user-facing error presentation.
+
+### Remaining integration boundaries
+
+Cross-tool observation reuse requires verified source identity,
+compatible inspection coverage and compatible observation semantics.
+Missing or incompatible observations require additional inspection.
+Metadata inspection alone does not establish structural integrity or
+successful decoding.
+
+Lightweight collection analysis must not automatically trigger full
+integrity validation.
+
+General cross-tool observation reuse and large-selection transport
+remain separate qualification work. Collection tools should support
+10,000 or more images where operation constraints permit.
+
+The development backlog records outstanding implementation and
+qualification work, not completed assignments.

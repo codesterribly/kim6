@@ -378,6 +378,24 @@ class HealthFilterProxy(QSortFilterProxyModel):
             self._status_kind = 4
             self._status_set = ()
 
+    def set_collection_paths(self, paths=None):
+        """Restrict the inventory to an analytical group."""
+        membership = None if paths is None else frozenset(paths)
+
+        if membership == getattr(self, "_collection_paths", None):
+            return
+
+        if (
+            hasattr(self, "beginFilterChange")
+            and hasattr(self, "endFilterChange")
+        ):
+            self.beginFilterChange()
+            self._collection_paths = membership
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            self._collection_paths = membership
+            self.invalidateFilter()
+
     def set_filter(self, term, status):
         """Update filter criteria using the supported Qt 6.9+ API."""
         if term == self.term and status == self.status:
@@ -399,6 +417,13 @@ class HealthFilterProxy(QSortFilterProxyModel):
 
     def filterAcceptsRow(self, row, parent):
         model = self.sourceModel()
+
+        membership = getattr(self, "_collection_paths", None)
+
+        if membership is not None:
+            if model.rows[row]["path"] not in membership:
+                return False
+
         term = self.term
         if term and term not in model.paths[row]:
             return False

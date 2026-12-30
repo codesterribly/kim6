@@ -1133,6 +1133,21 @@
 <p>Refresh statistics reinspects the original selection after external changes. Portable HTML and JSON reports never overwrite existing files.</p>
 <p>The native launcher accepts explicitly selected image files and nonrecursive directory contents:</p>
 <pre><code>python3 kim_metadata_launch.py statistics -- &lt;images-or-directories&gt;</code></pre>
+<h2 id="collection-analysis-workflows">Collection analysis workflows</h2>
+<p>KIMng provides three complementary collection-analysis tools:</p>
+<ul>
+<li><strong>Check Image Health:</strong> Inspect image integrity, metadata consistency, format compatibility and inspection coverage.</li>
+<li><strong>Image Statistics:</strong> Explore equipment, exposure, storage, capture dates, location and other photographic characteristics.</li>
+<li><strong>Image Journey:</strong> Explore geotagged images geographically and chronologically.</li>
+</ul>
+<p>Use the related-tool buttons and inventory context menus to investigate selected images in another collection tool.</p>
+<h3 id="investigating-collection-health">Investigating collection health</h3>
+<p>The Image Health workspace includes an Overview, camera distributions, image-format distributions, recurring findings, inspection coverage and processing performance. Directory analysis is available when inspected images span multiple parent directories.</p>
+<p>Select an analytical row to show its associated images. Use Clear collection filter to remove the analytical restriction.</p>
+<p>Percentage bars display the share of images represented by a group. Recurring finding counts represent affected images, not the number of individual diagnostic messages. An image can belong to multiple finding categories.</p>
+<p>Limited individual inspection coverage is distinct from the overall Not fully checked status. Processing-time totals may exceed elapsed time because multiple workers operate concurrently.</p>
+<p>Available analytical results are presented during inspection. Provisional results represent the inspected subset and are replaced by final results when inspection finishes.</p>
+<p>Inspect individual image findings and technical diagnostics in the details pane. Report export and correction review remain separate operations. Corrections require explicit review and approval.</p>
 
       </article>
     </main>

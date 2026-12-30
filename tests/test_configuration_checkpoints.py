@@ -58,6 +58,48 @@ class SimplifiedConfigurationCheckpointsTests(unittest.TestCase):
         self.assertFalse(hasattr(sd, "CHECKPOINT_AUTOMATIC_RETENTION"))
         self.assertFalse(hasattr(sd, "checkpoint_kind_label"))
 
+    def test_selective_diagnostics_checkpoint(self):
+        from kim_settings_checkpoints import ConfigurationCheckpoints
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config, preferences, checkpoints = self._make_env(Path(tmp))
+            document = self._capture_doc(config, preferences, checkpoints)
+            payload = document["payload"]
+            payload["general"]["KIM_EXECUTION_TRACE"] = "yes"
+
+            restored = sd.checkpoint_document(payload)
+            self.assertEqual(
+                ConfigurationCheckpoints.validate(restored)["general"][
+                    "KIM_EXECUTION_TRACE"
+                ],
+                "yes",
+            )
+
+            path = checkpoints.capture_saved(
+                preferences,
+                "Diagnostics only",
+                selected_categories={"Diagnostics"},
+            )
+            selected = checkpoints.read(path)["payload"]
+
+            self.assertEqual(
+                set(selected["general"]),
+                {"KIM_EXECUTION_TRACE"},
+            )
+            self.assertEqual(selected["metadata"], {})
+            self.assertNotIn("overview", selected)
+
+            path = checkpoints.capture_saved(
+                preferences,
+                "General only",
+                selected_categories={"General"},
+            )
+            selected = checkpoints.read(path)["payload"]
+
+            self.assertNotIn(
+                "KIM_EXECUTION_TRACE", selected["general"]
+            )
+
     def test_legacy_checkpoint_with_retired_retention_key_is_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
             config, preferences, checkpoints = self._make_env(Path(tmp))
