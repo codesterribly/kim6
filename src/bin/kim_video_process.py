@@ -325,7 +325,7 @@ def primary_video_stream(info):
     )
 
 
-def video_omission_warning(entries, *, video_copied=False):
+def video_omission_warning(entries, *, video_copied=None):
     """Build a concise, gettext-pluralized warning outside review tables."""
     from kim_translation import tr, trn
 
@@ -335,6 +335,12 @@ def video_omission_warning(entries, *, video_copied=False):
     ]
     if not affected:
         return ""
+
+    if video_copied is None:
+        video_copied = all(
+            entry.get("mode") == "mute" and entry.get("encoder") == "copy"
+            for entry in affected
+        )
 
     total_streams = sum(len(entry["omitted_streams"]) for entry in affected)
 

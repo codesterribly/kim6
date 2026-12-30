@@ -453,21 +453,22 @@ def run_compression_review(
 
     def update_summary():
         blocked_total = blocked + len(errors)
-        excluded_total = sum(
-            record[2] == "Excluded" for record in records
-        )
-        skipped = sum(
-            record[2] == "Skipped" and index not in errors
-            for index, record in enumerate(records)
-        )
-        ready = sum(
-            record[2] == FULL and index not in errors
-            for index, record in enumerate(records)
-        )
-        partial = sum(
-            record[2] == PARTIAL and index not in errors
-            for index, record in enumerate(records)
-        )
+        excluded_total = 0
+        skipped = 0
+        ready = 0
+        partial = 0
+
+        for index, record in enumerate(records):
+            status = record[2]
+            if status == "Excluded":
+                excluded_total += 1
+            elif index not in errors:
+                if status == "Skipped":
+                    skipped += 1
+                elif status == FULL:
+                    ready += 1
+                elif status == PARTIAL:
+                    partial += 1
 
         message = f"{ready} Ready"
 

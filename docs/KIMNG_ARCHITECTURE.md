@@ -4134,3 +4134,40 @@ exports, Statistics, and paired Live Photo all revalidate their
 applicable approval checks after stage and destination synchronization
 at the completed-file publisher. Live Photo publishes each resource
 separately and reports any retained first result.
+
+### Shared review and configuration consolidation
+
+Shared adaptive review column sizing bounds compact-cell inspection
+to 256 rows and retains minimum widths for standard status labels.
+Compatible conversion, metadata, date and PDF reviews reuse shared
+column configuration and persistence.
+
+Grouped review diagnostics retain exact affected-item counts and
+distinct reasons while bounding displayed source examples to 100
+per group by default. This presentation limit does not change
+inventory membership, eligibility or approved publication plans.
+
+Resize and Compression consolidate summary aggregation into single
+inventory passes. Resize refreshes authoritative eligibility counts
+after destination replanning.
+
+PDF Pages and PDF Extract reuse shared destination lifecycle
+synchronization. Failed destination validation invalidates Apply;
+restoration and asynchronous replanning retain their distinct
+approval states.
+
+The shared inventory thumbnail scheduler retains visible and
+buffered item references plus active work rather than retaining
+every encountered row. Pending work uses a deque. Rows are rebound
+when they return to the viewport.
+
+Validated scalar configuration reads reuse the existing settings
+parser, schema validation and setting normalization without
+normalizing unrelated setting values. Location units and online
+map preferences use this path. Coordinated multi-store
+configuration transactions remain separate outstanding work.
+
+Reviewed publication enforcement continues to require independent
+expected targets. Historical publication and cancellation fixtures
+supply explicit expected paths rather than deriving authority from
+the plan under test.

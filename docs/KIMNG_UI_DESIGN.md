@@ -2640,3 +2640,32 @@ were omitted.
 Unsupported codec and container combinations stay blocked in review. Qualified orthogonal transformations of dependent-thumbnail
 MPF files retain the existing preservation classification and display
 the accompanying preservation disclosure.
+
+### Shared review presentation and destination recovery
+
+Compatible review tables reuse adaptive column sizing and persisted
+column widths. Status remains compact and rightmost. Filename and
+destination columns receive available space where applicable.
+
+Large grouped Details sections retain exact counts and distinct
+reasons, display bounded source examples and disclose the number
+of additional affected items.
+
+Destination changes refresh Resize summary counts and invalidate
+stale approval. Restoring a valid destination restores Apply only
+when the current reviewed plan is valid and ready.
+
+PDF Pages, PDF Extract and video review retain the selected
+destination across navigation and recover correctly from failed
+destination validation.
+
+Visible-row thumbnail scheduling remains bounded. Scrolling back
+to previously visited rows rebinds their thumbnail requests.
+
+Video omission warnings remain outside review tables. Shared warning
+aggregation distinguishes copied video from re-encoded video.
+
+Native acceptance on December 30, 2026 covered Resize destination
+recovery and execution, conversion review geometry and thumbnail
+scrolling, PDF Pages and PDF Extract destination recovery, and GPS
+unit preference persistence.

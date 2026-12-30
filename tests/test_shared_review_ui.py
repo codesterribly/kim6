@@ -536,3 +536,182 @@ class DestinationLifecycleEdgeCaseTests(unittest.TestCase):
             controls.submit()
             self.assertEqual(replanned, [str(alias)])
             lifecycle.close()
+
+
+class Assignment127IntegrationRegressionTests(unittest.TestCase):
+    """Focused structural regression coverage for Assignments 113–118."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_destination_lifecycle_sync_directory_clears_stale_state(self):
+        from pathlib import Path
+        from PySide6.QtWidgets import QDialog
+        from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            dir_a = root / "a"
+            dir_b = root / "b"
+            dir_a.mkdir()
+            dir_b.mkdir()
+            parent = QDialog()
+            self.addCleanup(parent.deleteLater)
+            controls = DestinationControls(str(dir_a), str(root), "Choose", parent=parent)
+            lifecycle = DestinationReviewLifecycle(
+                controls, parent,
+                invalidate=lambda: None,
+                replan=lambda _d: True,
+                unchanged=lambda: True,
+            )
+            lifecycle.dirty = True
+            lifecycle._last_failed = True
+            lifecycle.sync_directory(str(dir_b))
+            self.assertFalse(lifecycle.timer.isActive())
+            self.assertEqual(lifecycle.directory, str(dir_b))
+            self.assertFalse(lifecycle.dirty)
+            self.assertFalse(lifecycle._last_failed)
+            lifecycle.close()
+
+    def test_grouped_image_review_details_bounds_samples_and_keeps_exact_counts(self):
+        from kim_review_ui import grouped_image_review_details
+
+        records = [
+            {
+                "source": f"/tmp/src/img_{i:04d}.jpg",
+                "target": f"/tmp/out/img_{i:04d}.jpg",
+                "status": "Partial",
+                "reasons": ("Standard JPEG fallback",),
+                "warnings": ("HDR gain map omitted",),
+            }
+            for i in range(250)
+        ]
+        text = grouped_image_review_details(records, max_samples_per_group=5)
+        self.assertIn("PARTIAL (250)", text)
+        self.assertIn("Standard JPEG fallback (250)", text)
+        self.assertIn("HDR gain map omitted (250)", text)
+        self.assertIn("and 245 more", text)
+        self.assertIn("/tmp/src/img_0004.jpg", text)
+        self.assertNotIn("/tmp/src/img_0005.jpg", text)
+
+    def test_adaptive_columns_status_floor_on_qtableview(self):
+        from PySide6.QtCore import QAbstractTableModel, QModelIndex
+        from PySide6.QtWidgets import QTableView
+        from kim_review_ui import configure_image_review_table
+
+        class Model(QAbstractTableModel):
+            headers = ("Original", "Original dimensions", "Planned dimensions", "Status")
+
+            def rowCount(self, parent=QModelIndex()):
+                return 3
+
+            def columnCount(self, parent=QModelIndex()):
+                return len(self.headers)
+
+            def headerData(self, section, orientation, role=Qt.DisplayRole):
+                if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+                    return self.headers[section]
+                return None
+
+            def data(self, index, role=Qt.DisplayRole):
+                return "Blocked" if role == Qt.DisplayRole and index.column() == 3 else None
+
+        view = QTableView()
+        self.addCleanup(view.deleteLater)
+        view.setModel(Model())
+        settings_name = "Test127StatusFloorView"
+        QSettings("KIMng", settings_name).clear()
+        configure_image_review_table(view, settings_name, [360, 120, 120, 90], compact_columns=(1, 2, 3))
+        mins = view._adaptive_columns.minimum_widths()
+        blocked_w = view.horizontalHeader().fontMetrics().horizontalAdvance("Blocked")
+        self.assertGreaterEqual(mins[3], blocked_w + 16)
+        QSettings("KIMng", settings_name).clear()
+
+    def test_video_omission_warning_mixed_copy_and_reencode_does_not_promise_unchanged(self):
+        from kim_video_process import video_omission_warning
+
+        mixed = [
+            {"status": "change", "mode": "mute", "encoder": "copy", "omitted_streams": [{"codec_type": "data"}]},
+            {"status": "change", "mode": "convert", "encoder": "libx264", "omitted_streams": [{"codec_type": "data"}]},
+        ]
+        msg = video_omission_warning(mixed)
+        self.assertIn("2 videos will omit auxiliary streams", msg)
+        self.assertNotIn("Video quality will remain unchanged.", msg)
+
+        all_copy = [
+            {"status": "change", "mode": "mute", "encoder": "copy", "omitted_streams": [{"codec_type": "data"}]},
+        ]
+        msg_copy = video_omission_warning(all_copy)
+        self.assertIn("Video quality will remain unchanged.", msg_copy)
+
+    def test_read_setting_equivalence_and_fail_closed(self):
+        from pathlib import Path
+        from kim_settings_file import load_settings, read_setting
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            missing = root / "missing.conf"
+            self.assertEqual(read_setting("KIM_LOCATION_UNITS", "system", path=missing), "system")
+
+            dup = root / "dup.conf"
+            dup.write_text("KIM_SETTINGS_SCHEMA=1\nKIM_LOCATION_UNITS=imperial\nKIM_LOCATION_UNITS=invalid\n")
+            self.assertEqual(
+                read_setting("KIM_LOCATION_UNITS", "system", path=dup),
+                load_settings(dup)["KIM_LOCATION_UNITS"],
+            )
+            self.assertEqual(read_setting("KIM_LOCATION_UNITS", "system", path=dup), "imperial")
+
+            bad = root / "bad.conf"
+            bad.write_text("KIM_SETTINGS_SCHEMA=99\nKIM_LOCATION_UNITS=metric\n")
+            with self.assertRaises(ValueError):
+                read_setting("KIM_LOCATION_UNITS", "system", path=bad)
+
+            sym = root / "sym.conf"
+            sym.symlink_to(dup)
+            with self.assertRaises(OSError):
+                read_setting("KIM_LOCATION_UNITS", "system", path=sym)
+
+    def test_thumbnail_scheduler_bounds_retention_and_rebinds_on_scroll(self):
+        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QVBoxLayout
+        from kim_review_ui import InventoryThumbnailScheduler
+
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        table = QTableWidget(200, 1, parent)
+        QVBoxLayout(parent).addWidget(table)
+        for row in range(200):
+            item = QTableWidgetItem(f"img_{row:03d}.jpg")
+            item.setData(Qt.UserRole, f"img_{row:03d}.jpg")
+            table.setItem(row, 0, item)
+        parent.resize(400, 200)
+        parent.show()
+
+        scheduler = InventoryThumbnailScheduler(
+            table, parent,
+            render_fn=lambda k, _p: k,
+            apply_fn=lambda _k, _item, _v, _e: True,
+        )
+        self.addCleanup(scheduler.shutdown)
+        for row in range(200):
+            scheduler.bind_item(f"img_{row:03d}.jpg", table.item(row, 0))
+
+        scheduler.pause()
+        scheduler._paused = False
+        scheduler._timer.setInterval(60000)
+        scheduler.schedule()
+        self.assertLess(len(scheduler._items_by_key), 40)
+
+        # Scrolling to the bottom rebinds newly visible rows automatically.
+        table.scrollToBottom()
+        QApplication.processEvents()
+        scheduler.schedule()
+        self.assertIn("img_199.jpg", scheduler._items_by_key)
+        self.assertLess(len(scheduler._items_by_key), 40)
+
+        # Scrolling back to top rebinds row 0 cleanly.
+        table.scrollToTop()
+        QApplication.processEvents()
+        scheduler.schedule()
+        self.assertIn("img_000.jpg", scheduler._items_by_key)
+        self.assertLess(len(scheduler._items_by_key), 40)

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QMessageBox, QWidget, QVBoxLayout,
 from kim_location import (COORDINATE_CATEGORIES, coordinate_category, leaves,
                           optional_gps, optional_gps_record, summarize, number, coordinate,
                           privacy_classification, same_position, FORMATS, metadata_value)
-from kim_settings_file import (config_path, load_settings, save_settings,
+from kim_settings_file import (config_path, read_setting, save_settings,
                                system_location_units as system_units, location_unit_choices,
                                location_unit_selection)
 
@@ -23,7 +23,7 @@ FEET_PER_METRE = Decimal('1') / Decimal('0.3048')
 
 
 def unit_preference():
-    stored = load_settings(config_path())['KIM_LOCATION_UNITS']
+    stored = read_setting('KIM_LOCATION_UNITS', 'system')
     selected = location_unit_selection(stored)
     if selected != stored:
         try: persist_units(selected)

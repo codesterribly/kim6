@@ -36,7 +36,11 @@ from kim_pdf_pages import (
 )
 from kim_pdf_pages import pdf_display_destination
 from kim_pdf_pages import add_pdf_visual_preview, PDFThumbnailCache
-from kim_review_ui import ReviewPreviewTask, InventoryThumbnailScheduler
+from kim_review_ui import (
+    DestinationReviewLifecycle,
+    ReviewPreviewTask,
+    InventoryThumbnailScheduler,
+)
 from PySide6.QtCore import QTimer, QSize
 from PySide6.QtGui import QIcon, QPixmap
 
@@ -683,15 +687,15 @@ class ExtractDialog(QDialog):
             self.destination_controls(layout, review=True)
         )
 
-        self.review_destination_controls.edited.connect(
-            lambda: self.primary.setEnabled(False)
-            if self.stack.currentIndex() == 1 else None
-        )
-        self.review_destination_controls.submitted.connect(
-            self.submit_review_destination
+        self.review_lifecycle = DestinationReviewLifecycle(
+            self.review_destination_controls,
+            self,
+            invalidate=self.invalidate_review_destination,
+            replan=self.submit_review_destination,
+            unchanged=self.restore_review_destination,
         )
         self.review_destination.editingFinished.connect(
-            self.review_destination_controls.submit
+            self.review_lifecycle.submit
         )
 
         self.stack.addWidget(widget)
@@ -777,6 +781,9 @@ class ExtractDialog(QDialog):
         entries = tuple(self.entries)
         sources = tuple(self.sources)
         self.review_destination_controls.set_current(signature[-1])
+        lifecycle = getattr(self, "review_lifecycle", None)
+        if lifecycle is not None:
+            lifecycle.sync_directory(signature[-1])
 
         def operation():
             from kim_process import checkpoint
@@ -931,15 +938,35 @@ class ExtractDialog(QDialog):
             self.table.selectRow(0)
             self.update_details(0)
 
+    def invalidate_review_destination(self):
+        if self.stack.currentIndex() == 1:
+            self.primary.setEnabled(False)
+
+    def restore_review_destination(self):
+        if self.stack.currentIndex() != 1:
+            return False
+
+        if (
+            self.signature is not None
+            and self.settings_signature() == self.signature
+            and bool(self.plan)
+        ):
+            self.primary.setEnabled(True)
+            return True
+
+        self.populate_review()
+        return None
+
     def submit_review_destination(self, directory):
         if self.stack.currentIndex() != 1:
-            return
+            return False
 
         if directory.strip() == self.destination.text().strip():
-            return
+            return self.restore_review_destination()
 
         self.settings_destination_controls.set_current(directory)
         self.populate_review()
+        return None
 
     def validate_approved_plan(self):
         if (

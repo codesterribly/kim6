@@ -552,7 +552,8 @@ def qt_classes():
 
                 configure_review_columns(
                     self.table, settings_name, defaults,
-                    adaptive=True
+                    adaptive=True,
+                    compact_columns=(3, 4),
                 )
 
                 self._review_column_operation = operation
@@ -561,21 +562,6 @@ def qt_classes():
                 2, operation != 'strip'
             )
             self.table.verticalHeader().hide()
-
-            header = self.table.horizontalHeader()
-
-            header.setSectionResizeMode(
-                0, QHeaderView.Stretch
-            )
-            header.setSectionResizeMode(
-                1, QHeaderView.Stretch
-            )
-            header.setSectionResizeMode(
-                3, QHeaderView.ResizeToContents
-            )
-            header.setSectionResizeMode(
-                4, QHeaderView.ResizeToContents
-            )
 
 
         def begin_progressive_inspection(
@@ -1123,7 +1109,7 @@ def qt_classes():
                     'Field or category',
                     'Current value',
                     'Proposed change',
-                    'Status' if operation == 'date' else 'Status / warnings',
+                    'Status',
                 )
 
             self.table.setColumnCount(len(headings))
@@ -1152,81 +1138,28 @@ def qt_classes():
                 )
             )
 
-            header = self.table.horizontalHeader()
-            header.setStretchLastSection(False)
-            header.setMinimumSectionSize(72)
-            header.setResizeContentsPrecision(40)
-
-            # Give filenames the remaining space while allowing
-            # users to resize the substantive review columns.
-            for column in range(len(headings)):
-                header.setSectionResizeMode(
-                    column, QHeaderView.Interactive
-                )
-
-            header.setSectionResizeMode(
-                0, QHeaderView.Stretch
-            )
-
-            if operation == 'rename':
-                self.table.setColumnWidth(1, 190)
-                self.table.setColumnWidth(2, 175)
-            elif operation == 'convert':
-                self.table.setColumnWidth(1, 230)
-                self.table.setColumnWidth(2, 200)
-                self.table.setColumnWidth(3, 95)
-            elif operation == 'strip':
-                self.table.setColumnWidth(1, 240)
-                self.table.setColumnWidth(2, 190)
-                self.table.setColumnWidth(3, 170)
-            elif operation == 'copyright':
-                self.table.setColumnWidth(0, 245)
-                self.table.setColumnWidth(1, 280)
-                self.table.setColumnWidth(2, 100)
-                self.table.setColumnWidth(3, 100)
-                self.table.setColumnWidth(4, 75)
-                for column in range(5):
-                    header.setSectionResizeMode(
-                        column, QHeaderView.Interactive
-                    )
-                header.setStretchLastSection(False)
-            else:
-                self.table.setColumnWidth(1, 150)
-                self.table.setColumnWidth(2, 190)
-                self.table.setColumnWidth(3, 230)
-
-            if operation != 'copyright':
-                header.setSectionResizeMode(
-                    len(headings) - 1,
-                    QHeaderView.ResizeToContents
-                )
-
             ordinary_column_names = {
-                'rename': 'RenameReviewV2',
-                'date': 'DateReviewV2',
-                'strip': 'StripReviewV3',
+                'rename': ('RenameReviewV2', [280, 190, 175, 90], (3,)),
+                'date': ('DateReviewV2', [280, 150, 190, 230, 90], (4,)),
+                'strip': ('StripReviewV3', [280, 240, 190, 170, 90], (4,)),
+                'copyright': ('CopyrightReviewV1', [260, 240, 110, 110, 90], (4,)),
+                'convert': ('ConvertReview', [280, 230, 200, 95, 90], (3, 4)),
             }
 
-            ordinary_column_name = ordinary_column_names.get(
-                operation
-            )
+            ordinary_spec = ordinary_column_names.get(operation)
 
-            if ordinary_column_name:
+            if ordinary_spec:
                 from kim_review_ui import (
                     configure_image_review_table,
                 )
 
-                default_widths = [
-                    280 if column == 0
-                    else max(90, self.table.columnWidth(column))
-                    for column in range(len(headings))
-                ]
+                settings_name, default_widths, compact_cols = ordinary_spec
 
                 configure_image_review_table(
                     self.table,
-                    ordinary_column_name,
+                    settings_name,
                     default_widths,
-                    compact_columns=(len(headings) - 1,),
+                    compact_columns=compact_cols,
                 )
 
             row = 0
@@ -1504,22 +1437,9 @@ def qt_classes():
 
                 self.layout().setSpacing(6)
 
-                header = self.table.horizontalHeader()
-                header.setSectionResizeMode(QHeaderView.Interactive)
-
-                if self.table.columnCount() == 5:
-                    available = max(
-                        600,
-                        self.table.viewport().width(),
-                    )
-
-                    for column, fraction in enumerate(
-                        (0.32, 0.30, 0.19, 0.12, 0.07)
-                    ):
-                        header.resizeSection(
-                            column,
-                            max(64, int(available * fraction)),
-                        )
+                adaptive = getattr(self.table, '_adaptive_columns', None)
+                if adaptive is not None:
+                    adaptive.fit()
 
             if operation in ('strip', 'convert'):
                 self.resume_thumbnails()
@@ -2124,6 +2044,7 @@ def qt_classes():
                 'rename': 'RenameReviewV2',
                 'date': 'DateReviewV2',
                 'strip': 'StripReviewV3',
+                'copyright': 'CopyrightReviewV1',
             }
 
             ordinary_settings_name = ordinary_review_names.get(

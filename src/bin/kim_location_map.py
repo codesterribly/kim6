@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
     QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QToolButton, QVBoxLayout, QWidget, QSizePolicy)
 from kim_location import coordinate
 from kim_location_ui import distance, position_text
-from kim_settings_file import config_path, load_settings, save_settings
+from kim_settings_file import config_path, read_setting, save_settings
 
 try:
     from PySide6.QtNetwork import QNetworkAccessManager, QNetworkDiskCache, QNetworkRequest, QNetworkReply, QSslSocket
@@ -160,7 +160,7 @@ class TileStore(QObject):
     def __init__(self, parent, persistent=True):
         super().__init__(parent)
         self.persistent = persistent
-        self.enabled = load_settings(config_path())['KIM_LOCATION_ONLINE_MAPS'] == 'yes'
+        self.enabled = read_setting('KIM_LOCATION_ONLINE_MAPS', 'no') == 'yes'
         self.stored_enabled = self.enabled
         self.tiles = OrderedDict(); self.active = {}; self.failed = {}; self.diagnostics = OrderedDict(); self.painted = set()
         self.views = weakref.WeakKeyDictionary()
@@ -223,7 +223,7 @@ class TileStore(QObject):
         self.apply_enabled(enabled)
 
     def reload_preference(self):
-        try: enabled = load_settings(config_path())['KIM_LOCATION_ONLINE_MAPS'] == 'yes'
+        try: enabled = read_setting('KIM_LOCATION_ONLINE_MAPS', 'no') == 'yes'
         except (OSError, ValueError) as exc:
             debug_map('settings-read-error', exception=repr(exc)); return
         if enabled != self.stored_enabled:

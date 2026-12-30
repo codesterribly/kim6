@@ -81,6 +81,22 @@ def affix_position(value):
     return "prefix" if value == "prefix" else "suffix"
 
 
+def read_setting(key, default=None, *, path=None):
+    """Read and validate one persisted setting without validating unrelated keys."""
+    if path is None:
+        path = config_path()
+    entries = read_settings(path)
+    settings_schema(entries)
+    value = default
+    for entry_key, entry_value in entries:
+        if entry_key != key:
+            continue
+        normalized = validated_setting(key, entry_value)
+        if normalized is not None:
+            value = normalized
+    return value
+
+
 def read_setting_values(defaults, *, env=None, path=None, normalize=None):
     """Read recognized literal Settings with optional consumer validation."""
     from pathlib import Path

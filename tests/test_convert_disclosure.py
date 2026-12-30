@@ -66,9 +66,15 @@ class ConvertDisclosureTests(unittest.TestCase):
         self.assertIn('lossy WebP quality 85', warnings[-1])
         self.assertTrue(any('Ultra HDR gain map' in warning for warning in warnings))
         approve = preview.convert_approval_plan(revised)
+        from kim_destination import logical_absolute
+        # Independently establish expected target from the fixture path.
+        expected_target = str(self.source.with_suffix('.webp'))
         request = dict(
             operation='convert', policy='create', config=revised['config'],
             sources=[str(self.source)], destination='',
+            reviewed_targets={
+                logical_absolute(str(self.source)): expected_target,
+            },
         )
         with self.assertRaises(ValueError):
             encoding.execute_reviewed_image_batch(

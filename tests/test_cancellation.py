@@ -62,11 +62,20 @@ class CancellationTests(unittest.TestCase):
             finished_items.append(args)
 
         if action == 'compress':
+            from kim_destination import logical_absolute
+            from kim_plan_validation import approved_targets_digest
             plan = kp.build_compression_plan(
                 'create', '', 'compressed', 'suffix', ['75', '75', '75', '6', 'None', 'false'], [str(a), str(b)]
             )
+            plan['approved_targets_digest'] = approved_targets_digest(plan)
+            # Independently establish expected targets from explicit fixture paths.
+            expected_targets = {
+                logical_absolute(str(a)): str(target_a),
+                logical_absolute(str(b)): str(target_b),
+            }
             batch = kcc.execute_compression(
                 plan, cancelled=is_cancelled, on_item_done=on_finished, progress=progress,
+                expected_targets=expected_targets,
             )
             stopped = batch.stopped
             ok_count = batch.ok
@@ -106,6 +115,12 @@ class CancellationTests(unittest.TestCase):
                 'config': config,
                 'destination': '',
             }
+            if action == 'convert':
+                from kim_destination import logical_absolute
+                expected_request['reviewed_targets'] = {
+                    logical_absolute(str(a)): str(target_a),
+                    logical_absolute(str(b)): str(target_b),
+                }
             outcome = kie.execute_reviewed_image_batch(
                 plan,
                 expected_request=expected_request,

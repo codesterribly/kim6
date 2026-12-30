@@ -70,13 +70,29 @@ class PublicationTests(unittest.TestCase):
             publish_reviewed_derivative(entry, stage)
 
     def convert(self):
+        from kim_destination import logical_absolute
         files = [str(self.source)]
         request = kim_convert.parse_convert_args(['--format', 'jpg', '--', *files])
         config = kim_convert._build_convert_config('jpg', request)
         plan = preview.build_plan('convert', 'create', files, config, [str(self.target)])
         approved = preview.convert_approval_plan(plan)
-        expected = dict(operation='convert', policy='create', sources=files,
-                        config=config, destination='')
+        # Independently establish the expected target from the fixture path
+        # and collision state — never derive it from plan['entries'].
+        expected_target = (
+            self.root / 'photo_1.jpg'
+            if self.target.exists()
+            else self.target
+        )
+        expected = dict(
+            operation='convert',
+            policy='create',
+            sources=files,
+            config=config,
+            destination='',
+            reviewed_targets={
+                logical_absolute(str(self.source)): str(expected_target),
+            },
+        )
         return encoding.execute_reviewed_image_batch(approved, expected_request=expected)
 
     def test_conversion_allocates_distinct_valid_output(self):

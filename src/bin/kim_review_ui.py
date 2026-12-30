@@ -832,6 +832,13 @@ class DestinationReviewLifecycle:
             self.dirty = False
             self._last_failed = False
 
+    def sync_directory(self, directory):
+        """Synchronize tracked destination after external/navigation updates."""
+        self.timer.stop()
+        self.directory = directory
+        self.dirty = False
+        self._last_failed = False
+
     def close(self, *_):
         if self.closed:
             return
@@ -1176,8 +1183,9 @@ class AdaptiveReviewColumns(QObject):
             if column in self.compact_columns and hasattr(self.table, 'item'):
                 cell_metrics = self.table.fontMetrics()
                 seen_texts = set()
+                sample_limit = min(self.table.rowCount(), 256)
 
-                for row in range(self.table.rowCount()):
+                for row in range(sample_limit):
                     cell = self.table.item(row, column)
                     if cell is None:
                         continue
@@ -1202,7 +1210,7 @@ class AdaptiveReviewColumns(QObject):
                     + padding,
                 )
 
-            elif text == 'Status':
+            if text == 'Status':
                 width = max(
                     width,
                     metrics.horizontalAdvance('Blocked')
@@ -2348,6 +2356,9 @@ def visible_inventory_rows(
     return tuple(result)
 
 
+from collections import deque
+
+
 class InventoryThumbnailScheduler:
     """Shared bounded visible-row thumbnail scheduler backed by ReviewPreviewTask.
 
@@ -2404,7 +2415,7 @@ class InventoryThumbnailScheduler:
         self._generation = 0
         self._loaded = set()
         self._items_by_key = {}
-        self._pending = []
+        self._pending = deque()
         self._active_task = None
         self._active_key = None
         self._retiring_tasks = set()
@@ -2500,7 +2511,7 @@ class InventoryThumbnailScheduler:
 
         targets = set(keys)
         self._loaded.difference_update(targets)
-        self._pending = [k for k in self._pending if k not in targets]
+        self._pending = deque(k for k in self._pending if k not in targets)
         if self._active_task is not None and self._active_key in targets:
             self._retire_active()
 
@@ -2624,16 +2635,16 @@ class InventoryThumbnailScheduler:
             seen.add(key)
             candidates.append(key)
 
-        if self.extra_keys_fn is not None:
-            # Avoid retaining references to every table row that
-            # has ever been encountered.
-            self._items_by_key = {
-                key: item
-                for key, item in self._items_by_key.items()
-                if key in seen or key == self._active_key
-            }
+        # Avoid retaining references to every table row that has ever been
+        # encountered or bound on large inventories. Visible rows are rebound
+        # automatically by _consider_row() when scrolled back into view.
+        self._items_by_key = {
+            key: item
+            for key, item in self._items_by_key.items()
+            if key in seen or key == self._active_key
+        }
 
-        self._pending = candidates
+        self._pending = deque(candidates)
         if self._pending and self._active_task is None and not self._retiring_tasks:
             self._timer.start(self.interval_ms)
 
@@ -2647,7 +2658,7 @@ class InventoryThumbnailScheduler:
             return
 
         while self._pending:
-            key = self._pending.pop(0)
+            key = self._pending.popleft()
             if key in self._loaded:
                 continue
             item = self._resolve_item(key)
@@ -2721,9 +2732,10 @@ class InventoryThumbnailScheduler:
             return
 
 
-def grouped_image_review_details(records):
+def grouped_image_review_details(records, *, max_samples_per_group=100):
     """Group review reasons and warnings without altering plans."""
     from collections import defaultdict
+    from kim_translation import trn
 
     groups = defaultdict(list)
     warnings = defaultdict(list)
@@ -2764,13 +2776,27 @@ def grouped_image_review_details(records):
                     + f" ({len(members):,})"
                 )
 
-            for record in members:
+            shown = (
+                members[:max_samples_per_group]
+                if max_samples_per_group is not None
+                else members
+            )
+            for record in shown:
                 lines.append("    " + record["source"])
 
                 if record.get("target"):
                     lines.append(
                         "      Output: " + record["target"]
                     )
+            remaining = len(members) - len(shown)
+            if remaining > 0:
+                lines.append(
+                    trn(
+                        "    … and {count:,} more",
+                        "    … and {count:,} more",
+                        remaining,
+                    ).format(count=remaining)
+                )
 
         sections.append("\n".join(lines))
 
@@ -2783,10 +2809,24 @@ def grouped_image_review_details(records):
                 + f" ({len(sources):,})"
             )
 
+            shown = (
+                sources[:max_samples_per_group]
+                if max_samples_per_group is not None
+                else sources
+            )
             lines.extend(
                 "    " + source
-                for source in sources
+                for source in shown
             )
+            remaining = len(sources) - len(shown)
+            if remaining > 0:
+                lines.append(
+                    trn(
+                        "    … and {count:,} more",
+                        "    … and {count:,} more",
+                        remaining,
+                    ).format(count=remaining)
+                )
 
         sections.append("\n".join(lines))
 

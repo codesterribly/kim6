@@ -1310,10 +1310,18 @@ def _load_qt_classes():
 
             self.preview_ready = False
 
+            self._last_destination_text = (
+                self.destination_controls.entry.text()
+            )
+            self._destination_valid = False
+
             def update_destination(*_):
+                self._last_destination_text = (
+                    self.destination_controls.entry.text()
+                )
                 try:
                     directory = validate_shared_directory(
-                        self.destination_controls.entry.text(),
+                        self._last_destination_text,
                         preserve_alias=True,
                     )
                     self.refresh_filename(directory)
@@ -1325,6 +1333,7 @@ def _load_qt_classes():
                     self.destination_error.show()
                     valid = False
 
+                self._destination_valid = valid
                 self.review_button.setEnabled(
                     self.preview_ready and valid
                 )
@@ -1332,6 +1341,11 @@ def _load_qt_classes():
             def destination_submitted(directory):
                 self.destination_controls.set_current(directory)
                 update_destination()
+
+            def destination_editing_finished():
+                current = self.destination_controls.entry.text()
+                if current != self._last_destination_text or not self._destination_valid:
+                    self.destination_controls.submit()
 
             def preview_changed(ready):
                 self.preview_ready = ready
@@ -1355,7 +1369,7 @@ def _load_qt_classes():
                 destination_submitted
             )
             self.destination_controls.entry.editingFinished.connect(
-                self.destination_controls.submit
+                destination_editing_finished
             )
 
             buttons = QDialogButtonBox(

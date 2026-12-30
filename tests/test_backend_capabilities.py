@@ -300,13 +300,14 @@ class BackendCapabilityTests(unittest.TestCase):
 
     def test_module_owned_cache_init_and_no_dict_equality(self):
         # Module-owned caches exist immediately upon fresh import without lazy race,
-        # and kim_image_encoding stays standalone (no top-level kim_process import).
+        # kim_image_encoding remains headless (no PySide6 import), and caches do
+        # not compare equal to plain dicts.
         res = subprocess.run(
             [
                 sys.executable,
                 "-c",
                 "import sys, kim_image_encoding as e; "
-                "assert 'kim_process' not in sys.modules; "
+                "assert not any(m == 'PySide6' or m.startswith('PySide6.') for m in sys.modules); "
                 "assert not hasattr(e, '_magick_caches'); "
                 "import kim_process as p; "
                 "assert isinstance(p._MAGICK_FORMAT_CACHE, p.SingleFlightCapabilityCache); "

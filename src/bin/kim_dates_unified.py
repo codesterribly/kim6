@@ -1531,32 +1531,22 @@ class SetDatesDialog(QDialog):
             'Publication',
         ])
 
-        table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
-        )
-        table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
-        )
-        table.setAlternatingRowColors(True)
-        table.setWordWrap(False)
-
-        table.verticalHeader().setVisible(False)
-        table.setHorizontalScrollMode(
-            QAbstractItemView.ScrollPerPixel
+        from kim_review_ui import (
+            configure_image_review_table,
+            save_review_columns,
         )
 
-        header = table.horizontalHeader()
-        header.setStretchLastSection(False)
-
-        for column in range(6):
-            header.setSectionResizeMode(
-                column, QHeaderView.Stretch if column == 4 else QHeaderView.Interactive
+        configure_image_review_table(
+            table,
+            'UnifiedDateReviewColumnsV1',
+            [220, 200, 200, 240, 260, 125],
+            compact_columns=(5,),
+        )
+        review.finished.connect(
+            lambda _: save_review_columns(
+                table, 'UnifiedDateReviewColumnsV1'
             )
-
-        for column, width in enumerate(
-            (190, 210, 210, 245, 255, 125)
-        ):
-            table.setColumnWidth(column, width)
+        )
 
         for index, values in enumerate(displayed_rows):
             for column, value in enumerate(values):

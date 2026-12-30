@@ -8167,3 +8167,10 @@ msgstr[1] ""
 #: src/bin/kim_video_process.py
 msgid "Video quality will remain unchanged."
 msgstr ""
+
+#: src/bin/kim_review_ui.py:2794
+#, python-brace-format
+msgid "    … and {count:,} more"
+msgid_plural "    … and {count:,} more"
+msgstr[0] ""
+msgstr[1] ""

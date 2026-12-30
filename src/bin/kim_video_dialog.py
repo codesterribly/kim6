@@ -111,7 +111,7 @@ def frame_review(records, destination, contact_config=None, *,
     header.setSectionResizeMode(4, QHeaderView.Stretch)
 
     if show_destination:
-        table.setColumnWidth(5, 160)
+        header.setSectionResizeMode(5, QHeaderView.Stretch)
 
     for row, record in enumerate(records):
         source, when, size, fmt, target, status, detail, _ = record
@@ -363,6 +363,8 @@ def frame_review(records, destination, contact_config=None, *,
     def replan_destination(directory):
         if directory != destination:
             request_change("destination", directory)
+            return None
+        return restore_destination()
 
     destination_lifecycle = DestinationReviewLifecycle(
         destination_controls,

@@ -1103,20 +1103,9 @@ def video_settings(
             summary = " | ".join(counts)
             from kim_video_process import video_omission_warning
 
-            affected = [
-                item for item in planned
-                if item.get("status") == "change" and item.get("omitted_streams")
-            ]
-            if affected:
-                copied = all(
-                    item.get("mode") == "mute" and item.get("encoder") == "copy"
-                    for item in affected
-                )
-                omission_note = video_omission_warning(
-                    planned, video_copied=copied
-                )
-                if omission_note:
-                    summary += "\n" + omission_note
+            omission_note = video_omission_warning(planned)
+            if omission_note:
+                summary += "\n" + omission_note
             feedback.setText(summary)
 
         review.setEnabled(
@@ -1348,17 +1337,7 @@ def video_review(
 
     from kim_video_process import video_omission_warning
 
-    affected_omissions = [
-        entry for entry in entries
-        if entry.get("status") == "change" and entry.get("omitted_streams")
-    ]
-    copied_omissions = bool(affected_omissions) and all(
-        entry.get("mode") == "mute" and entry.get("encoder") == "copy"
-        for entry in affected_omissions
-    )
-    omission_warning_text = video_omission_warning(
-        entries, video_copied=copied_omissions
-    )
+    omission_warning_text = video_omission_warning(entries)
     warning_banner = QLabel(omission_warning_text)
     warning_banner.setWordWrap(True)
     warning_banner.setTextFormat(Qt.PlainText)

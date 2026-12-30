@@ -21,6 +21,7 @@ from kim_review_ui import (
     DestinationControls,
     DestinationReviewLifecycle,
     configure_image_review_table,
+    save_review_columns,
 )
 from kim_destination import (
     has_path_control_chars,
@@ -1279,6 +1280,9 @@ class PDFPagesDialog(QDialog):
         self.visual_preview.clear()
         current = self.destination_entry.text().strip()
         self.review_destination_controls.set_current(current)
+        lifecycle = getattr(self, "review_lifecycle", None)
+        if lifecycle is not None:
+            lifecycle.sync_directory(current)
 
         try:
             plan = self.create_plan()
@@ -1609,38 +1613,14 @@ class PDFBlockedSelectionDialog(QDialog):
             "Input", "Pages", "Output",
             "Destination", "Action", "Status"
         ])
-        self.table.setEditTriggers(
-            QAbstractItemView.NoEditTriggers
+        configure_pdf_review_table(
+            self.table, "PDFBlockedReviewColumns"
         )
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectRows
-        )
-        self.table.setSelectionMode(
-            QAbstractItemView.SingleSelection
-        )
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().hide()
-
-        header = self.table.horizontalHeader()
-        header.setStretchLastSection(False)
-
-        for index in range(6):
-            header.setSectionResizeMode(
-                index, QHeaderView.Interactive
+        self.finished.connect(
+            lambda _: save_review_columns(
+                self.table, "PDFBlockedReviewColumns"
             )
-
-        header.setSectionResizeMode(
-            0, QHeaderView.Stretch
         )
-        header.setSectionResizeMode(
-            2, QHeaderView.Stretch
-        )
-
-        self.table.setColumnWidth(1, 75)
-        self.table.setColumnWidth(3, 170)
-        self.table.setColumnWidth(4, 115)
-        self.table.setColumnWidth(5, 100)
 
         operation = (
             "Extract images"

@@ -134,13 +134,12 @@ def _preferred_units(presentation=None):
         return presentation.units
 
     from kim_settings_file import (
-        config_path,
-        load_settings,
+        read_setting,
         system_location_units,
     )
 
     try:
-        value = load_settings(config_path()).get("KIM_LOCATION_UNITS", "system")
+        value = read_setting("KIM_LOCATION_UNITS", "system")
     except (OSError, ValueError, KeyError):
         value = "system"
 

@@ -51,8 +51,10 @@ does not authorize implementation, commits or pushes.
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01: Shared review lifecycle
-- Consolidate remaining demonstrated review duplication, including
-  warning grouping, incremental eligibility counts and navigation.
+- Investigate remaining measured review duplication and incremental
+  eligibility accounting beyond the consolidated summary passes.
+- Qualify remaining review navigation and destination lifecycle
+  consumers where demonstrated defects remain.
 - Preserve specialized previews, operation-specific validation
   and exact approved publication.
 
@@ -72,13 +74,16 @@ does not authorize implementation, commits or pushes.
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
   destination pickers.
+- Measure and evaluate direct model sorting for the 10,000-row
+  `TableModel` / `InventoryProxy` sorting bottleneck (`~810 ms`
+  baseline due to PySide6 C++→Python virtual-method dispatch).
 - Investigate additional inventory or processing bottlenecks only
   where measured evidence establishes a need.
 
 ## 4. UI and accessibility
 
-- Shared review: Consistent status, warning grouping, destination controls,
-  keyboard navigation and responsive geometry.
+- Shared review: Qualify remaining status presentation, warning
+  accessibility, keyboard navigation and responsive geometry gaps.
 - Accessibility: Qualify accessible names, focus order, scaling,
   keyboard-only operation and screen-reader descriptions.
 - Geographic publishing: Complete outstanding cross-publication visual

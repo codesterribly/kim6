@@ -5042,6 +5042,7 @@ def resize_output_review(
                 cell.setToolTip("\n".join(old_lines))
 
 
+        refresh_summary()
         details.setPlainText(grouped_resize_details(displayed_records))
 
         table._adaptive_columns.fit()
@@ -5087,9 +5088,53 @@ def resize_output_review(
             f"{len(completed_rows)} of {len(records)}"
         )
 
+    def refresh_summary():
+        nonlocal ready, partial, skipped, blocked
+        ready = 0
+        skipped = 0
+        partial = 0
+        standard_jpeg_count = 0
+        signed_count = 0
+
+        for source, _, status, _ in displayed_records:
+            if status == "Ready":
+                ready += 1
+            elif status == "Skipped":
+                skipped += 1
+            elif status == PARTIAL:
+                partial += 1
+                auth = reviewed_hdr_authorizations.get(
+                    logical_absolute(source), {}
+                )
+                if auth.get("mode") == "primary-jpeg":
+                    standard_jpeg_count += 1
+                if auth.get("c2pa_removed"):
+                    signed_count += 1
+
+        blocked = len(displayed_records) - ready - partial - skipped
+        text = resize_status_summary(ready, skipped, blocked, partial=partial)
+
+        if standard_jpeg_count:
+            text += (
+                "\n"
+                + f"{standard_jpeg_count} image(s) will be saved "
+                  "as standard JPEGs without unsupported HDR gain "
+                  "maps or Motion Photo content. "
+                  "Original files are unchanged."
+            )
+
+        if signed_count:
+            text += (
+                "\n"
+                + f"C2PA Content Credentials will be removed "
+                  f"from {signed_count} new image(s). "
+                  "Original files are unchanged."
+            )
+
+        summary.setText(text)
+
     def preparation_finished():
         nonlocal inspection_complete
-        nonlocal ready, partial, skipped, blocked
 
         if inspection_closing:
             return
@@ -5155,59 +5200,7 @@ def resize_output_review(
         finally:
             table.setUpdatesEnabled(True)
 
-        ready = sum(
-            record[2] == "Ready"
-            for record in displayed_records
-        )
-
-        skipped = sum(
-            record[2] == "Skipped"
-            for record in displayed_records
-        )
-
-        partial = sum(record[2] == PARTIAL for record in displayed_records)
-        blocked = len(displayed_records) - ready - partial - skipped
-
-        summary.setText(
-            resize_status_summary(ready, skipped, blocked, partial=partial)
-        )
-
-        standard_jpeg_count = sum(
-            reviewed_hdr_authorizations.get(
-                logical_absolute(source), {}
-            ).get("mode") == "primary-jpeg"
-            for source, _, status, _ in displayed_records
-            if status == PARTIAL
-        )
-
-        if standard_jpeg_count:
-            summary.setText(
-                summary.text()
-                + "\n"
-                + f"{standard_jpeg_count} image(s) will be saved "
-                  "as standard JPEGs without unsupported HDR gain "
-                  "maps or Motion Photo content. "
-                  "Original files are unchanged."
-            )
-
-        signed_count = sum(
-            bool(
-                reviewed_hdr_authorizations.get(
-                    logical_absolute(source), {}
-                ).get("c2pa_removed")
-            )
-            for source, _, status, _ in displayed_records
-            if status == PARTIAL
-        )
-
-        if signed_count:
-            summary.setText(
-                summary.text()
-                + "\n"
-                + f"C2PA Content Credentials will be removed "
-                  f"from {signed_count} new image(s). "
-                  "Original files are unchanged."
-            )
+        refresh_summary()
 
 
 

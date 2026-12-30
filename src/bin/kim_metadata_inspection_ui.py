@@ -1229,7 +1229,7 @@ class OverviewPresentation:
             return []
         if label == 'GPS altitude':
             from kim_location_ui import height, preferred_units
-            from kim_settings_file import load_settings, config_path
+            from kim_settings_file import read_setting
             match = re.match(r'^\s*([-+]?\d+(?:\.\d+)?)\s*(?:m(?:eters)?(?:\s|$)|$)', str(selected))
             if match:
                 metres = float(match.group(1))
@@ -1239,7 +1239,7 @@ class OverviewPresentation:
                 reference = str(references[0].value).casefold() if references else ''
                 if reference in ('1', '3', 'below sea level') or 'below sea level' in str(selected).casefold():
                     metres = -abs(metres)
-                return [height(metres, preferred_units(load_settings(config_path())['KIM_LOCATION_UNITS']))]
+                return [height(metres, preferred_units(read_setting('KIM_LOCATION_UNITS', 'system')))]
         return [_format_camera_value(label, selected) if selected not in ('', [], {}) else tr('Explicitly empty')]
 
 
