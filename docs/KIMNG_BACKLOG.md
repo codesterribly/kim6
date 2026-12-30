@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 29, 2026
+Last reconciled: December 30, 2026
 
 ## Scope
 
@@ -12,20 +12,21 @@ does not authorize implementation, commits or pushes.
 
 ## 1. Camera and preservation qualification
 
-- **C07**: Qualify representative DJI Osmo Action 6 D-Log M footage,
-  10-bit color handling and remaining proprietary telemetry.
+- **C07**: Qualify genuine DJI Osmo Action 6 D-Log M footage.
+  Faithful remuxing of DJI telemetry and timecode remains blocked by
+  backend capability.
 - **C07-GPS**: Qualify coarse-coordinate Reduce using capture-native
-  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes. Resolve the
-  MakerNote preservation blocker for GPS Remove without weakening
-  fail-closed behavior.
-- **C08**: Qualify Samsung signed Content Credentials policy and exact
-  GPS rational representation preservation.
-- **C09**: Qualify remaining Rotate, Flip, Flop, custom-angle Rotate and
-  Crop cases for dependent-thumbnail MPF containers.
-- **PRES02**: Complete demonstrated gaps in preservation classification,
-  warning binding and completion reporting for compatible workflows.
+  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes.
+- **C08**: Qualify genuine Samsung signed Content Credentials media
+  when a suitable fixture and supported verifier are available.
+- **C09**: Qualify unsupported dependent-thumbnail MPF layouts and
+  non-orthogonal transformations if compatible fixtures and a
+  preservation contract become available.
+- **PRES02**: Decide whether informational MPF disclosures should
+  affect the shared preservation classification.
 - **VIDEO-PRESERVATION**: Qualify remaining HDR mastering metadata and
-  container-specific chroma-location behavior using representative media.
+  container-specific chroma-location behavior with genuine camera HDR
+  media. Track AV1 mastering-display precision separately.
 
 ## 2. Execution and acceptance
 
@@ -37,16 +38,15 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-- Repair the historical Album two-by-two landscape layout and
-  Print preset interactive test timeouts.
-- Diagnose the remaining historical Recipe runner and legacy
-  Resize test-driver failures, and PAM conversion cancellation
-  regression in the test suite.
-- Extend bounded interactive acceptance automation beyond Rotate
-  Apply/Cancel and Image Health scanning to remaining derivative
-  and Creation workflows.
-- Complete native execution tracing qualification across
-  representative workflows.
+- Replace stale DJI GPS Reduce test expectations and unsafe direct
+  access to original camera fixtures. Preserve invalid-fix rejection
+  and use disposable copies obtained through protected inspection.
+- Qualify remaining legacy interactive publication drivers with bounded
+  cancellation and teardown.
+- Extend bounded interactive acceptance beyond the covered core paths,
+  including destination recovery, source changes and late collisions.
+- Confirm Resize and Rotate review-actionable milestones and Metadata
+  Browser first-preview milestones in a native Wayland session.
 
 ## 3. Shared architecture and infrastructure
 

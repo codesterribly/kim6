@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-30 01:15+0000\n"
+"POT-Creation-Date: 2026-12-30 02:59+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -8138,4 +8138,32 @@ msgstr ""
 #: src/bin/kim_metadata_editor.py:2004
 #, python-brace-format
 msgid "{with_values}; {without_values} will be left unchanged. Destination permissions remain explicit."
+msgstr ""
+
+#: src/bin/kim_video_process.py
+msgid "Warning: {count} auxiliary data stream will be omitted. Video quality will remain unchanged."
+msgid_plural "Warning: {count} auxiliary data streams will be omitted. Video quality will remain unchanged."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py
+msgid "Warning: {count} auxiliary stream will be omitted."
+msgid_plural "Warning: {count} auxiliary streams will be omitted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py
+msgid "Warning: {count} video will omit auxiliary streams"
+msgid_plural "Warning: {count} videos will omit auxiliary streams"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py
+msgid "({total} stream total)."
+msgid_plural "({total} streams total)."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py
+msgid "Video quality will remain unchanged."
 msgstr ""

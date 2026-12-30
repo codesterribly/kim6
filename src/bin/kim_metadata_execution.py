@@ -1038,15 +1038,24 @@ def validate_iptc_encoding(snapshot, edits):
 
 def qualified_dji_gps_padding_warning(warnings, verification):
     """Accept the DJI padding advisory only for verified GPS edits."""
-    if (
-        not warnings
-        or any(w != "[minor] Unknown APP8 'PADDING' segment" for w in warnings)
-        or verification is None
-        or not verification.gps
-    ):
+    if not warnings or verification is None or not verification.gps:
         return False
 
     from kim_jpeg_gainmap import inspect_dependent_thumbnail_mpf
+    from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+    has_padding = any(w == "[minor] Unknown APP8 'PADDING' segment" for w in warnings)
+    has_offset = any(
+        auxiliary_metadata_diagnostic(w) == "makernotes_offsets" for w in warnings
+    )
+    if not (has_padding or has_offset):
+        return False
+    if any(
+        w != "[minor] Unknown APP8 'PADDING' segment"
+        and auxiliary_metadata_diagnostic(w) != "makernotes_offsets"
+        for w in warnings
+    ):
+        return False
 
     try:
         original = inspect_dependent_thumbnail_mpf(verification.original)
@@ -1058,6 +1067,8 @@ def qualified_dji_gps_padding_warning(warnings, verification):
         return False
 
     verification.verify_encoded()
+    if has_offset and not verified_dji_gps_makernote_relocation(verification):
+        return False
     return True
 
 
@@ -1110,6 +1121,7 @@ def verify_metadata_scope(
     snapshot, output, assignments, *,
     removal=False, encoded_format='', jpeg_verification=None,
     decoded_only=False, capture_profiles=False,
+    allow_dji_xmp_removed=False,
 ):
     """Compare qualified embedded representations before releasing a private stage."""
     from collections import defaultdict
@@ -1501,7 +1513,7 @@ def verify_metadata_scope(
             if (
                 key == 'XMP:XMP-x:XMPToolkit'
                 and previous is None
-                and creates_xmp
+                and (creates_xmp or (removal and allow_dji_xmp_removed and encoded_format == 'JPEG' and jpeg_verification is not None))
                 and isinstance(current, list)
                 and len(current) == 1
                 and isinstance(current[0], str)
@@ -1592,6 +1604,24 @@ def verify_metadata_scope(
                 ):
                     continue
 
+                if (
+                    removal
+                    and allow_dji_xmp_removed
+                    and encoded_format == "JPEG"
+                    and jpeg_verification is not None
+                    and key in (
+                        "XMP:XMP-drone-dji:GPSLatitude",
+                        "XMP:XMP-drone-dji:GPSLongitude",
+                        "XMP:XMP-drone-dji:GpsStatus",
+                        "XMP:XMP-drone-dji:AltitudeType",
+                        "XMP:XMP-drone-dji:AbsoluteAltitude",
+                        "XMP:XMP-drone-dji:RelativeAltitude",
+                    )
+                    and previous is not None
+                    and current is None
+                ):
+                    continue
+
                 raise ValueError('Unapproved embedded metadata change: ' + key)
             continue
         values = after.get(key, [])
@@ -1647,7 +1677,10 @@ def verify_metadata_scope(
     )
 
 
-def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=False):
+def write_exiftool(
+    snapshot, output, assignments, *, auxiliary=None, removal=False,
+    allow_dji_gps_makernote_offset=False,
+):
     edits = reviewed_metadata_assignments(assignments, removal=removal)
 
     if removal:
@@ -1705,11 +1738,40 @@ def write_exiftool(snapshot, output, assignments, *, auxiliary=None, removal=Fal
         ["-api", "NoMandatory=1"]
         if any(edits.get(tag) == "" for tag in _qualified_exact_exif_tags()) else []
     )
-    checked_metadata_tool(
-        ["exiftool", "-overwrite_original_in_place", "-P",
-         *tool_options, *assignments, "--", str(output)],
-        reject_diagnostics=True,
-    )
+    command = [
+        "exiftool", "-overwrite_original_in_place", "-P",
+        *tool_options, *assignments, "--", str(output),
+    ]
+    if removal and allow_dji_gps_makernote_offset:
+        from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
+        from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+        try:
+            observed = inspect_dependent_thumbnail_mpf(jpeg_preservation_data(output))
+        except (GainMapError, OSError, ValueError):
+            observed = {}
+        if observed.get("camera") != "dji":
+            raise ValueError("DJI MakerNote offset allowance requires a qualified DJI MPF JPEG.")
+
+        result = run_process(command, timeout=180)
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        suffix = f" - {output}"
+        unexpected = []
+        for line in detail.splitlines():
+            if not line.strip():
+                continue
+            body = line.removeprefix("Warning: ").removesuffix(suffix)
+            if (
+                line.startswith("Warning: ")
+                and line.endswith(suffix)
+                and auxiliary_metadata_diagnostic(body) == "makernotes_offsets"
+            ):
+                continue
+            unexpected.append(line)
+        if result.returncode or unexpected:
+            raise ValueError(detail[:1000] or "exiftool could not complete the metadata operation.")
+    else:
+        checked_metadata_tool(command, reject_diagnostics=True)
     if auxiliary is not None and auxiliary.index:
         output.write_bytes(relocate_mpf(jpeg_preservation_data(output), auxiliary))
 

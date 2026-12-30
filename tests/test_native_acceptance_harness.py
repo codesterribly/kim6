@@ -157,6 +157,49 @@ class NativeAcceptanceHarnessTests(unittest.TestCase):
         results = harness.discover_target_actions(owned)
         self.assertTrue(any(r["status"] == "failed" and "does not dispatch" in r["detail"] for r in results))
 
+    def test_interactive_workflow_detects_a_crash_in_staged_launcher(self):
+        owned = harness.create_owned_workspace()
+        self.addCleanup(harness.cleanup_owned_workspace, owned)
+        launcher = owned / "kim_resize.py"
+        launcher.write_text("raise RuntimeError('deliberate launcher fault')\n")
+        fixture = owned / "fixture.jpg"
+        fixture.write_bytes(b"launcher fails before opening the fixture")
+        result = harness.run_interactive_workflow(
+            owned, "resize-custom", ["python3", str(launcher), "--custom", "--", "%F"],
+            fixture, cancel=False,
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("rc=1", result["detail"])
+        self.assertIn("deliberate launcher fault", result["stderr_tail"])
+        self.assertEqual(result["publications"], [])
+
+    def test_interactive_evidence_rejects_crash_empty_inventory_and_unusable_review(self):
+        from qa.native_acceptance_harness import verify_interactive_evidence
+
+        target = "/fixture/out/approved.jpg"
+        ready = {
+            "settings": "KIMng - Resize images",
+            "inventory": ["source.jpg"],
+            "settings_preview": True,
+            "review": "KIMng – Resize – Review Changes",
+            "review_targets": [target],
+            "review_actionable": True,
+            "action": "apply",
+        }
+        self.assertTrue(verify_interactive_evidence(0, ready, [target], cancel=False)[0])
+        for code, updates, reason in (
+            (1, {}, "rc=1"),
+            (0, {"inventory": []}, "inventory"),
+            (0, {"action": None}, "actionable"),
+            (0, {"review_targets": ["/different.jpg"]}, "target"),
+        ):
+            with self.subTest(reason=reason):
+                ok, detail = verify_interactive_evidence(
+                    code, ready | updates, [target], cancel=False,
+                )
+                self.assertFalse(ok)
+                self.assertIn(reason, detail)
+
     def test_verify_trace_report_detects_missing_and_dropped_events(self):
         ok, msg = harness.verify_trace_report({"report_count": 0, "reports": []}, require_report=True)
         self.assertFalse(ok)

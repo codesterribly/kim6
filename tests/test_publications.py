@@ -253,7 +253,16 @@ class PublicationActionTests(unittest.TestCase):
                                     event['status'] == 0 for event in result.events))
                 self.clean()
 
-    def _install_album_driver(self, layout_key, output):
+    def _link_pdf_tools(self):
+        for tool in ('pdfunite', 'pdfseparate'):
+            exe = shutil.which(tool)
+            if not exe:
+                self.skipTest(f'{tool} unavailable')
+            link = self.w.bin / tool
+            if not link.exists():
+                link.symlink_to(exe)
+
+    def _install_album_driver(self, layout_key, output, expected_count=2):
         import json
         helper = self.w.control / 'kim_album_dialog.py'
         original = self.w.control / 'kim_album_dialog_real.py'
@@ -264,7 +273,7 @@ class PublicationActionTests(unittest.TestCase):
         opts_path.write_text(json.dumps({
             'layout': str(layout_key),
             'output': str(output),
-            'expected_count': 2,
+            'expected_count': expected_count,
         }))
         helper.write_text(
             "import json, sys, traceback\n"
@@ -330,16 +339,87 @@ class PublicationActionTests(unittest.TestCase):
         )
         return log_path
 
+    def _install_print_driver(self, layout_key, output, expected_count=2):
+        import json
+        helper = self.w.control / 'kim_create_dialog.py'
+        original = self.w.control / 'kim_create_dialog_real.py'
+        if not original.exists():
+            shutil.copyfile(helper, original)
+        opts_path = self.w.control / 'print-ui-options.json'
+        log_path = self.w.control / 'print-ui-log.json'
+        opts_path.write_text(json.dumps({
+            'layout': str(layout_key),
+            'output': str(output),
+            'expected_count': expected_count,
+        }))
+        helper.write_text(
+            "import json, traceback\n"
+            "from pathlib import Path\n"
+            "from PySide6.QtCore import QTimer\n"
+            "from PySide6.QtWidgets import QDialog, QPushButton\n"
+            "from kim_create_dialog_real import *\n"
+            "import kim_create_dialog_real as mod\n"
+            "root = Path(__file__).parent\n"
+            "opts = json.loads((root / 'print-ui-options.json').read_text())\n"
+            "log = {'review_seen': False, 'dialogs': [], 'error': None}\n"
+            "orig_exec = mod.PrintLayoutDialog.exec\n"
+            "orig_dialog_exec = QDialog.exec\n"
+            "def review_exec(dlg):\n"
+            "    if isinstance(dlg, mod.PrintLayoutDialog):\n"
+            "        return print_exec(dlg)\n"
+            "    title = dlg.windowTitle()\n"
+            "    log['dialogs'].append(title)\n"
+            "    if 'Job progress' in title:\n"
+            "        return orig_dialog_exec(dlg)\n"
+            "    if 'Review' in title:\n"
+            "        log['review_seen'] = True\n"
+            "    def approve():\n"
+            "        try:\n"
+            "            btns = dlg.findChildren(QPushButton)\n"
+            "            btn = next((b for b in btns if any(k in b.text().lower() for k in ('apply', 'create', 'close', 'ok'))), None)\n"
+            "            if btn is not None and btn.isEnabled():\n"
+            "                btn.click()\n"
+            "            else:\n"
+            "                dlg.accept()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dlg.reject()\n"
+            "    QTimer.singleShot(0, approve)\n"
+            "    try:\n"
+            "        return orig_dialog_exec(dlg)\n"
+            "    finally:\n"
+            "        (root / 'print-ui-log.json').write_text(json.dumps(log))\n"
+            "def print_exec(dlg):\n"
+            "    log['dialogs'].append(dlg.windowTitle())\n"
+            "    def step():\n"
+            "        try:\n"
+            "            ready, blocked, pending = dlg.ordered.counts()\n"
+            "            if pending or dlg.ordered.admission_worker is not None or dlg.ordered.worker is not None or ready < opts['expected_count']:\n"
+            "                QTimer.singleShot(20, step)\n"
+            "                return\n"
+            "            idx = dlg.preset.findData(opts['layout'])\n"
+            "            assert idx >= 0, opts['layout']\n"
+            "            dlg.preset.setCurrentIndex(idx)\n"
+            "            dlg.output.setText(opts['output'])\n"
+            "            dlg.update_controls()\n"
+            "            dlg.accept()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dlg.reject()\n"
+            "    QTimer.singleShot(0, step)\n"
+            "    try:\n"
+            "        return orig_exec(dlg)\n"
+            "    finally:\n"
+            "        (root / 'print-ui-log.json').write_text(json.dumps(log))\n"
+            "QDialog.exec = review_exec\n"
+            "mod.PrintLayoutDialog.exec = print_exec\n"
+        )
+        return log_path
+
     def test_album_layout_one_produces_ordered_multipage_pdf(self):
         import json
         self.real()
-        for tool in ('pdfunite', 'pdfseparate'):
-            exe = shutil.which(tool)
-            if not exe:
-                self.skipTest(f'{tool} unavailable')
-            link = self.w.bin / tool
-            if not link.exists():
-                link.symlink_to(exe)
+        self._link_pdf_tools()
         self.w.subprocess_timeout = 30
         output = self.w.path('out/album.pdf')
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -365,16 +445,22 @@ class PublicationActionTests(unittest.TestCase):
         self.clean()
 
     def test_album_two_by_two_layout_fits_ordered_images_on_landscape_page(self):
+        import json
         self.real()
+        self._link_pdf_tools()
+        self.w.subprocess_timeout = 30
         inputs = [
             self.color_ppm(f'album-grid/{name}.ppm', color, 13, 9)
             for name, color in (('red', (255, 0, 0)), ('green', (0, 255, 0)),
                                 ('blue', (0, 0, 255)), ('yellow', (255, 255, 0)))
         ]
         output = self.w.path('out/grid.pdf')
-        self.dialogs('Kim - Select album type:', 5, output)
+        log_path = self._install_album_driver(5, output, expected_count=4)
         result = self.w.dispatch('album', self.w.root, *inputs)
         self.assertEqual(result.returncode, 0, result.stderr)
+        log = json.loads(log_path.read_text())
+        self.assertIsNone(log['error'], log['error'])
+        self.assertTrue(log['review_seen'])
         info = self.page_info(output)
         self.assertEqual(info.get('Pages'), '1')
         self.assertEqual(info.get('Page size'), '842 x 595 pts (A4)')
@@ -393,7 +479,10 @@ class PublicationActionTests(unittest.TestCase):
         self.clean()
 
     def test_all_eight_album_presets_are_available(self):
+        import json
         self.real()
+        self._link_pdf_tools()
+        self.w.subprocess_timeout = 30
         page_sizes = {
             1: '595 x 842 pts (A4)', 2: '842 x 595 pts (A4)',
             3: '842 x 595 pts (A4)', 4: '595 x 842 pts (A4)',
@@ -403,16 +492,22 @@ class PublicationActionTests(unittest.TestCase):
         for number in range(1, 9):
             with self.subTest(layout=number):
                 output = self.w.path(f'out/album-{number}.pdf')
-                self.dialogs('Kim - Select album type:', number, output)
+                log_path = self._install_album_driver(number, output, expected_count=1)
                 result = self.w.dispatch('album', self.w.root, self.first)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                log = json.loads(log_path.read_text())
+                self.assertIsNone(log['error'], log['error'])
+                self.assertTrue(log['review_seen'])
                 info = self.page_info(output)
                 self.assertEqual(info.get('Pages'), '1')
                 self.assertEqual(info.get('Page size'), page_sizes[number])
                 self.clean()
 
     def test_all_seven_print_presets_match_documented_orientation(self):
+        import json
         self.real()
+        self._link_pdf_tools()
+        self.w.subprocess_timeout = 30
         expected = {
             1: ('842 x 595 pts (A4)', 1, [(756, 530, 72, 72)]),
             2: ('842 x 1191 pts (A3)', 1, [(293, 870, 72, 72)]),
@@ -432,9 +527,12 @@ class PublicationActionTests(unittest.TestCase):
                 first = self.color_ppm(f'print-input-{number}/first.ppm', (255, 0, 0), width, height)
                 second = self.color_ppm(f'print-input-{number}/second.ppm', (0, 255, 0), width, height)
                 output = self.w.path(f'out/print-{number}.pdf')
-                self.dialogs('Kim - Select print layout:', number, output)
+                log_path = self._install_print_driver(number, output, expected_count=2)
                 result = self.w.dispatch('print', self.w.root, first, second)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                log = json.loads(log_path.read_text())
+                self.assertIsNone(log['error'], log['error'])
+                self.assertTrue(log['review_seen'])
                 info = self.page_info(output)
                 self.assertEqual(info.get('Page size'), page_size)
                 self.assertEqual(info.get('Pages'), str(expected_pages))

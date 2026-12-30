@@ -313,6 +313,83 @@ def encode_with_progress(
     )
 
 
+def primary_video_stream(info):
+    """Return the primary non-attached-picture video stream, if present."""
+    videos = (info or {}).get("video") or []
+    return next(
+        (
+            stream for stream in videos
+            if not stream.get("disposition", {}).get("attached_pic")
+        ),
+        videos[0] if videos else None,
+    )
+
+
+def video_omission_warning(entries, *, video_copied=False):
+    """Build a concise, gettext-pluralized warning outside review tables."""
+    from kim_translation import tr, trn
+
+    affected = [
+        entry for entry in entries
+        if entry.get("status") == "change" and entry.get("omitted_streams")
+    ]
+    if not affected:
+        return ""
+
+    total_streams = sum(len(entry["omitted_streams"]) for entry in affected)
+
+    if len(affected) == 1 and len(entries) == 1:
+        if video_copied:
+            return trn(
+                "Warning: {count} auxiliary data stream will be omitted. "
+                "Video quality will remain unchanged.",
+                "Warning: {count} auxiliary data streams will be omitted. "
+                "Video quality will remain unchanged.",
+                total_streams,
+            ).format(count=total_streams)
+        return trn(
+            "Warning: {count} auxiliary stream will be omitted.",
+            "Warning: {count} auxiliary streams will be omitted.",
+            total_streams,
+        ).format(count=total_streams)
+
+    video_part = trn(
+        "Warning: {count} video will omit auxiliary streams",
+        "Warning: {count} videos will omit auxiliary streams",
+        len(affected),
+    ).format(count=len(affected))
+    stream_part = trn(
+        "({total} stream total).",
+        "({total} streams total).",
+        total_streams,
+    ).format(total=total_streams)
+    message = f"{video_part} {stream_part}"
+    if video_copied:
+        message += " " + tr("Video quality will remain unchanged.")
+    return message
+
+
+def omitted_stream_labels(streams):
+    """Format concise, factual labels for omitted auxiliary streams."""
+    labels = []
+
+    for stream in streams:
+        kind = stream.get("codec_type", "unknown")
+        tag = (stream.get("codec_tag_string") or "").strip()
+
+        if (
+            kind == "video"
+            and stream.get("disposition", {}).get("attached_pic")
+        ):
+            labels.append("video (attached picture)")
+        elif tag and tag != "[0][0][0][0]":
+            labels.append(f"{kind} ({tag})")
+        else:
+            labels.append(kind)
+
+    return ", ".join(sorted(set(labels)))
+
+
 def contact_stamp(source):
     return list(identity(str(source)))
 

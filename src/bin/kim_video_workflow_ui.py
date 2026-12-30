@@ -1080,11 +1080,14 @@ def video_settings(
             feedback.setToolTip(detail)
 
             if entry["status"] == "change":
-                warning = detail.find("Warning:")
+                if entry.get("warning"):
+                    feedback.setText(entry["warning"])
+                else:
+                    warning = detail.find("Warning:")
 
-                feedback.setText(
-                    detail[warning:] if warning >= 0 else ""
-                )
+                    feedback.setText(
+                        detail[warning:] if warning >= 0 else ""
+                    )
             else:
                 feedback.setText(detail)
 
@@ -1097,7 +1100,24 @@ def video_settings(
             if blocked:
                 counts.append(tr("{count:,} blocked").format(count=blocked))
 
-            feedback.setText(" | ".join(counts))
+            summary = " | ".join(counts)
+            from kim_video_process import video_omission_warning
+
+            affected = [
+                item for item in planned
+                if item.get("status") == "change" and item.get("omitted_streams")
+            ]
+            if affected:
+                copied = all(
+                    item.get("mode") == "mute" and item.get("encoder") == "copy"
+                    for item in affected
+                )
+                omission_note = video_omission_warning(
+                    planned, video_copied=copied
+                )
+                if omission_note:
+                    summary += "\n" + omission_note
+            feedback.setText(summary)
 
         review.setEnabled(
             ready > 0
@@ -1263,6 +1283,8 @@ def video_review(
         QAbstractItemView.NoEditTriggers
     )
 
+    table.setTextElideMode(Qt.ElideMiddle)
+
     table.verticalHeader().setVisible(False)
 
     header = table.horizontalHeader()
@@ -1323,6 +1345,26 @@ def video_review(
     table.setUpdatesEnabled(True)
 
     layout.addWidget(table, 1)
+
+    from kim_video_process import video_omission_warning
+
+    affected_omissions = [
+        entry for entry in entries
+        if entry.get("status") == "change" and entry.get("omitted_streams")
+    ]
+    copied_omissions = bool(affected_omissions) and all(
+        entry.get("mode") == "mute" and entry.get("encoder") == "copy"
+        for entry in affected_omissions
+    )
+    omission_warning_text = video_omission_warning(
+        entries, video_copied=copied_omissions
+    )
+    warning_banner = QLabel(omission_warning_text)
+    warning_banner.setWordWrap(True)
+    warning_banner.setTextFormat(Qt.PlainText)
+    warning_banner.setVisible(bool(omission_warning_text))
+    warning_banner.setObjectName("video_omission_warning")
+    layout.addWidget(warning_banner)
 
     details = QLabel()
     details.setWordWrap(True)
@@ -1722,6 +1764,21 @@ def fit_video_review_columns(table, widths):
         table.setColumnWidth(
             column, max(minimum, width)
         )
+
+    # Allocate surplus viewport width to path columns, not Status.
+    # Operational columns retain their compact, interactive widths.
+    flexible_labels = {
+        "Source video",
+        "Output filename",
+        "Destination",
+    }
+
+    for column in range(table.columnCount()):
+        item = table.horizontalHeaderItem(column)
+        if item is not None and item.text() in flexible_labels:
+            header.setSectionResizeMode(
+                column, QHeaderView.Stretch
+            )
 
 
 def run_video_settings_review(

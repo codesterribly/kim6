@@ -1094,13 +1094,13 @@ def verify_dependent_thumbnail_mpf(
     if original is None:
         original = inspect_dependent_thumbnail_mpf(source_data)
 
-    allow_rotated = rotated_secondary is not None and swap_dimensions
+    swaps_rotated = rotated_secondary is not None and swap_dimensions
     actual = inspect_dependent_thumbnail_mpf(
-        result, allow_rotated=allow_rotated
+        result, allow_rotated=(rotated_secondary is not None)
     )
 
     expected_dimensions = original["primary_dimensions"]
-    update_exif = resized_dimensions is not None or allow_rotated
+    update_exif = resized_dimensions is not None or swaps_rotated
 
     if rotated_secondary is not None:
         expected_dimensions = (

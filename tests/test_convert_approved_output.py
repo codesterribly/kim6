@@ -51,12 +51,13 @@ class ConvertApprovedOutputBindingTests(unittest.TestCase):
                 "sources": [str(source)],
                 "config": plan["config"],
                 "destination": "",
+                "reviewed_targets": {str(source): str(intended)},
             }
             approved["entries"][0]["target"] = str(changed)
             self.assertEqual(approved["entries"][0]["destination"], target_snapshot(changed))
             self.assertEqual(approved["preservation_digest"], preservation_approval_digest(approved))
 
-            with self.assertRaisesRegex(ValueError, "Approved output filename or destination changed"):
+            with self.assertRaisesRegex(ValueError, "Reviewed conversion filename changed"):
                 execute_reviewed_image_batch(approved, expected_request=request)
 
             self.assertFalse(intended.exists())

@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -378,14 +379,179 @@ def collect_trace_summary(state_dir: Path) -> dict[str, object]:
 
 
 def _headless_env(state_dir: Path, repo: Path = REPO_ROOT) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    env = {
+        key: value for key, value in os.environ.items()
+        if key not in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
+        and not key.startswith(("KIM_", "KIMNG_"))
+    }
     env.update({
         "PYTHONPATH": str(repo / "src" / "bin"),
         "KIMNG_TRACE": "1",
         "XDG_STATE_HOME": str(state_dir),
+        "XDG_CONFIG_HOME": str(state_dir / "config"),
+        "XDG_DATA_HOME": str(state_dir / "data"),
+        "XDG_CACHE_HOME": str(state_dir / "cache"),
+        "PYTHONDONTWRITEBYTECODE": "1",
         "QT_QPA_PLATFORM": "offscreen",
     })
     return env
+
+
+# The titles and approved basenames are independent acceptance expectations.
+INTERACTIVE_WORKFLOWS = {
+    "compress-recommended": (
+        "KIMng – Compress images", "Compress", "sample 01_compressed.jpg", "JPEG", (2400, 1600),
+    ),
+    "resize-custom": (
+        "KIMng - Resize", "Resize", "sample 01_resized.jpg", "JPEG", (1200, 800),
+    ),
+    "convert-webp": (
+        "KIMng - Convert images", "Convert", "sample 01.webp", "WEBP", (2400, 1600),
+    ),
+    "contactsheet": (
+        "KIMng - Contact sheet", "Contact Sheet", "contactsheet.pdf", "PDF", None,
+    ),
+}
+
+
+def verify_interactive_evidence(returncode, evidence, targets, *, cancel, cancel_rc=130):
+    """Require actual Settings admission and the enabled review's exact targets."""
+    expected_rc = cancel_rc if cancel else 0
+    if evidence.get("error"):
+        return False, evidence["error"]
+    if returncode != expected_rc:
+        return False, f"launcher or workflow exited rc={returncode}, expected {expected_rc}"
+    if not evidence.get("settings") or not evidence.get("inventory") or not evidence.get("settings_preview"):
+        return False, "Expected Settings inventory and preview never became ready"
+    if (not evidence.get("review") or not evidence.get("review_actionable")
+            or evidence.get("action") != ("cancel" if cancel else "apply")):
+        return False, "Expected review never became actionable"
+    if sorted(evidence.get("review_targets", ())) != sorted(targets):
+        return False, "Review did not display the expected target set"
+    return True, "Settings inventory and review ready"
+
+
+def stage_interactive_layout(repo, workspace):
+    """Stage Python siblings and render private Exec values with the installer renderer."""
+    from tools.render_desktop_menus import render
+
+    runtime = workspace / "kimng"
+    shutil.copytree(
+        repo / "src/bin", runtime / "bin",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    commands = {}
+    for spec in TARGET_ACTIONS:
+        if spec["id"] not in INTERACTIVE_WORKFLOWS:
+            continue
+        rendered = render(repo / "src" / spec["desktop"], runtime)
+        _, actions = qa_acc._desktop_sections(rendered)
+        command = shlex.split(actions[spec["action"]]["Exec"])
+        if (command[:2] != ["python3", str(runtime / "bin" / spec["entry"])]
+                or command[-1] != "%F" or any("%" in arg for arg in command[2:-1])):
+            raise ValueError(f"Unexpected rendered Exec contract for {spec['id']}: {command}")
+        commands[spec["id"]] = command
+    return commands
+
+
+def _verify_contactsheet(path):
+    info = qa_acc._run(["pdfinfo", str(path)], timeout=10)
+    page = next((line.split(":", 1)[1].strip() for line in info.stdout.splitlines()
+                 if line.startswith("Pages:")), "")
+    size = next((line.split(":", 1)[1].strip() for line in info.stdout.splitlines()
+                 if line.startswith("Page size:")), "")
+    return info.returncode == 0 and page == "1" and size.startswith("612 x 792 pts"), (
+        f"PDF pages={page}, page size={size}"
+    )
+
+
+def run_interactive_workflow(workspace, workflow, command, fixture, *, cancel):
+    """Run one genuine launch and qualify its UI, filesystem and source evidence."""
+    case_id = f"interactive-{workflow}-{'cancel' if cancel else 'apply'}"
+    result = {"id": case_id, "tier": "automated_offscreen_qt", "status": "failed"}
+    settings, action, basename, fmt, dims = INTERACTIVE_WORKFLOWS[workflow]
+    case_dir = workspace / case_id
+    case_dir.mkdir()
+    source_dir = case_dir / "sources"
+    source_dir.mkdir()
+    output = case_dir / "approved"
+    output.mkdir()
+    target = output / basename
+    source = source_dir / "sample 01.jpg"
+    try:
+        with os.fdopen(open_inspection_fd(fixture), "rb") as data, source.open("xb") as copy:
+            shutil.copyfileobj(data, copy)
+        # A stale atime makes an unprotected read observable.
+        os.utime(source, ns=(1_600_000_000_000_000_000, source.stat().st_mtime_ns))
+        before = capture_protected_snapshot(source)
+        config = case_dir / "config" / "kimng"
+        config.mkdir(parents=True)
+        (config / "settings.conf").write_text(
+            f"KIM_DESTINATION_MODE=preferred\nKIM_DESTINATION_FOLDER={output}\n"
+            "KIM_AFTER_REPORT_MODE=never\nKIM_COMPLETION_NOTIFY=never\n",
+            encoding="utf-8",
+        )
+        env = _headless_env(case_dir / "state")
+        env.pop("PYTHONPATH", None)
+        env.update(
+            HOME=str(case_dir), XDG_CONFIG_HOME=str(config.parent),
+            XDG_DATA_HOME=str(case_dir / "data"), XDG_CACHE_HOME=str(case_dir / "cache"),
+            # Composition uses this presence test to select GUI mode. Qt still
+            # uses the offscreen platform, with no real display connection.
+            DISPLAY=":kimng-acceptance", PYTHONDONTWRITEBYTECODE="1",
+        )
+        case = dict(workflow=workflow, settings=settings, review=f"KIMng – {action} – Review Changes",
+                    cancel=cancel, sources=[source.name], targets=[str(target)])
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "qa/interactive_acceptance_driver.py"),
+             json.dumps(case), *command[1:-1], str(source)],
+            env=env, cwd=case_dir, capture_output=True, text=True, timeout=25,
+        )
+        prefix = "__KIMNG_INTERACTION__"
+        evidence = next(
+            (json.loads(line.removeprefix(prefix)) for line in reversed(proc.stdout.splitlines())
+             if line.startswith(prefix)), {},
+        )
+        result.update(interaction=evidence, returncode=proc.returncode)
+        ui_ok, ui_detail = verify_interactive_evidence(
+            proc.returncode, evidence, case["targets"], cancel=cancel,
+            cancel_rc=1 if workflow == "compress-recommended" else 130,
+        )
+        source_ok, source_detail = verify_source_preserved(before)
+        entries = sorted(p.name for p in output.iterdir())
+        beside_entries = sorted(p.name for p in source_dir.iterdir())
+        if cancel:
+            output_ok, output_detail = verify_no_publication_after_cancel(output)
+        else:
+            executed, output_detail = verify_workflow_executed(
+                returncode=proc.returncode, expected_outputs=[target],
+            )
+            path_ok, path_detail = verify_approved_output_path(
+                target, expected_dir=output, expected_name=basename,
+            )
+            output_ok = executed and path_ok and entries == [basename]
+            if output_ok:
+                output_ok, output_detail = (
+                    _verify_contactsheet(target) if fmt == "PDF" else
+                    verify_output_image(target, expected_format=fmt, expected_dims=dims)
+                )
+            else:
+                output_detail += f"; {path_detail}; directory entries={entries}"
+        if beside_entries != [source.name]:
+            output_ok = False
+            output_detail += f"; unexpected entries beside source: {beside_entries}"
+        result.update(
+            status="passed" if ui_ok and output_ok and source_ok else "failed",
+            detail=f"{ui_detail}; {output_detail}; source {source_detail}",
+            publications=entries,
+            source_preserved=source_ok,
+            trace=collect_trace_summary(case_dir / "state"),
+        )
+        if result["status"] == "failed" and proc.stderr:
+            result["stderr_tail"] = proc.stderr[-1500:]
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        result["detail"] = str(exc)
+    return result
 
 
 def _run_interactive_rotate_check(
@@ -857,6 +1023,25 @@ def run_automated_checks(repo: Path = REPO_ROOT, *, keep_workspace: bool = False
             "trace": collect_trace_summary(health_state),
         })
 
+        # Reuse Assignment 99B's real scan and source-preservation assertions.
+        health_check = {
+            "id": "image-health-real-dialog-scan", "tier": "automated_offscreen_qt",
+        }
+        try:
+            scan = subprocess.run(
+                [sys.executable, "-B", str(repo / "tests/test_health_scan_e2e.py")],
+                env=_headless_env(workspace / "state_health_dialog", repo),
+                capture_output=True, text=True, timeout=20,
+            )
+            health_check.update(
+                status="passed" if scan.returncode == 0 else "failed",
+                detail=("six scanned rows and preserved source snapshots"
+                        if scan.returncode == 0 else scan.stderr[-1500:]),
+            )
+        except subprocess.TimeoutExpired as exc:
+            health_check.update(status="failed", detail=str(exc))
+        checks.append(health_check)
+
         # 11. Real reviewed-operation cancellation & no-publication check.
         checks.append(_run_reviewed_cancel_check(workspace, fixtures[0], repo))
 
@@ -901,6 +1086,20 @@ def run_automated_checks(repo: Path = REPO_ROOT, *, keep_workspace: bool = False
             "status": "passed" if (coll_proc.returncode == 0 and coll_ok) else "failed",
             "detail": f"rc={coll_proc.returncode}; {coll_msg}",
         })
+
+        try:
+            commands = stage_interactive_layout(repo, workspace)
+        except (OSError, ValueError) as exc:
+            checks.append({
+                "id": "interactive-layout", "tier": "source_desktop_contract",
+                "status": "failed", "detail": str(exc),
+            })
+        else:
+            for workflow, command in commands.items():
+                for cancel in (False, True):
+                    checks.append(run_interactive_workflow(
+                        workspace, workflow, command, fixtures[0], cancel=cancel,
+                    ))
 
         # 13. Trace integrity audit (zero dropped detail events across all captured reports).
         all_reports = []

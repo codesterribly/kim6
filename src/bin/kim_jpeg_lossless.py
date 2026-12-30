@@ -693,7 +693,9 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                     _, dep_segments = gainmap_scan(data)
                     if gainmap_locate(data, dep_segments, 0xe2, MPF) is not None:
                         try:
-                            dependent_obs = inspect_dependent_thumbnail_mpf(data)
+                            dependent_obs = inspect_dependent_thumbnail_mpf(
+                                data, allow_rotated=True
+                            )
                         except GainMapError:
                             dependent_obs = None
                 if dependent_obs is not None:
@@ -1499,7 +1501,7 @@ def _execute_dependent_thumbnail_mpf_transform(
     if gainmap_digest(data) != preservation["source_sha256"]:
         raise GainMapError("Dependent-thumbnail MPF source changed since review.")
 
-    observed = inspect_dependent_thumbnail_mpf(data)
+    observed = inspect_dependent_thumbnail_mpf(data, allow_rotated=True)
     if observed["camera"] != preservation.get("camera"):
         raise GainMapError("Dependent-thumbnail MPF camera layout changed since review.")
 

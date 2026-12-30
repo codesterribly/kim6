@@ -1512,6 +1512,7 @@ def real_conversion(executable, args):
             "%m %wx%h",
             "%m",
             "%z|%[channels]",
+            "%z|%[channels]|%[colorspace]",
             "%[colorspace]",
             "%T",
         }
@@ -1653,6 +1654,17 @@ def real_conversion(executable, args):
                         for item in value[1:]
                     )
                 )
+            )
+
+        elif flag == "-depth":
+            valid = value in ("8", "16")
+
+        elif flag == "-type":
+            valid = value in (
+                "TrueColor",
+                "TrueColorAlpha",
+                "Grayscale",
+                "GrayscaleAlpha",
             )
 
         elif flag == "-alpha":

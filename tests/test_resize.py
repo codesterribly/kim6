@@ -563,6 +563,62 @@ class ResizeTests(unittest.TestCase):
 
         self.assert_clean()
 
+    def _install_qt_cancel_bridge(self, *, reject_review=False, wait_for_flag=False):
+        """Bridge mock cancel signals to real Qt dialog/worker cancellation."""
+        control = self.workspace.control
+        if reject_review:
+            action_dialog = control / 'kim_action_dialog.py'
+            action_real = control / 'kim_action_dialog_real.py'
+            if not action_real.exists():
+                shutil.copyfile(action_dialog, action_real)
+            action_dialog.write_text(
+                "from pathlib import Path\n"
+                "from PySide6.QtCore import QTimer\n"
+                "from kim_action_dialog_real import *\n"
+                "import kim_action_dialog_real as _ui\n"
+                "_orig_exec = _ui.ActionDialog.exec\n"
+                "_orig_review = _ui.resize_output_review\n"
+                "_cancel_flag = Path(__file__).parent / 'cancelled'\n"
+                f"_wait_for_flag = {wait_for_flag!r}\n"
+                "def _cancel_exec(self):\n"
+                "    QTimer.singleShot(0, self.reject)\n"
+                "    return _orig_exec(self)\n"
+                "def resize_output_review(*args, **kwargs):\n"
+                "    if _wait_for_flag and not _cancel_flag.exists():\n"
+                "        outcome = _orig_review(*args, **kwargs)\n"
+                "        if _cancel_flag.exists():\n"
+                "            return {'status': 'cancelled'}\n"
+                "        return outcome\n"
+                "    return {'status': 'cancelled'}\n"
+                "_ui.ActionDialog.exec = _cancel_exec\n"
+                "_ui.resize_output_review = resize_output_review\n",
+                encoding='utf-8',
+            )
+        else:
+            enc = control / 'kim_image_encoding.py'
+            enc_real = control / 'kim_image_encoding_real.py'
+            if not enc_real.exists():
+                shutil.copyfile(enc, enc_real)
+            tsv = control / 'kim_image_encoding.tsv'
+            tsv_real = control / 'kim_image_encoding_real.tsv'
+            if tsv.exists() and not tsv_real.exists():
+                shutil.copyfile(tsv, tsv_real)
+            enc.write_text(
+                "from pathlib import Path\n"
+                "from kim_image_encoding_real import *\n"
+                "import kim_image_encoding_real as _real\n"
+                "_orig_exec = _real._execute_validated_image_batch\n"
+                "_cancel_flag = Path(__file__).parent / 'cancelled'\n"
+                "def _wrapped_exec(validated, *args, **kwargs):\n"
+                "    orig_cancelled = kwargs.get('cancelled')\n"
+                "    def _is_cancelled():\n"
+                "        return bool((orig_cancelled and orig_cancelled()) or _cancel_flag.exists())\n"
+                "    kwargs['cancelled'] = _is_cancelled\n"
+                "    return _orig_exec(validated, *args, **kwargs)\n"
+                "_real._execute_validated_image_batch = _wrapped_exec\n",
+                encoding='utf-8',
+            )
+
     def test_cancellation_prevents_publication_and_next_batch_item(self):
         w = self.workspace
         second = w.png("input/second.png")
@@ -575,12 +631,18 @@ class ResizeTests(unittest.TestCase):
         }
 
         w.approve_overwrite()
+        self._install_qt_cancel_bridge(reject_review=False)
+        # Exercise the next-item admission guarantee with a single worker.
+        w.env["KIMNG_BATCH_WORKERS"] = "1"
 
-        w.respond(
+        w.respond_to(
             "magick",
-            stdout="2 1" + chr(10),
-            output_base64=payload,
-            cancel=True,
+            "-resize",
+            {
+                "stdout": "2 1" + chr(10),
+                "output_base64": payload,
+                "cancel": True,
+            },
         )
 
         result = self.dispatch(
@@ -591,10 +653,7 @@ class ResizeTests(unittest.TestCase):
         for p, state in before.items():
             self.assertEqual(w.observe(p), state)
 
-        self.assertEqual(
-            len(resize_producers(result)), 1,
-            result.calls,
-        )
+        self.assertEqual(len(resize_producers(result)), 1, result.calls)
 
         self.assertFalse(
             any(
@@ -734,11 +793,13 @@ class ResizeTests(unittest.TestCase):
 
     def test_cancel_before_production_does_not_start_batch(self):
         self.workspace.use_real_resize()
-        self.workspace.respond_to('kdialog', '--progressbar',
-                                  {'stdout': 'org.kde.kdialog-test /ProgressDialog\n', 'cancel': True})
+        self._install_qt_cancel_bridge(reject_review=True)
+        before = self.workspace.observe(self.source)
         result = self.dispatch()
-        self.assertFalse(any(c['tool'] == 'magick' for c in result.calls))
+        self.assertEqual(result.returncode, 130, result.stderr)
+        self.assertFalse(resize_producers(result), result.calls)
         self.assertEqual(result.outputs, {})
+        self.assertEqual(self.workspace.observe(self.source), before)
         self.assert_clean()
 
     def test_cancel_during_metadata_preparation_prevents_publication(self):
@@ -862,10 +923,11 @@ class ResizeTests(unittest.TestCase):
         w = self.workspace
 
         before = w.observe(self.source)
+        self._install_qt_cancel_bridge(reject_review=True, wait_for_flag=True)
 
         w.respond(
             "identify",
-            stdout="PNG 3 2" + chr(10),
+            stdout="PNG|3|2|1|Undefined|8|sRGB|srgb" + chr(10),
             cancel=True,
         )
 
@@ -875,7 +937,13 @@ class ResizeTests(unittest.TestCase):
 
         self.assertTrue(
             any(
-                event["tool"] == "identify"
+                (
+                    event["tool"] == "identify"
+                    or (
+                        event["tool"] == "magick"
+                        and event.get("argv", [None])[0] == "identify"
+                    )
+                )
                 and event.get("cancel_requested")
                 for event in result.events
             ),

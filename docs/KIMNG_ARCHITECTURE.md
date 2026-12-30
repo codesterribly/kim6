@@ -2414,6 +2414,18 @@ animated GIF creation and video conversion. These operations
 share the same settings/review/execution lifecycle rather
 than maintaining independent orchestration loops.
 
+Remove Audio may create a separate silent derivative when
+proprietary or timecode data streams cannot be faithfully
+stream-copied by FFmpeg (for example DJI `djmd`, `dbgi`, and
+`tmcd` tracks in MP4/MOV), provided the exact omissions are
+disclosed outside the table before Apply and approved through
+mandatory Review Changes. Execution independently validates
+the approved omission indices against the source stream
+inventory, maps `0` minus audio and only the individually
+approved stream indices, and verifies zero audio streams plus
+retained compatible streams (including attached pictures and
+stream-copied primary video).
+
 Frame extraction, thumbnails and Contact Sheets use their
 specialized sampling and preview interfaces and share
 the common reviewed execution and batch lifecycle.
@@ -2548,9 +2560,26 @@ existing metadata policies. Descriptive SEF preservation does
 not imply preservation support for every Samsung container.
 
 Crop's existing EXIF tag-copy mechanism can reconstruct GPS
-rational values. Numerical GPS equivalence was accepted for
-these samples; exact rational representation preservation
-remains a separate shared metadata concern.
+rational values. Numerical GPS equivalence was accepted for these samples.
+Subsequent qualification of Samsung SM-S901W descriptive SEF JPEGs
+established exact GPS rational representation preservation during
+qualified Rights edits, including latitude, longitude, altitude and
+their reference values. The descriptive SEF trailer was preserved.
+
+GPS Remove and Reduce intentionally change the applicable location
+representation and remove qualified location-bearing SEF content.
+Exact rational preservation during Rights edits does not establish
+the same guarantee for every metadata operation.
+
+Synthetic C2PA APP11 regression coverage verifies fail-closed handling
+of unsupported descriptive SEF and credential combinations. Genuine
+Samsung signed Content Credentials media and a compatible verifier
+remain necessary for native credential qualification.
+
+Qualified GoPro and DJI dependent-thumbnail MPF orthogonal transforms
+re-admit previously rotated derivatives for subsequent orthogonal
+operations. Approval and output checks still bind camera layout,
+primary dimensions and the transformed dependent representation.
 
 ### Qualified dependent-thumbnail and still HDR JPEG resizing
 
@@ -3159,7 +3188,35 @@ and incompatible custom encoder settings are explicitly blocked.
 The reviewed representation is bound to encoding and independently
 verified before publication. Known color signaling is explicitly
 requested and checked. Qualified signaling exceptions require disclosure.
-Full HDR and logarithmic color fidelity require additional qualification.
+Generated HDR qualification covers MP4 and Matroska representations,
+including stream-level and frame-level color signaling, left and
+top-left chroma location, mastering display metadata and content light
+level metadata. Qualified H.264 and H.265 paths preserve the tested
+mastering rational representations. SVT-AV1 uses its applicable
+fixed-point mastering representation; its quantization must not be
+described as exact rational preservation. Tested content light levels
+remain exact.
+
+Genuine DJI 10-bit HEVC BT.709 footage has been qualified for the tested
+H.264, H.265 and AV1 conversion paths. Genuine camera HDR10/PQ, HLG and
+DJI D-Log M qualification remain outstanding.
+
+Planning rejects AV1 in MOV with the supported backend. Video Convert
+review identifies omitted auxiliary stream kinds and tags where
+available. Ordinary Video Convert retains supported audio streams.
+
+Faithful remuxing of the tested DJI proprietary telemetry and
+timecode tracks remains unsupported by the qualified FFmpeg backend.
+
+Remove Audio creates a silent derivative after mandatory review
+explicitly discloses unsupported auxiliary stream omissions outside
+the review table. Primary video is stream-copied without re-encoding.
+Execution independently validates exact approved omission indices,
+excludes only audio and those approved indices, and independently
+verifies zero audio streams, retained compatible streams, applicable
+video preservation properties and the exact reviewed publication
+target. Original media remains unchanged, and ordinary Video Convert
+retains supported audio streams.
 
 Shared video settings reuse existing protected video inspection,
 contact sheet sampling, interruptible preview tasks and visible-row
@@ -4003,7 +4060,19 @@ direct completed-file publication caller.
 GPS Reduce rejects explicitly invalid GPS fixes. Valid zero
 coordinates must not be treated as missing solely because their
 numeric values are zero. DJI capture-native valid-fix qualification
-and MakerNote-safe removal remain outstanding.
+remains outstanding. Qualified DJI dependent-thumbnail MPF JPEG GPS
+removal permits the specific MakerNote offset advisory only with
+independent relocation and staged-output verification. The approved
+DJI location fields may be removed while unrelated metadata and
+dependent image content remain protected.
+
+The qualified MakerNote exception is limited to the independently
+verified relocation of the applicable offset word. It does not
+authorize general MakerNote warning suppression. Disposable DJI
+Mimo JPEG qualification verifies removal of applicable EXIF GPS and
+DJI XMP location fields while retaining unrelated DJI XMP fields
+and the dependent thumbnail. Capture-native valid-fix Reduce
+qualification remains separate.
 
 ### Configuration persistence
 
@@ -4029,8 +4098,30 @@ Settings dialog owns unsaved drafts, validation and saving.
 
 The acceptance harness distinguishes automated backend, offscreen Qt,
 desktop contract and native Dolphin manual qualification. Interactive
-Rotate Apply and Cancel checks exercise reviewed execution and
-publication outcomes.
+Rotate, Resize, Recommended Compress, WebP Convert and Contact Sheet
+Apply and Cancel checks exercise reviewed execution and publication.
+The derivative and Creation checks resolve rendered desktop arguments
+against a private runtime layout, observe asynchronous inventory and
+approval readiness, and verify the exact output and source snapshots.
+The real Image Health scan exercises completed inventory delivery.
+
+Album and Print publication tests drive the actual Qt dialogs and
+mandatory review, retaining page geometry, image ordering and
+rendered-content assertions. Resize cancellation coverage exercises
+review rejection, preparation cancellation and bounded execution
+cancellation. PAM regression coverage uses the qualified source
+inspection and conversion command contracts.
+
+The integrated acceptance harness covers 26 automated checks.
+Native Dolphin menu construction, KIO argument expansion, compositor
+presentation and native destination-picker behavior remain separate
+qualification boundaries. Archived tracing evidence does not replace
+current-build native milestone confirmation.
+
+Camera regression fixtures must be obtained through protected
+inspection and tested using disposable copies. Tests must not alter
+original camera fixture timestamps or restore timestamps to conceal
+unsafe reads.
 
 Automated qualification does not replace native Dolphin acceptance.
 Remaining interactive publication coverage and historical test

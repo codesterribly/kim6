@@ -147,7 +147,31 @@ def removal_plan(entry, config):
     from kim_recipe_image import GPS_TAGS, AI_TAGS
     mode=config['mode']; do_ai=mode=='ai' or config.get('remove_ai')=='true'
     tags=['-FileType','-EXIF:all','-IPTC:all','-XMP:all','-Comment','-ICC_Profile:ProfileDescription','-ICC_Profile:ProfileFileSignature']
-    data = read_metadata(entry['source'], tags)
+    dji_makernote_warnings = []
+    if mode == 'gps' and not do_ai and Path(entry['source']).suffix.lower() in ('.jpg', '.jpeg', '.jpe'):
+        from kim_metadata_reader import auxiliary_metadata_diagnostic, embedded_fields
+        metadata_warnings = []
+        fields = embedded_fields(entry['source'], tags, warnings=metadata_warnings)
+        if metadata_warnings:
+            from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
+            from kim_metadata_execution import jpeg_preservation_data
+            try:
+                observed = inspect_dependent_thumbnail_mpf(jpeg_preservation_data(entry['source']))
+            except (GainMapError, OSError, ValueError):
+                observed = {}
+            if observed.get('camera') != 'dji' or any(
+                auxiliary_metadata_diagnostic(w) != 'makernotes_offsets'
+                for w in metadata_warnings
+            ):
+                raise ValueError('Metadata inspection warning: ' + '; '.join(metadata_warnings))
+            dji_makernote_warnings = list(dict.fromkeys(metadata_warnings))
+        data = dict(fields)
+        if len(fields) != len(data):
+            raise ValueError('Repeated metadata fields cannot be represented by this planner.')
+    else:
+        data = read_metadata(entry['source'], tags)
+    if dji_makernote_warnings:
+        entry['warnings'].extend('ExifTool warning: ' + w for w in dji_makernote_warnings)
     entry['metadata_format'] = next((
         text(value).lower() for key, value in data.items() if key.split(':')[-1] == 'FileType'
     ), '')

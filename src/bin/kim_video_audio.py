@@ -16,8 +16,11 @@ from kim_process import (
     run_bounded_process,
 )
 from kim_settings_file import read_affix_preferences
-from kim_video_process import protected_video_command
-from kim_video_process import encode_with_progress
+from kim_video_process import (
+    encode_with_progress,
+    primary_video_stream,
+    protected_video_command,
+)
 from kim_video_workflow import check_source
 
 from kim_video_frames import validate_output_filename
@@ -214,6 +217,102 @@ def output_container(source, info):
     )
 
 
+def _unsupported_mute_data_stream_records(info, muxer):
+    """Return data stream records that FFmpeg cannot faithfully copy on mute."""
+    if muxer not in ("mp4", "mov", "3gp", "3g2"):
+        return []
+
+    unsupported = []
+
+    for stream in info["streams"]:
+        if stream.get("codec_type") != "data":
+            continue
+
+        codec = (stream.get("codec_name") or "").lower()
+        tag = (stream.get("codec_tag_string") or "").strip()
+
+        if (
+            not codec
+            or codec == "none"
+            or tag.lower() in ("djmd", "dbgi", "tmcd")
+        ):
+            unsupported.append(stream)
+
+    return unsupported
+
+
+def unsupported_mute_data_streams(info, muxer):
+    """Identify data streams that FFmpeg cannot faithfully copy on mute."""
+    return [
+        (stream.get("codec_tag_string") or "").strip()
+        or (stream.get("codec_name") or "").lower()
+        or "unknown"
+        for stream in _unsupported_mute_data_stream_records(info, muxer)
+    ]
+
+
+def validated_mute_omission_indices(entry):
+    """Independently validate approved mute omission records against source."""
+    info = entry.get("info")
+    if not isinstance(info, dict) or not isinstance(info.get("streams"), list):
+        raise ValueError("Source stream inventory is unavailable.")
+
+    muxer = entry.get("muxer")
+    raw_omitted = entry.get("omitted_streams", ())
+    if raw_omitted is None:
+        raw_omitted = ()
+    if not isinstance(raw_omitted, (list, tuple)):
+        raise ValueError("Invalid approved stream omission list.")
+
+    flag = entry.get("omit_unsupported_data", False)
+    if not isinstance(flag, bool):
+        raise ValueError("Invalid approved stream omission flag.")
+
+    if bool(raw_omitted) != flag:
+        raise ValueError(
+            "Approved stream omission flag disagrees with omission records."
+        )
+
+    allowed_streams = {
+        stream.get("index"): stream
+        for stream in _unsupported_mute_data_stream_records(info, muxer)
+    }
+
+    approved = []
+    seen = set()
+
+    for record in raw_omitted:
+        if not isinstance(record, dict):
+            raise ValueError("Invalid approved stream omission record.")
+        index = record.get("index")
+        if type(index) is not int or index < 0:
+            raise ValueError("Invalid approved stream omission index.")
+        if index in seen:
+            raise ValueError(f"Duplicate approved stream omission index: {index}.")
+        if index not in allowed_streams:
+            raise ValueError(
+                f"Unauthorized stream omission index: {index}."
+            )
+        source_stream = allowed_streams[index]
+        if (
+            record.get("codec_type") != source_stream.get("codec_type")
+            or record.get("codec_name") != source_stream.get("codec_name")
+            or record.get("codec_tag_string") != source_stream.get("codec_tag_string")
+        ):
+            raise ValueError(
+                f"Approved stream omission record does not match source stream {index}."
+            )
+        seen.add(index)
+        approved.append(index)
+
+    if set(approved) != set(allowed_streams):
+        raise ValueError(
+            "Approved stream omissions do not match required unsupported source streams."
+        )
+
+    return sorted(approved)
+
+
 def build_audio_plan(sources, config, destination):
     destination = validate_shared_directory(
         destination, preserve_alias=True
@@ -278,6 +377,9 @@ def build_audio_plan(sources, config, destination):
                     "No audio stream to extract."
                 )
 
+            omitted_streams = []
+            omit_unsupported_data = False
+
             if mode == "extract":
                 extension = config["format"]
 
@@ -315,9 +417,16 @@ def build_audio_plan(sources, config, destination):
                     entry["source"], info
                 )
 
-                codec = ", ".join(
-                    stream.get("codec_name", "Unknown")
-                    for stream in info["video"]
+                omitted_streams = _unsupported_mute_data_stream_records(
+                    info, muxer
+                )
+                omit_unsupported_data = bool(omitted_streams)
+
+                primary = primary_video_stream(info)
+                codec = (
+                    primary.get("codec_name", "Unknown")
+                    if primary is not None
+                    else "Unknown"
                 )
 
                 encoder = "copy"
@@ -329,8 +438,36 @@ def build_audio_plan(sources, config, destination):
                         if len(audio) == 1
                         else f"Remove all {len(audio)} audio streams."
                     )
-                    + " Copy remaining streams without re-encoding."
+                    + (
+                        " Copy compatible video without re-encoding."
+                        if omit_unsupported_data
+                        else " Copy remaining streams without re-encoding."
+                    )
                 )
+
+                warning = ""
+                if omitted_streams:
+                    from kim_video_process import (
+                        omitted_stream_labels,
+                        video_omission_warning,
+                    )
+
+                    kinds = omitted_stream_labels(omitted_streams)
+                    detail += (
+                        f" Omitted auxiliary streams: {kinds}."
+                    )
+                    retained_pics = [
+                        stream for stream in info.get("video", ())
+                        if stream.get("disposition", {}).get("attached_pic")
+                    ]
+                    if retained_pics:
+                        detail += (
+                            f" Retained attached picture(s): {len(retained_pics)}."
+                        )
+                    warning = video_omission_warning(
+                        [{"status": "change", "omitted_streams": omitted_streams}],
+                        video_copied=True,
+                    )
 
             stem = Path(entry["source"]).stem
             tag = preferences[mode]
@@ -372,6 +509,9 @@ def build_audio_plan(sources, config, destination):
                 codec=codec,
                 encoder=encoder,
                 duration=duration,
+                omitted_streams=omitted_streams,
+                omit_unsupported_data=omit_unsupported_data,
+                warning=warning if mode == "mute" else "",
                 detail=detail,
             )
 
@@ -465,10 +605,20 @@ def verify_audio_output(entry, output, progress):
         maps = ["-map", "0:a:0"]
 
     else:
+        if any(stream.get("codec_type") == "audio" for stream in streams):
+            raise ValueError(
+                "Muted output still contains an audio stream."
+            )
+
+        omitted_indices = set(validated_mute_omission_indices(entry))
+
         expected = [
             stream_signature(stream)
             for stream in entry["info"]["streams"]
-            if stream.get("codec_type") != "audio"
+            if (
+                stream.get("codec_type") != "audio"
+                and stream.get("index") not in omitted_indices
+            )
         ]
 
         actual = [
@@ -498,6 +648,23 @@ def verify_audio_output(entry, output, progress):
                 if stream.get("codec_type") == "video"
             ],
         ):
+            for field in (
+                "pix_fmt",
+                "color_range",
+                "color_space",
+                "color_transfer",
+                "color_primaries",
+                "chroma_location",
+            ):
+                orig_val = original.get(field)
+                if orig_val not in (None, "", "unknown", "unspecified"):
+                    if copied.get(field) != orig_val:
+                        raise ValueError(
+                            f"Video {field.replace('_', ' ')} changed "
+                            f"during remuxing: expected {orig_val}, "
+                            f"received {copied.get(field)}."
+                        )
+
             original_count = original.get("nb_frames")
             copied_count = copied.get("nb_frames")
 
@@ -597,13 +764,23 @@ def render_audio(
     else:
         progress("Copying video without audio")
 
+        omitted_indices = validated_mute_omission_indices(entry)
         arguments += [
             "-map", "0",
             "-map", "-0:a",
+        ]
+        for index in omitted_indices:
+            arguments += ["-map", f"-0:{index}"]
+        arguments += [
             "-map_metadata", "0",
             "-map_chapters", "0",
             "-c", "copy",
         ]
+        if omitted_indices and entry["muxer"] == "mp4":
+            arguments += [
+                "-write_tmcd", "0",
+                "-movflags", "+faststart+write_colr",
+            ]
 
     arguments += [
         "-f", entry["muxer"], str(output)
@@ -671,9 +848,11 @@ def audio_source_fields(source_layout, sources):
                 QLabel(format_video_duration(info["duration"])),
             )
 
-            video_codecs = ", ".join(
-                stream.get("codec_name", "Unknown").upper()
-                for stream in info["video"]
+            primary = primary_video_stream(info)
+            video_codecs = (
+                primary.get("codec_name", "Unknown").upper()
+                if primary is not None
+                else "Unknown"
             )
 
             audio_codecs = ", ".join(
@@ -808,6 +987,16 @@ def audio_review_values(entry, config):
     target = entry.get("target")
     status = entry["status"]
 
+    audio_count = len(info.get("audio", [])) if info else 0
+    if info:
+        audio_text = (
+            f"{audio_count} → 0"
+            if config["mode"] == "mute" and status == "change"
+            else str(audio_count)
+        )
+    else:
+        audio_text = ""
+
     if status == "change":
         if config["mode"] == "mute":
             action = "Remove audio"
@@ -820,16 +1009,16 @@ def audio_review_values(entry, config):
 
     return (
         Path(entry["source"]).name,
-        str(len(info.get("audio", []))) if info else "",
+        audio_text,
         entry.get("codec", "").upper(),
         Path(target).name if target else "",
         str(Path(target).parent) if target else "",
+        action,
         {
             "change": "Ready",
             "error": "Blocked",
             "skip": "Skipped",
         }.get(status, status),
-        action,
     )
 
 
@@ -839,12 +1028,12 @@ AUDIO_REVIEW_COLUMNS = (
     "Codec",
     "Output filename",
     "Destination",
-    "Status",
     "Action",
+    "Status",
 )
 
 AUDIO_REVIEW_WIDTHS = (
-    225, 125, 90, 285, 210, 80, 130,
+    220, 105, 75, 240, 195, 115, 75,
 )
 
 

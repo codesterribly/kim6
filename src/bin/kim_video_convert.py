@@ -380,6 +380,10 @@ def conversion_container(source, info, settings):
             muxer == "webm"
             and settings["codec"] != "av1"
         )
+        or (
+            muxer == "mov"
+            and settings["codec"] == "av1"
+        )
     ):
         raise ValueError(
             "The selected codec is incompatible with "
@@ -511,17 +515,21 @@ def build_conversion_plan(sources, config, destination):
                     "may not be retained by this AV1 encoder."
                 )
 
+            warning = ""
             if omitted:
-                kinds = ", ".join(
-                    sorted({
-                        stream.get("codec_type", "unknown")
-                        for stream in omitted
-                    })
+                from kim_video_process import (
+                    omitted_stream_labels,
+                    video_omission_warning,
                 )
 
+                kinds = omitted_stream_labels(omitted)
+
                 detail += (
-                    f" Warning: {len(omitted)} additional "
-                    f"stream(s) omitted ({kinds})."
+                    f" Omitted auxiliary streams: {kinds}."
+                )
+                warning = video_omission_warning(
+                    [{"status": "change", "omitted_streams": omitted}],
+                    video_copied=False,
                 )
 
             stem = Path(entry["source"]).stem
@@ -565,6 +573,7 @@ def build_conversion_plan(sources, config, destination):
                 geometry=geometry,
                 duration=info["duration"],
                 omitted_streams=omitted,
+                warning=warning,
                 detail=detail,
             )
 

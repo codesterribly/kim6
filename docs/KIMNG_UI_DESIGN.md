@@ -1881,7 +1881,17 @@ destination-selection implementation was introduced.
 ## Shared video derivative dialogs
 
 Audio extraction, audio removal, animated GIF creation and
-video conversion share native settings and Review Changes.
+video conversion share the common Settings and Review Changes
+navigation. Extended warnings, errors, diagnostic messages, and
+technical explanations must never appear inside review table
+columns. `Status` is always the rightmost column and `Action`
+describes the operation concisely. Consequential stream-omission
+warnings are displayed in a separate word-wrapped panel outside
+the table in both Settings and Review Changes before Apply,
+while exact omitted stream identifiers and stream-copy details
+belong in the collapsible `Details` panel. Long filenames and
+paths elide in the table with full values available via tooltips
+and `Details`.
 
 Video conversion presets populate editable settings rather
 than bypassing graphical review. Review identifies exact
@@ -2609,3 +2619,24 @@ windows and restored splitter positions.
   removal. GPS Apply retains the qualified input trailer.
 - First paint, usable preview and actionable review are distinct
   responsiveness milestones.
+
+
+### Preservation disclosures for video and dependent thumbnails
+
+Video Convert review identifies omitted auxiliary stream kinds and
+recognizable container tags, including attached pictures. Ordinary
+Video Convert retains supported audio streams.
+
+Remove Audio supports creating a silent derivative with explicitly
+reviewed auxiliary stream omissions. Settings and Review Changes
+display concise omission warnings in a separate word-wrapped panel
+outside the table, keep `Status` rightmost with concise `Action`
+labels, and list exact omitted stream identifiers, retained attached
+pictures, and primary video stream-copy behavior in `Details`.
+Apply authorizes the exact reviewed derivative and approved omissions.
+Completion must not claim full preservation when auxiliary streams
+were omitted.
+
+Unsupported codec and container combinations stay blocked in review. Qualified orthogonal transformations of dependent-thumbnail
+MPF files retain the existing preservation classification and display
+the accompanying preservation disclosure.

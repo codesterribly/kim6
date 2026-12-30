@@ -64,13 +64,15 @@ sys.exit(mod.main({[*args, str(source)]!r}))
             self.assertNotIn('UnboundLocalError', res.stderr)
             self.assertNotIn('Traceback', res.stderr)
 
-    def test_health_policy_uses_stat_identity_on_lstat_result(self):
+    def test_health_policy_accepts_unchanged_scan_stamp(self):
         from types import SimpleNamespace
+        from kim_extensions_dialog import inspect_integrity
         from unittest.mock import patch
         with tempfile.TemporaryDirectory(prefix='kimng-99-health-') as tmp:
             src = _make_jpeg(Path(tmp) / 'sample.jpg')
-            stamp = ':'.join(map(str, stat_identity(os.lstat(src))))
-            rows = [{'path': str(src), 'stamp': stamp}]
+            observed = inspect_integrity(src, extensions_only=True)
+            self.assertTrue(observed.get('stamp'), observed)
+            rows = [observed]
             fake_result = SimpleNamespace(
                 path=str(src), status='pass', summary='OK', details='', missing=(), issues=(), findings=(), warnings=(),
             )

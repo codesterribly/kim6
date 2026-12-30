@@ -165,7 +165,23 @@ def _prepare_strip(plan, entry, snapshot, output):
             if reference != snapshot:
                 original_profiles = color_profiles(snapshot)
 
-        write_exiftool(reference, output, assignments, removal=True)
+        dji_mpf_gps = False
+        if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
+            from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
+            from kim_metadata_execution import jpeg_preservation_data
+
+            try:
+                dji_mpf_gps = (
+                    inspect_dependent_thumbnail_mpf(jpeg_preservation_data(reference)).get('camera')
+                    == 'dji'
+                )
+            except (GainMapError, OSError, ValueError):
+                dji_mpf_gps = False
+
+        write_exiftool(
+            reference, output, assignments, removal=True,
+            allow_dji_gps_makernote_offset=dji_mpf_gps,
+        )
 
         samsung_mcc_removed = False
         if fmt == 'jpeg' and mode == 'gps' and not remove_ai:
@@ -173,6 +189,7 @@ def _prepare_strip(plan, entry, snapshot, output):
                 jpeg_preservation_data,
                 normalize_staged_gps_mpf,
                 remove_staged_samsung_mcc,
+                strip_staged_dji_xmp_location,
             )
             from kim_samsung_sef import SEFError, qualify_descriptive_sef_data
 
@@ -187,6 +204,8 @@ def _prepare_strip(plan, entry, snapshot, output):
                 remove_staged_samsung_mcc(reference, output)
             else:
                 normalize_staged_gps_mpf(reference, output)
+                if dji_mpf_gps:
+                    strip_staged_dji_xmp_location(output)
 
         source_identity = source_token(snapshot.lstat())
         output_identity = source_token(output.lstat())
@@ -205,6 +224,7 @@ def _prepare_strip(plan, entry, snapshot, output):
             removal=True, encoded_format=fmt.upper(),
             jpeg_verification=jpeg_verification,
             capture_profiles=True,
+            allow_dji_xmp_removed=dji_mpf_gps,
         )
 
     encoded_format = fmt.upper()
