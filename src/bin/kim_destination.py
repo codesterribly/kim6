@@ -318,24 +318,22 @@ def publish_reviewed_derivative(
             f'/proc/self/fd/{stage_fd}'
         ) / stage.name
 
-        # Revalidate the logical alias and source immediately
-        # before the existing atomic no-replace publisher.
-        verify_entry(entry)
-        if 'preservation_class' in entry:
-            verify_reviewed_classification(
-                entry['source'], entry['preservation_class'], entry.get('warnings') or [],
-            )
-
         validate_workflow_component(target.name)
 
-        # Composition callers may have additional approved sources.
-        # Validate them against the frozen review before publication.
-        revalidate()
+        def verify_before_link():
+            # Additional approved sources and dependencies may be expensive to check.
+            revalidate()
+            verify_entry(entry)
+            if 'preservation_class' in entry:
+                verify_reviewed_classification(
+                    entry['source'], entry['preservation_class'], entry.get('warnings') or [],
+                )
 
         publish_completed_file(
             pinned_stage,
             parent_fd,
             target.name,
+            revalidate=verify_before_link,
         )
         try:
             os.fsync(parent_fd)

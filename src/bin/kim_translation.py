@@ -15,11 +15,14 @@ _RTL_PREFIXES = frozenset({"ar", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"}
 _CATALOG_CACHE: dict[tuple[str, tuple[str, ...]], gettext.NullTranslations] = {}
 
 
+_DEFAULT_LOCALEDIR = str(Path(__file__).resolve().parent.parent / "locale")
+
+
 def _localedir() -> str:
     override = os.environ.get("TEXTDOMAINDIR")
     if override:
         return override
-    return str(Path(__file__).resolve().parent.parent / "locale")
+    return _DEFAULT_LOCALEDIR
 
 
 def _active_languages() -> tuple[str, ...]:

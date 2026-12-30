@@ -399,3 +399,140 @@ class AcknowledgedBatchWorkerTests(unittest.TestCase):
         self.assertTrue(worker.wait(2000))
         app.processEvents()
         self.assertEqual(collected, list(range(200)))
+
+    def test_cancel_wakes_acknowledgment_wait_immediately(self):
+        import threading
+        import time
+        from kim_review_ui import AcknowledgedBatchWorker
+
+        entered = threading.Event()
+
+        class BlockedProducer(AcknowledgedBatchWorker):
+            def __init__(self):
+                super().__init__(generation=7)
+                self.returned = None
+
+            def run(self):
+                entered.set()
+                self.returned = self.emit_batch((1, 2, 3))
+
+        worker = BlockedProducer()
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.cancel)
+        self.assertEqual(worker.generation, 7)
+
+        worker.start()
+        self.assertTrue(entered.wait(1.0))
+        t0 = time.monotonic()
+        worker.cancel()
+        self.assertTrue(worker.wait(2000))
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        self.assertFalse(worker.returned)
+        self.assertTrue(worker.is_cancelled())
+        self.assertLess(elapsed_ms, 15.0, f"cancel took {elapsed_ms:.2f} ms")
+
+    def test_cancel_before_emit_and_bounded_10k_delivery(self):
+        from PySide6.QtCore import Qt
+        from kim_review_ui import AcknowledgedBatchWorker
+
+        cancelled_worker = AcknowledgedBatchWorker(generation="g1")
+        cancelled_worker.cancel()
+        self.assertFalse(cancelled_worker.emit_batch((1,)))
+        self.assertEqual(cancelled_worker.emitted_batches, 0)
+
+        class Producer10k(AcknowledgedBatchWorker):
+            def run(self):
+                self.emit_batches(range(10000), batch_size=128, flush_interval=0.05)
+
+        worker = Producer10k(generation="g2")
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.cancel)
+        collected = []
+
+        def on_batch(batch):
+            try:
+                collected.extend(batch)
+            finally:
+                worker.acknowledge_batch()
+
+        worker.batch_ready.connect(on_batch, Qt.DirectConnection)
+        worker.start()
+        self.assertTrue(worker.wait(5000))
+        self.assertEqual(collected, list(range(10000)))
+        self.assertEqual(worker.max_in_flight, 1)
+        self.assertEqual(worker.emitted_batches, 80)
+
+
+class DestinationLifecycleEdgeCaseTests(unittest.TestCase):
+    def test_failed_replan_forces_replan_on_returning_to_previous_directory(self):
+        from PySide6.QtWidgets import QDialog
+        from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+        app = QApplication.instance() or QApplication([])
+        parent = QDialog()
+        self.addCleanup(parent.deleteLater)
+        controls = DestinationControls("", "/tmp", "Choose", parent=parent)
+        events = []
+
+        def replan(directory):
+            events.append(("replan", directory))
+            return directory != "/bad"
+
+        lifecycle = DestinationReviewLifecycle(
+            controls,
+            parent,
+            invalidate=lambda: events.append(("invalidate",)),
+            replan=replan,
+            unchanged=lambda: events.append(("unchanged",)),
+        )
+
+        lifecycle.submitted("/bad")
+        self.assertTrue(lifecycle.dirty)
+        self.assertEqual(lifecycle.directory, "")
+        self.assertIn(("replan", "/bad"), events)
+
+        events.clear()
+        lifecycle.submitted("")
+        self.assertIn(("replan", ""), events)
+        self.assertNotIn(("unchanged",), events)
+        self.assertFalse(lifecycle.dirty)
+
+        lifecycle.close()
+        events.clear()
+        controls.edited.emit()
+        controls.submitted.emit("/other")
+        controls.validation_failed.emit("invalid")
+        self.assertEqual(events, [])
+        self.assertFalse(lifecycle.timer.isActive())
+
+    def test_preserve_alias_triggers_replan_with_logical_path(self):
+        import tempfile
+        from pathlib import Path
+        from PySide6.QtWidgets import QDialog
+        from kim_review_ui import DestinationControls, DestinationReviewLifecycle
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            real = root / "real"
+            real.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(real)
+
+            parent = QDialog()
+            self.addCleanup(parent.deleteLater)
+            controls = DestinationControls(
+                str(real), str(root), "Choose", parent=parent, preserve_alias=True,
+            )
+            replanned = []
+            lifecycle = DestinationReviewLifecycle(
+                controls,
+                parent,
+                invalidate=lambda: None,
+                replan=lambda d: replanned.append(d) or True,
+                unchanged=lambda: None,
+            )
+            controls.entry.setText(str(alias))
+            controls.submit()
+            self.assertEqual(replanned, [str(alias)])
+            lifecycle.close()

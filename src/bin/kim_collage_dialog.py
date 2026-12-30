@@ -668,7 +668,7 @@ def collect_collage_plan(pictures, initial=None):
             return
 
         import random
-        from kim_composition import freeze_collage_settings
+        from kim_composition_planning import freeze_collage_settings
 
         try:
             if shuffle.isChecked():

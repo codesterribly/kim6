@@ -1567,33 +1567,69 @@ def run_selection(inputs, *, integrity=True):
             super().__init__(parent)
             self.rows = []
             self.statuses = []
+            self.display_statuses = []
             self.paths = []
             self.filenames = []
+            self.filenames_fold = []
+            self.formats = []
+            self.dimensions = []
             self.size_labels = []
+            self.size_sort = []
+            self.ext_labels = []
+            self.sugg_labels = []
+            self.frames = []
+            self.limited_flags = []
             self.mode = "all"
+            self._active_keys = visible_health_checks("all")
+            self._unknown_label = tr("Unknown")
+            self._failed_suffix = tr(" failed")
+            self._warning_suffix = tr(" warning")
+            self._limited_label = tr("Limited")
+            self._complete_label = tr("Complete")
+            self._unchecked_result = health_result("unchecked", "")
+            self._check_titles = tuple(check_titles.items())
             self.diagnostic_cache = {}
             self.check_inventory = []
 
+        def _display_status(self, status, checks):
+            if status in ("diagnostic_failed", "diagnostic_warning"):
+                wanted = "failed" if status == "diagnostic_failed" else "warning"
+                active = self._active_keys
+                affected = [
+                    title
+                    for key, title in self._check_titles
+                    if key in active
+                    and checks.get(key, {}).get("status") == wanted
+                ]
+                if len(affected) == 1:
+                    return affected[0] + (
+                        self._failed_suffix if wanted == "failed" else self._warning_suffix
+                    )
+            return labels[status]
+
+        def _is_limited(self, checks):
+            unchecked = self._unchecked_result
+            active = self._active_keys
+            return health_coverage_limited({
+                key: checks.get(key, unchecked) for key in active
+            })
+
         def active_checks(self, number):
             observed = self.check_inventory[number]
-
+            unchecked = self._unchecked_result
             return {
-                key: observed.get(
-                    key, health_result("unchecked", "")
-                )
-                for key in visible_health_checks(self.mode)
+                key: observed.get(key, unchecked)
+                for key in self._active_keys
             }
 
         def limited(self, number):
-            return health_coverage_limited(
-                self.active_checks(number)
-            )
+            return self.limited_flags[number]
 
         def rowCount(self, parent=QModelIndex()):
             return 0 if parent.isValid() else len(self.rows)
 
         def columnCount(self, parent=QModelIndex()):
-            return len(self.headers)
+            return 12
 
         def headerData(self, section, orientation, role):
             if (
@@ -1607,113 +1643,80 @@ def run_selection(inputs, *, integrity=True):
             if not index.isValid():
                 return None
 
-            row = self.rows[index.row()]
-            status = self.statuses[index.row()]
-            column = index.column()
+            r = index.row()
+            c = index.column()
 
-            if role == Qt.ToolTipRole:
-                return (
-                    row["path"] + "\n"
-                    + row.get("findings", "")
-                )
-
-            if role == Qt.DecorationRole and column == 2:
-                return QIcon.fromTheme(icons[status])
-
-            if role not in (Qt.DisplayRole, Qt.UserRole):
+            if role == Qt.DisplayRole:
+                if c == 0:
+                    return self.filenames[r]
+                if c == 1:
+                    return self.formats[r]
+                if c == 2:
+                    return self.display_statuses[r]
+                if c == 3:
+                    return self.dimensions[r]
+                if c == 4:
+                    return self.size_labels[r]
+                if c == 5:
+                    return self.ext_labels[r]
+                if c == 6:
+                    return self.sugg_labels[r]
+                if c == 7:
+                    return self.frames[r]
+            elif role == Qt.UserRole:
+                if c == 4:
+                    return self.size_sort[r]
+                if c == 0:
+                    return self.filenames[r]
+                if c == 1:
+                    return self.formats[r]
+                if c == 2:
+                    return self.display_statuses[r]
+                if c == 3:
+                    return self.dimensions[r]
+                if c == 5:
+                    return self.ext_labels[r]
+                if c == 6:
+                    return self.sugg_labels[r]
+                if c == 7:
+                    return self.frames[r]
+            elif role == Qt.ToolTipRole:
+                row = self.rows[r]
+                return row["path"] + "\n" + row.get("findings", "")
+            elif role == Qt.DecorationRole and c == 2:
+                return QIcon.fromTheme(icons[self.statuses[r]])
+            else:
                 return None
 
-            if column >= 8:
-                number = index.row()
-
-                cached = self.diagnostic_cache.get(number)
-
+            if c >= 8:
+                cached = self.diagnostic_cache.get(r)
                 if cached is None:
-                    observed = self.check_inventory[number]
-                    checks = self.active_checks(number)
-
+                    observed = self.check_inventory[r]
+                    checks = self.active_checks(r)
                     counts = summarize_health_checks(checks)
-
-                    limited = health_coverage_limited(checks)
-
+                    limited = self.limited_flags[r]
                     decoding = observed.get(
                         "decoding",
-                        health_result("unchecked", ""),
+                        self._unchecked_result,
                     )["status"]
-
                     cached = (
                         counts["warnings"],
                         counts["advisories"],
                         limited,
                         decoding,
                     )
+                    self.diagnostic_cache[r] = cached
 
-                    self.diagnostic_cache[number] = cached
-
-                value = cached[column - 8]
-
-                if column in (8, 9):
+                value = cached[c - 8]
+                if c in (8, 9):
                     return value
-
-                if column == 10:
+                if c == 10:
                     if role == Qt.UserRole:
                         return int(value)
-
-                    return (
-                        tr("Limited")
-                        if value
-                        else tr("Complete")
-                    )
-
+                    return self._limited_label if value else self._complete_label
                 return result_labels.get(value, value)
 
-            size = row.get("size", "")
-
-            if role == Qt.UserRole and column == 4:
-                return size if isinstance(size, int) else -1
-
-            if isinstance(size, int):
-                size = self.size_labels[index.row()]
-
-            display_status = labels[status]
-
-            if column == 2 and status in (
-                "diagnostic_failed", "diagnostic_warning"
-            ):
-                wanted = (
-                    "failed" if status == "diagnostic_failed"
-                    else "warning"
-                )
-
-                checks = self.check_inventory[index.row()]
-                active = visible_health_checks(self.mode)
-
-                affected = [
-                    title
-                    for key, title in check_titles.items()
-                    if key in active
-                    and checks.get(key, {}).get("status") == wanted
-                ]
-
-                if len(affected) == 1:
-                    display_status = affected[0] + (
-                        tr(" failed")
-                        if wanted == "failed"
-                        else tr(" warning")
-                    )
-
-            values = (
-                self.filenames[index.row()],
-                row.get("format") or tr("Unknown"),
-                display_status,
-                row.get("dimensions", ""),
-                size,
-                "." + row["extension"] if row["extension"] else "",
-                "." + row["suggested"] if row["suggested"] else "",
-                row.get("frames", ""),
-            )
-
-            return values[column]
+            return None
 
         def append(self, rows):
             if not rows:
@@ -1725,29 +1728,61 @@ def run_selection(inputs, *, integrity=True):
                 QModelIndex(), start, start + len(rows) - 1
             )
 
+            unknown = self._unknown_label
+            mode = self.mode
+            new_checks = [named_health_checks(row) for row in rows]
+            new_paths = []
+            new_names = []
+            new_names_fold = []
+            new_formats = []
+            new_dims = []
+            new_size_labels = []
+            new_size_sort = []
+            new_ext = []
+            new_sugg = []
+            new_frames = []
+            new_statuses = []
+            new_disp_statuses = []
+            new_limited = []
+
+            for row, checks in zip(rows, new_checks):
+                path = row["path"]
+                name = os.path.basename(path)
+                size = row.get("size", "")
+                is_int = isinstance(size, int)
+                ext = row["extension"]
+                sugg = row["suggested"]
+                status = classification(row, mode, checks=checks)
+
+                new_paths.append(path.casefold())
+                new_names.append(name)
+                new_names_fold.append(name.casefold())
+                new_formats.append(row.get("format") or unknown)
+                new_dims.append(row.get("dimensions", ""))
+                new_size_labels.append(format_health_size(size) if is_int else size)
+                new_size_sort.append(size if is_int else -1)
+                new_ext.append("." + ext if ext else "")
+                new_sugg.append("." + sugg if sugg else "")
+                new_frames.append(row.get("frames", ""))
+                new_statuses.append(status)
+                new_disp_statuses.append(self._display_status(status, checks))
+                new_limited.append(self._is_limited(checks))
+
             self.rows.extend(rows)
-            self.check_inventory.extend(
-                named_health_checks(row) for row in rows
-            )
-            self.paths.extend(
-                row["path"].casefold() for row in rows
-            )
-            self.filenames.extend(
-                Path(row["path"]).name for row in rows
-            )
-            self.size_labels.extend(
-                format_health_size(row.get("size"))
-                if isinstance(row.get("size"), int)
-                else row.get("size")
-                for row in rows
-            )
-            self.statuses.extend(
-                classification(
-                    row, self.mode,
-                    checks=self.check_inventory[number],
-                )
-                for number, row in enumerate(rows, start)
-            )
+            self.check_inventory.extend(new_checks)
+            self.paths.extend(new_paths)
+            self.filenames.extend(new_names)
+            self.filenames_fold.extend(new_names_fold)
+            self.formats.extend(new_formats)
+            self.dimensions.extend(new_dims)
+            self.size_labels.extend(new_size_labels)
+            self.size_sort.extend(new_size_sort)
+            self.ext_labels.extend(new_ext)
+            self.sugg_labels.extend(new_sugg)
+            self.frames.extend(new_frames)
+            self.statuses.extend(new_statuses)
+            self.display_statuses.extend(new_disp_statuses)
+            self.limited_flags.extend(new_limited)
 
             self.endInsertRows()
 
@@ -1755,12 +1790,18 @@ def run_selection(inputs, *, integrity=True):
             self.beginResetModel()
             self.diagnostic_cache.clear()
             self.mode = mode
-            self.statuses = [
-                classification(row, mode, checks=checks)
-                for row, checks in zip(
-                    self.rows, self.check_inventory
-                )
-            ]
+            self._active_keys = visible_health_checks(mode)
+            new_statuses = []
+            new_disp_statuses = []
+            new_limited = []
+            for row, checks in zip(self.rows, self.check_inventory):
+                status = classification(row, mode, checks=checks)
+                new_statuses.append(status)
+                new_disp_statuses.append(self._display_status(status, checks))
+                new_limited.append(self._is_limited(checks))
+            self.statuses = new_statuses
+            self.display_statuses = new_disp_statuses
+            self.limited_flags = new_limited
             self.endResetModel()
 
         def clear(self):
@@ -1770,8 +1811,17 @@ def run_selection(inputs, *, integrity=True):
             self.check_inventory.clear()
             self.paths.clear()
             self.filenames.clear()
+            self.filenames_fold.clear()
+            self.formats.clear()
+            self.dimensions.clear()
             self.size_labels.clear()
+            self.size_sort.clear()
+            self.ext_labels.clear()
+            self.sugg_labels.clear()
+            self.frames.clear()
             self.statuses.clear()
+            self.display_statuses.clear()
+            self.limited_flags.clear()
             self.endResetModel()
 
     class Filter(QSortFilterProxyModel):
@@ -1779,8 +1829,30 @@ def run_selection(inputs, *, integrity=True):
             super().__init__(parent)
             self.term = ""
             self.status = ""
+            self._status_kind = 0  # 0=all, 1=attention, 2=coverage, 3=set, 4=exact
+            self._status_set = ()
             self.setSortRole(Qt.UserRole)
             self.setSortCaseSensitivity(Qt.CaseInsensitive)
+
+        def _compile_status(self, status):
+            if not status:
+                self._status_kind = 0
+                self._status_set = ()
+            elif status == "attention":
+                self._status_kind = 1
+                self._status_set = HEALTH_PROBLEM_STATUSES
+            elif status == "group:coverage":
+                self._status_kind = 2
+                self._status_set = ()
+            elif status.startswith("group:"):
+                self._status_kind = 3
+                self._status_set = HEALTH_STATUS_GROUPS.get(
+                    status.removeprefix("group:"),
+                    (),
+                )
+            else:
+                self._status_kind = 4
+                self._status_set = ()
 
         def set_filter(self, term, status):
             """Update filter criteria using the supported Qt 6.9+ API."""
@@ -1793,38 +1865,53 @@ def run_selection(inputs, *, integrity=True):
                 self.beginFilterChange()
                 self.term = term
                 self.status = status
+                self._compile_status(status)
                 self.endFilterChange(
                     QSortFilterProxyModel.Direction.Rows
                 )
             else:
                 self.term = term
                 self.status = status
+                self._compile_status(status)
                 self.invalidateFilter()
 
         def filterAcceptsRow(self, row, parent):
             model = self.sourceModel()
-
-            if self.term and self.term not in model.paths[row]:
+            term = self.term
+            if term and term not in model.paths[row]:
                 return False
 
-            status = model.statuses[row]
-
-            if not self.status:
+            kind = self._status_kind
+            if kind == 0:
                 return True
+            if kind == 2:
+                return model.limited_flags[row]
+            if kind == 4:
+                return model.statuses[row] == self.status
+            return model.statuses[row] in self._status_set
 
-            if self.status == "attention":
-                return status in HEALTH_PROBLEM_STATUSES
-
-            if self.status == "group:coverage":
-                return model.limited(row)
-
-            if self.status.startswith("group:"):
-                return status in HEALTH_STATUS_GROUPS.get(
-                    self.status.removeprefix("group:"),
-                    (),
-                )
-
-            return self.status == status
+        def lessThan(self, left, right):
+            model = self.sourceModel()
+            col = left.column()
+            lr = left.row()
+            rr = right.row()
+            if col == 0:
+                return model.filenames_fold[lr] < model.filenames_fold[rr]
+            if col == 4:
+                return model.size_sort[lr] < model.size_sort[rr]
+            if col == 1:
+                return model.formats[lr].casefold() < model.formats[rr].casefold()
+            if col == 2:
+                return model.display_statuses[lr].casefold() < model.display_statuses[rr].casefold()
+            if col == 3:
+                return model.dimensions[lr] < model.dimensions[rr]
+            if col == 5:
+                return model.ext_labels[lr].casefold() < model.ext_labels[rr].casefold()
+            if col == 6:
+                return model.sugg_labels[lr].casefold() < model.sugg_labels[rr].casefold()
+            if col == 7:
+                return model.frames[lr] < model.frames[rr]
+            return super().lessThan(left, right)
 
     class Inspector(QDialog):
         def __init__(self):

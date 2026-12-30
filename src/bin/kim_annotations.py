@@ -181,19 +181,114 @@ def camera_details(row, selected):
     return '\n'.join(f'{label}: {values[key]}' for label, key in CAMERA_FIELDS if values.get(key))
 
 
-def metadata(path):
-    try:
-        row, _, _ = read_tags(path, TAGS)
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-        return dict(capture='', camera='', caption='')
+def _extract_metadata_fields(row):
     def first(keys):
         return next((text for key in keys if (text := clean_text(row.get(key)))), '')
     return dict(capture=first(CAPTURE), camera=' - '.join(filter(None, (first(CAMERA), first(LENS)))),
                 caption=first(DESCRIPTION))
 
 
-def caption_text(path, mode, index=1, date=False, camera=False, custom=''):
-    fields = metadata(path) if mode in ('capture', 'camera', 'embedded') or date or camera else {}
+def metadata(path):
+    try:
+        row, _, _ = read_tags(path, TAGS)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+        return dict(capture='', camera='', caption='')
+    return _extract_metadata_fields(row)
+
+
+def metadata_batch(paths):
+    """Read annotation metadata for unique paths in one owned ExifTool call.
+
+    Verifies source identity before and after reading; falls back to the
+    single-file protected reader on any batch failure or identity mismatch.
+    """
+    unique = []
+    seen = set()
+    for raw in paths:
+        norm = os.path.abspath(raw)
+        if norm not in seen:
+            seen.add(norm)
+            unique.append(norm)
+    if not unique:
+        return {}
+    if len(unique) == 1:
+        return {unique[0]: metadata(unique[0])}
+
+    result = {}
+    batchable = [p for p in unique if '\n' not in p and '\r' not in p]
+    for p in unique:
+        if p not in batchable:
+            result[p] = metadata(p)
+
+    if not batchable:
+        return result
+
+    before = {}
+    readable = []
+    for p in batchable:
+        try:
+            before[p] = identity(os.lstat(p))
+            readable.append(p)
+        except OSError:
+            result[p] = dict(capture='', camera='', caption='')
+
+    if len(readable) <= 1:
+        for p in readable:
+            result[p] = metadata(p)
+        return result
+
+    import tempfile
+    argfile = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', prefix='.exif-batch-', suffix='.txt',
+            encoding='utf-8', delete=False,
+        ) as handle:
+            argfile = handle.name
+            for p in readable:
+                handle.write(p + '\n')
+
+        with trace_phase_scope("inspection", default_only=True):
+            proc = run_process(
+                ["exiftool", "-json", "-G1", "-a", "-charset", "filename=utf8"]
+                + ["-" + tag for tag in TAGS]
+                + ["-@", argfile],
+                timeout=max(150, len(readable) * 5),
+            )
+        rows = json.loads(proc.stdout)
+        if not isinstance(rows, list):
+            raise ValueError("Invalid batch metadata response")
+        by_file = {}
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("SourceFile"), str):
+                by_file[os.path.abspath(row["SourceFile"])] = row
+        for p in readable:
+            try:
+                after = identity(os.lstat(p))
+            except OSError:
+                result[p] = dict(capture='', camera='', caption='')
+                continue
+            row = by_file.get(p)
+            if after == before[p] and row is not None:
+                result[p] = _extract_metadata_fields(row)
+            else:
+                result[p] = metadata(p)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+        for p in readable:
+            if p not in result:
+                result[p] = metadata(p)
+    finally:
+        if argfile is not None:
+            try:
+                os.unlink(argfile)
+            except OSError:
+                pass
+    return result
+
+
+def caption_text(path, mode, index=1, date=False, camera=False, custom='', *, fields=None):
+    if fields is None:
+        fields = metadata(path) if mode in ('capture', 'camera', 'embedded') or date or camera else {}
     filename = clean_text(Path(path).name)
     primary = {'none': '', 'number': str(index), 'filename': filename,
                'both': f'{index}. {filename}', 'capture': fields.get('capture', ''),
@@ -354,16 +449,69 @@ def write_contactsheet_plan(arguments):
     return 0
 
 
+def _validate_annotation_params(width, height, pixels, background):
+    width, height, pixels = int(width), int(height), int(pixels)
+    if not (16 <= width <= 10000 and 8 <= height <= 10000 and 4 <= pixels <= 512):
+        raise ValueError('Invalid annotation dimensions')
+    if background not in ('white', 'black'):
+        raise ValueError('Invalid annotation background')
+    return width, height, pixels
+
+
+def run_batch(manifest_path):
+    """Render multiple literal annotation labels in one isolated Qt helper."""
+    from kim_process import _SHELL_GROUP
+    _SHELL_GROUP.set(True)
+    jobs = json.loads(Path(manifest_path).read_text(encoding='utf-8'))
+    if not isinstance(jobs, list) or not jobs:
+        raise ValueError('Invalid annotation batch manifest')
+
+    validated = []
+    meta_paths = []
+    for job in jobs:
+        if not isinstance(job, dict):
+            raise ValueError('Invalid annotation job entry')
+        source = str(job['source'])
+        output = str(job['output'])
+        width, height, pixels = _validate_annotation_params(
+            job['width'], job['height'], job['pixels'], job['background']
+        )
+        background = job['background']
+        mode = str(job['mode'])
+        index = int(job['index'])
+        date = bool(job['date'])
+        camera = bool(job['camera'])
+        custom = str(job.get('custom', ''))
+        needs_meta = mode in ('capture', 'camera', 'embedded') or date or camera
+        if needs_meta:
+            meta_paths.append(source)
+        validated.append((
+            source, output, width, height, pixels,
+            background, mode, index, date, camera, custom, needs_meta,
+        ))
+
+    meta_cache = metadata_batch(meta_paths) if meta_paths else {}
+
+    os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication(sys.argv[:1])
+    for (source, output, width, height, pixels,
+         background, mode, index, date, camera, custom, needs_meta) in validated:
+        fields = meta_cache.get(os.path.abspath(source)) if needs_meta else {}
+        paint_label(
+            caption_text(source, mode, index, date, camera, custom, fields=fields),
+            output, width, height, pixels, background,
+        )
+    return 0
+
+
 def main():
     # All text travels as data arguments; output and dimensions are job-owned.
     # The shell publication monitor owns this process group and all delegates.
     from kim_process import _SHELL_GROUP
     _SHELL_GROUP.set(True)
     source, output, width, height, pixels, background, mode, index, date, camera, custom = sys.argv[1:]
-    width, height, pixels = int(width), int(height), int(pixels)
-    if not (16 <= width <= 10000 and 8 <= height <= 10000 and 4 <= pixels <= 512):
-        raise ValueError('Invalid annotation dimensions')
-    if background not in ('white', 'black'): raise ValueError('Invalid annotation background')
+    width, height, pixels = _validate_annotation_params(width, height, pixels, background)
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     from PySide6.QtGui import QGuiApplication
     app = QGuiApplication(sys.argv[:1])
@@ -373,4 +521,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(write_contactsheet_plan(sys.argv[2:]) if sys.argv[1:2] == ['--plan-contactsheet'] else main())
+    if sys.argv[1:2] == ['--plan-contactsheet']:
+        raise SystemExit(write_contactsheet_plan(sys.argv[2:]))
+    if sys.argv[1:2] == ['--batch'] and len(sys.argv) == 3:
+        raise SystemExit(run_batch(sys.argv[2]))
+    raise SystemExit(main())

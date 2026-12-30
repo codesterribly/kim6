@@ -3174,15 +3174,20 @@ _OBSERVATION_PROJECTIONS = {
     "%m|%w|%h|%[orientation]\n": (0, 1, 2, 4),
     "%m|%w|%h|%n\n": (0, 1, 2, 3),
     "%m|%w|%h|%n|%[orientation]\n": (0, 1, 2, 3, 4),
+    "%m|%w|%h|%[orientation]|%[colorspace]|%n\n": (0, 1, 2, 4, 6, 3),
     "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]\n": (0, 1, 2, 3, 4, 5, 6),
     "%m|%w|%h|%n|%[orientation]|%z|%[colorspace]|%[channels]\n": (0, 1, 2, 3, 4, 5, 6, 7),
+    "%m %w %h %n %z\n": (0, 1, 2, 3, 5),
     "%m %w %h %n\n": (0, 1, 2, 3),
     "%m %w %h\n": (0, 1, 2),
     "%m %w %h": (0, 1, 2),
     "%w|%h|%[orientation]\n": (1, 2, 4),
+    "%w|%h\n": (1, 2),
     "%w %h": (1, 2),
     "%z|%[channels]|%[colorspace]\n": (5, 7, 6),
+    "%z|%[channels]\n": (5, 7),
     "%z|%[channels]": (5, 7),
+    "%[colorspace]\n": (6,),
     "%[colorspace]": (6,),
 }
 
@@ -8458,6 +8463,29 @@ def verify_image_approval_against_request(plan, expected_request):
             raise ValueError("Approved AVIF/HEIC settings differ from request.")
         if conversion_jxl_settings(plan_config) != conversion_jxl_settings(expected_config):
             raise ValueError("Approved JPEG XL settings differ from request.")
+        if "reviewed_targets" in expected_request:
+            reviewed_targets = expected_request.get("reviewed_targets")
+            if (
+                not isinstance(reviewed_targets, dict)
+                or set(reviewed_targets) != set(active_sources)
+            ):
+                raise ValueError("Incomplete independent conversion target map.")
+            selected_keys = {
+                physical_target_key(source)
+                for source in expected_norm
+            }
+            seen_target_keys = set()
+            for entry in entries:
+                source = logical_absolute(entry["source"])
+                if entry["target"] != reviewed_targets[source]:
+                    raise ValueError("Reviewed conversion filename changed.")
+                target_key = physical_target_key(entry["target"])
+                if target_key in selected_keys:
+                    raise ValueError("Conversion output aliases a selected source.")
+                if target_key in seen_target_keys:
+                    raise ValueError("Duplicate approved conversion target.")
+                seen_target_keys.add(target_key)
+
         categories = admit_conversion_plan(plan)
         verify_plan(plan)
         return _make_validated_approval(

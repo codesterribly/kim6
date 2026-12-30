@@ -1490,7 +1490,9 @@ def validate_workflow_component(
     )
 
 
-def publish_completed_file(stage, directory_fd, name, *, error_type=ProcessError):
+def publish_completed_file(
+    stage, directory_fd, name, *, error_type=ProcessError, revalidate=None,
+):
     """Publish a completed file with one atomic no-replace link; never renumber.
 
     The private stage remains until caller cleanup. After linking, failures must
@@ -1516,6 +1518,8 @@ def publish_completed_file(stage, directory_fd, name, *, error_type=ProcessError
             if exc.errno in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
                 raise error_type('Unsupported destination filesystem: completed-file durability synchronization unavailable: ' + str(exc)) from exc
             raise
+        if revalidate is not None:
+            revalidate()
         if source_token(os.stat(stage, follow_symlinks=False)) != source_token(info):
             raise error_type('Staged output changed before publication')
         checkpoint()

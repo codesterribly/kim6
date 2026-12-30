@@ -26,6 +26,22 @@ from kim_process import (
 )
 from kim_process import composition_stage, run_observed, trace_span
 from kim_video_process import ffmpeg_video_encoders, run_ffmpeg_progress
+from kim_composition_planning import (
+    COLLAGE_FRAME_GEOMETRY,
+    COLLAGE_LAYOUTS,
+    COLLAGE_MAX_IMAGES,
+    COLLAGE_MAX_SPACING,
+    CONTACT_CHOICES,
+    CONTACT_DEFAULTS,
+    PDF_LAYOUTS,
+    collage_slots,
+    contact_dimensions,
+    contact_page_plans,
+    freeze_collage_settings,
+    validate_contact_settings,
+    validate_gallery_settings,
+    validate_pdf_settings,
+)
 
 
 def _valid_geometry_observation(observation, expected_identity):
@@ -933,78 +949,6 @@ def choose_cli_target(
 # Each record is (columns, rows, cell width, cell height,
 #                 page width, page height).
 
-PDF_LAYOUTS = {
-    "album": {
-        "1": (1, 1, 575, 820, 595, 842),
-        "2": (1, 1, 820, 575, 842, 595),
-        "3": (1, 2, 380, 285, 842, 595),
-        "4": (2, 1, 285, 427, 595, 842),
-        "5": (2, 2, 410, 280, 842, 595),
-        "6": (3, 2, 185, 277, 595, 842),
-        "7": (3, 4, 270, 135, 842, 595),
-        "8": (4, 4, 200, 135, 842, 595),
-    },
-    "print": {
-        "1": (2, 2, 368, 255, 842, 595),
-        "2": (1, 2, 283, 425, 842, 1191),
-        "3": (1, 2, 326, 425, 842, 1191),
-        "4": (1, 2, 369, 510, 842, 1191),
-        "5": (1, 1, 709, 567, 842, 595),
-        "6": (3, 2, 160, 300, 595, 842),
-        "7": (4, 5, 110, 150, 595, 842),
-    },
-}
-
-
-def validate_pdf_settings(operation, settings, source_count):
-    """Reject invalid or incomplete reviewed PDF configuration."""
-    if operation not in PDF_LAYOUTS:
-        raise ValueError("Invalid PDF composition operation.")
-
-    if settings.get("layout") not in PDF_LAYOUTS[operation]:
-        raise ValueError("Invalid PDF layout.")
-
-    if source_count < 1:
-        raise ValueError("No approved images.")
-
-    if operation == "print":
-        if set(settings) != {"layout"}:
-            raise ValueError("Unexpected Print configuration.")
-        return
-
-    if source_count > 200:
-        raise ValueError("PDF Album supports up to 200 images.")
-
-    if set(settings) != {
-        "layout", "caption_mode", "capture_date",
-        "camera_lens", "captions",
-    }:
-        raise ValueError("Incomplete PDF Album configuration.")
-
-    if settings["caption_mode"] not in (
-        "none", "embedded", "filename", "custom"
-    ):
-        raise ValueError("Invalid caption source.")
-
-    for key in ("capture_date", "camera_lens"):
-        if type(settings[key]) is not bool:
-            raise ValueError("Invalid annotation setting.")
-
-    captions = settings["captions"]
-
-    if (
-        not isinstance(captions, (list, tuple))
-        or len(captions) != source_count
-        or any(
-            not isinstance(value, str)
-            or "\0" in value
-            or len(value) > 16384
-            for value in captions
-        )
-    ):
-        raise ValueError("Invalid ordered caption inventory.")
-
-
 @trace_span("output.verification", detail=False)
 def verify_pdf_document(path, expected_pages, width, height):
     """Fully decode the PDF and verify its exact page geometry."""
@@ -1053,6 +997,54 @@ def render_annotation(
         ])
 
 
+def render_annotations(jobs, *, workspace=None):
+    """Render literal text labels in one owned, cancellable Qt helper."""
+    if not jobs:
+        return
+    if len(jobs) == 1:
+        job = jobs[0]
+        render_annotation(
+            job["source"], job["output"],
+            job["width"], job["height"], job["pixels"],
+            job["background"], job["mode"], job.get("index", 1),
+            date=bool(job.get("date", False)),
+            camera=bool(job.get("camera", False)),
+            custom=job.get("custom", ""),
+        )
+        return
+
+    import json
+    import tempfile
+    from kim_process import trace_phase_scope
+
+    manifest_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            prefix=".annotations-",
+            suffix=".json",
+            dir=str(workspace) if workspace is not None else None,
+            encoding="utf-8",
+            delete=False,
+        ) as handle:
+            manifest_path = handle.name
+            json.dump(jobs, handle)
+
+        with trace_phase_scope("execution", default_only=True):
+            checked_tool([
+                sys.executable,
+                str(Path(__file__).with_name("kim_annotations.py")),
+                "--batch",
+                manifest_path,
+            ], timeout=max(300, len(jobs) * 5))
+    finally:
+        if manifest_path is not None:
+            try:
+                os.unlink(manifest_path)
+            except OSError:
+                pass
+
+
 def render_image_tile(
     pixels_source, metadata_source, output,
     width, height, *,
@@ -1060,6 +1052,7 @@ def render_image_tile(
     label_height=0, font_pixels=12,
     mode="none", placement="below",
     index=1, date=False, camera=False, custom="",
+    label_path=None,
 ):
     """Shared bounded image and annotation tile renderer."""
     output = Path(output)
@@ -1088,14 +1081,16 @@ def render_image_tile(
         ])
         return
 
-    label = output.with_name(output.stem + ".label.png")
-
-    render_annotation(
-        metadata_source, label,
-        width, label_height, font_pixels,
-        background, mode, index,
-        date=date, camera=camera, custom=custom,
-    )
+    if label_path is None:
+        label = output.with_name(output.stem + ".label.png")
+        render_annotation(
+            metadata_source, label,
+            width, label_height, font_pixels,
+            background, mode, index,
+            date=date, camera=camera, custom=custom,
+        )
+    else:
+        label = Path(label_path)
 
     photo_ops = [
         "(",
@@ -1125,7 +1120,7 @@ def render_image_tile(
 
 def render_caption_tile(
     pixels_source, metadata_source, output,
-    width, height, settings, index,
+    width, height, settings, index, *, label_path=None,
 ):
     """Album adapter for the shared annotation tile renderer."""
     render_image_tile(
@@ -1138,6 +1133,7 @@ def render_caption_tile(
         date=settings["capture_date"],
         camera=settings["camera_lens"],
         custom=settings["captions"][index - 1],
+        label_path=label_path,
     )
 
 
@@ -1283,6 +1279,12 @@ def render_pdf_composition(inputs, output, plan, operation):
         captions_dir = Path(output).parent / "captions"
         captions_dir.mkdir(mode=0o700)
 
+        metadata_sources = []
+        annotation_jobs = []
+        label_paths = []
+        label_height = cell_height // 3
+        font_pixels = max(8, min(14, cell_width // 26))
+
         for index, source in enumerate(inputs, 1):
             checkpoint()
 
@@ -1302,15 +1304,43 @@ def render_pdf_composition(inputs, output, plan, operation):
                     "Missing protected annotation source."
                 )
 
+            tile = captions_dir / f"{index:06d}.png"
+            label = tile.with_name(tile.stem + ".label.png")
+            metadata_sources.append(metadata_source)
+            label_paths.append(label)
+            annotation_jobs.append({
+                "source": str(metadata_source),
+                "output": str(label),
+                "width": cell_width,
+                "height": label_height,
+                "pixels": font_pixels,
+                "background": "white",
+                "mode": settings["caption_mode"],
+                "index": index,
+                "date": bool(settings["capture_date"]),
+                "camera": bool(settings["camera_lens"]),
+                "custom": settings["captions"][index - 1],
+            })
+
+        composition_stage(
+            f"Rendering {len(annotation_jobs)} album captions",
+            0, len(inputs),
+        )
+        render_annotations(annotation_jobs, workspace=Path(output).parent)
+
+        for index, source in enumerate(inputs, 1):
+            checkpoint()
+
             composition_stage(f"Rendering album caption "
                 f"{index} of {len(inputs)}", max(0, (index) - 1), len(inputs))
 
             tile = captions_dir / f"{index:06d}.png"
 
             render_caption_tile(
-                source, metadata_source, tile,
+                source, metadata_sources[index - 1], tile,
                 cell_width, cell_height,
                 settings, index,
+                label_path=label_paths[index - 1],
             )
 
             tiles.append(str(tile))
@@ -1443,84 +1473,6 @@ def run_pdf_action(operation, arguments):
         )
 
 
-CONTACT_DEFAULTS = {
-    "paper": "letter",
-    "orientation": "portrait",
-    "grid": "auto",
-    "labels": "both",
-    "fit": "fit",
-    "background": "white",
-    "dpi": "300",
-    "title": "Contact Sheet",
-    "font_size": "auto",
-    "label_placement": "below",
-}
-
-CONTACT_CHOICES = {
-    "paper": ("letter", "a4"),
-    "orientation": ("portrait", "landscape"),
-    "grid": ("auto", "3x4", "4x5", "5x7"),
-    "labels": (
-        "number", "filename", "both", "none",
-        "capture", "camera", "embedded",
-    ),
-    "fit": ("fit", "fill"),
-    "background": ("white", "black"),
-    "dpi": ("150", "300"),
-    "font_size": ("auto", "small", "medium", "large"),
-    "label_placement": ("above", "below"),
-}
-
-
-def validate_contact_settings(settings):
-    if set(settings) != set(CONTACT_DEFAULTS):
-        raise ValueError("Invalid Contact Sheet configuration.")
-
-    for name, choices in CONTACT_CHOICES.items():
-        if settings[name] not in choices:
-            raise ValueError(
-                f"Invalid Contact Sheet setting: {name}"
-            )
-
-    title = settings["title"]
-
-    if (
-        not isinstance(title, str)
-        or len(title) > 150
-        or any(char in title for char in "\r\n\0")
-    ):
-        raise ValueError("Invalid Contact Sheet heading.")
-
-    if (
-        settings["labels"] in ("capture", "camera", "embedded")
-    ):
-        import shutil
-
-        if not shutil.which("exiftool"):
-            raise ValueError(
-                "ExifTool is required for metadata-derived captions."
-            )
-
-
-def contact_dimensions(settings):
-    """Derive raster dimensions from verified PDF point geometry."""
-    dpi = int(settings["dpi"])
-
-    pdf_width, pdf_height = (
-        (612, 792)
-        if settings["paper"] == "letter"
-        else (595, 842)
-    )
-
-    if settings["orientation"] == "landscape":
-        pdf_width, pdf_height = pdf_height, pdf_width
-
-    width = (pdf_width * dpi + 71) // 72
-    height = (pdf_height * dpi + 71) // 72
-
-    return width, height, pdf_width, pdf_height
-
-
 def contact_input_geometry(path):
     records = identify_records_bytes(
         path,
@@ -1552,56 +1504,6 @@ def contact_input_geometry(path):
         width, height = height, width
 
     return width, height
-
-
-def contact_page_plans(dimensions, settings, width, height):
-    from kim_annotations import automatic_contactsheet_plan
-
-    dpi = int(settings["dpi"])
-
-    if settings["grid"] == "auto":
-        return automatic_contactsheet_plan(
-            dimensions, width, height, dpi,
-            settings["labels"],
-            settings["font_size"],
-            settings["fit"],
-        )
-
-    columns, rows = map(int, settings["grid"].split("x"))
-
-    tile_width = (width - dpi // 2) // columns - dpi // 10
-    tile_height = (height - dpi) // rows - dpi // 5
-
-    if min(tile_width, tile_height) < 60:
-        raise ValueError("Contact Sheet cells are too small.")
-
-    medium = max(12, min(40, dpi // 9))
-
-    pixels = {
-        "auto": min(
-            dpi * 4 // (9 * columns),
-            tile_height // 5,
-        ),
-        "small": medium * 4 // 5,
-        "medium": medium,
-        "large": medium * 5 // 4,
-    }[settings["font_size"]]
-
-    label_height = tile_height // 4
-    pixels = max(4, min(pixels, label_height * 3 // 5))
-
-    capacity = columns * rows
-
-    return [
-        (
-            first, min(first + capacity, len(dimensions)),
-            columns, rows,
-            tile_width, tile_height,
-            label_height, pixels,
-            0, 0, 0, 0,
-        )
-        for first in range(0, len(dimensions), capacity)
-    ]
 
 
 def render_contactsheet(inputs, output, plan):
@@ -1667,6 +1569,75 @@ def render_contactsheet(inputs, output, plan):
     tile_dir.mkdir(mode=0o700)
 
     page_files = []
+    annotation_jobs = []
+    tile_labels = {}
+    has_tile_labels = settings["labels"] != "none"
+
+    for page_index, geometry in enumerate(pages):
+        (
+            first, last, cols, rows,
+            tile_width, tile_height,
+            label_height, pixels,
+            margin, gap, top, heading_height,
+        ) = geometry
+
+        if automatic:
+            number_width = dpi * 3 // 2
+            heading = page_dir / f"heading-{page_index}.png"
+            number = page_dir / f"number-{page_index}.png"
+            annotation_jobs.append({
+                "source": str(original_snapshot(0)),
+                "output": str(heading),
+                "width": width - 2 * margin - number_width - gap,
+                "height": heading_height,
+                "pixels": dpi // 6,
+                "background": background,
+                "mode": "custom",
+                "index": 1,
+                "date": False,
+                "camera": False,
+                "custom": settings["title"],
+            })
+            annotation_jobs.append({
+                "source": str(original_snapshot(0)),
+                "output": str(number),
+                "width": number_width,
+                "height": heading_height,
+                "pixels": dpi * 10 // 72,
+                "background": background,
+                "mode": "custom",
+                "index": 1,
+                "date": False,
+                "camera": False,
+                "custom": f"Page {page_index + 1} / {len(pages)}",
+            })
+
+        if has_tile_labels:
+            for index in range(first, last):
+                tile = tile_dir / f"{index + 1:05d}.png"
+                label = tile.with_name(tile.stem + ".label.png")
+                tile_labels[index] = label
+                annotation_jobs.append({
+                    "source": str(original_snapshot(index)),
+                    "output": str(label),
+                    "width": tile_width,
+                    "height": label_height,
+                    "pixels": pixels,
+                    "background": background,
+                    "mode": settings["labels"],
+                    "index": index + 1,
+                    "date": False,
+                    "camera": False,
+                    "custom": "",
+                })
+
+    if annotation_jobs:
+        checkpoint()
+        composition_stage(
+            "Rendering contact-sheet annotations",
+            0, len(inputs),
+        )
+        render_annotations(annotation_jobs, workspace=workspace)
 
     for page_index, geometry in enumerate(pages):
         checkpoint()
@@ -1683,22 +1654,6 @@ def render_contactsheet(inputs, output, plan):
 
             heading = page_dir / f"heading-{page_index}.png"
             number = page_dir / f"number-{page_index}.png"
-
-            render_annotation(
-                original_snapshot(0), heading,
-                width - 2 * margin - number_width - gap,
-                heading_height, dpi // 6,
-                background, "custom",
-                custom=settings["title"],
-            )
-
-            render_annotation(
-                original_snapshot(0), number,
-                number_width, heading_height,
-                dpi * 10 // 72,
-                background, "custom",
-                custom=f"Page {page_index + 1} / {len(pages)}",
-            )
 
             composition_top = top + (
                 height - top - margin
@@ -1742,6 +1697,7 @@ def render_contactsheet(inputs, output, plan):
                 mode=settings["labels"],
                 placement=settings["label_placement"],
                 index=index + 1,
+                label_path=tile_labels.get(index),
             )
 
             if automatic:
@@ -1952,166 +1908,6 @@ def run_contactsheet_action(arguments):
             f'Contact Sheet: {exc}', 'KIMng: Contact Sheet', exc,
             graphical=app is not None,
         )
-
-
-COLLAGE_LAYOUTS = ("grid", "mosaic", "hero", "filmstrip", "scattered")
-
-COLLAGE_MAX_IMAGES = 200
-COLLAGE_MAX_SPACING = 100
-
-COLLAGE_FRAME_GEOMETRY = {
-    "none": (0, 0),
-    "thin": (5, 0),
-    "polaroid": (14, 28),
-}
-
-
-def collage_slots(settings, count):
-    canvas = settings["canvas"]
-
-    if not re.fullmatch(r"[1-9][0-9]{2,3}x[1-9][0-9]{2,3}", canvas):
-        raise ValueError(
-            "Enter canvas dimensions as WIDTHxHEIGHT, "
-            "with each dimension between 100 and 8192 pixels."
-        )
-
-    width, height = map(int, canvas.split("x"))
-    gap = settings["gap"]
-    layout = settings["layout"]
-
-    if max(width, height) > 8192:
-        raise ValueError(
-            "Canvas dimensions cannot exceed 8192 pixels."
-        )
-
-    if not 1 <= count <= COLLAGE_MAX_IMAGES:
-        raise ValueError(
-            f"Select between 1 and {COLLAGE_MAX_IMAGES} images."
-        )
-
-    if not 0 <= gap <= COLLAGE_MAX_SPACING:
-        raise ValueError(
-            f"Spacing must be between 0 and "
-            f"{COLLAGE_MAX_SPACING} pixels."
-        )
-
-    if layout not in COLLAGE_LAYOUTS:
-        raise ValueError("Select a supported collage layout.")
-
-    if settings["fit"] not in ("fit", "fill"):
-        raise ValueError("Select a supported image placement.")
-
-    if settings["frame"] not in COLLAGE_FRAME_GEOMETRY:
-        raise ValueError("Select a supported image border.")
-
-    if type(settings["shadow"]) is not bool:
-        raise ValueError("Invalid drop-shadow setting.")
-
-    if (
-        not re.fullmatch(
-            r"[A-Za-z0-9#(),._%+ -]{1,64}",
-            settings["background"],
-        )
-        or ".." in settings["background"]
-    ):
-        raise ValueError(
-            "Enter a valid background color."
-        )
-
-    if count == 1:
-        layout = "grid"
-
-    if layout == "grid":
-        cols = 1
-        while cols * cols * 2 < count * 3:
-            cols += 1
-        cols = min(cols, count)
-        rows = (count + cols - 1) // cols
-    elif layout == "mosaic":
-        cols, rows = 2, (count + 2) // 3
-    elif layout == "hero":
-        cols = 1 if count <= 2 else 2
-        rows = max(1, (count - 1 + cols - 1) // cols)
-    else:
-        cols = min(4, count)
-        rows = (count + cols - 1) // cols
-
-    border, bottom = COLLAGE_FRAME_GEOMETRY[settings["frame"]]
-
-    slots = []
-
-    for index in range(count):
-        row, col = divmod(index, cols)
-
-        if layout == "scattered":
-            cw, ch = width // cols, height // rows
-            sw = cw * 94 // 100 - gap
-            sh = ch * 94 // 100 - gap
-            x = width * 4 // 100 + col * cw * 87 // 100
-            y = height * 5 // 100 + row * ch * 87 // 100
-
-        elif layout in ("grid", "filmstrip"):
-            sw = (width - gap * (cols + 1)) // cols
-            sh = (height - gap * (rows + 1)) // rows
-            x = gap + col * (sw + gap)
-            y = gap + row * (sh + gap)
-
-        elif layout == "mosaic":
-            row, col = divmod(index, 3)
-            ch = (height - gap * (rows + 1)) // rows
-            y = gap + row * (ch + gap)
-
-            if count - row * 3 == 1:
-                x, sw, sh = gap, width - 2 * gap, ch
-            elif col == 0:
-                x, sw, sh = gap, (width - 3 * gap) * 2 // 3, ch
-            else:
-                sw = width - 3 * gap - (width - 3 * gap) * 2 // 3
-                x = width - gap - sw
-                sh = ch if count - row * 3 == 2 else (ch - gap) // 2
-                if col == 2:
-                    y += sh + gap
-
-        else:
-            if index == 0:
-                x, y = gap, gap
-                sw = (width - 3 * gap) * 3 // 5
-                sh = height - 2 * gap
-            else:
-                row, col = divmod(index - 1, cols)
-                cw = (width - 3 * gap) * 2 // 5
-                sw = (cw - (cols - 1) * gap) // cols
-                sh = (height - gap * (rows + 1)) // rows
-                x = width - gap - cw + col * (sw + gap)
-                y = gap + row * (sh + gap)
-
-        if sw <= 2 * border or sh <= 2 * border + bottom:
-            raise ValueError(
-                f"The selected canvas cannot fit {count} images "
-                "with this layout, spacing and border. "
-                "Increase the canvas size, reduce spacing, "
-                "change the layout or choose fewer images."
-            )
-
-        slots.append((x, y, sw, sh))
-
-    return tuple(slots)
-
-
-def freeze_collage_settings(settings, count):
-    import random
-
-    settings = dict(settings)
-    settings["slots"] = collage_slots(settings, count)
-    rng = random.SystemRandom()
-    scattered = settings["layout"] == "scattered" and count > 1
-
-    settings["angles"] = tuple(
-        rng.randint(-15, 15) if scattered else 0
-        for _ in range(count)
-    )
-
-    return settings
 
 
 def verify_collage_png(path, width=None, height=None):
@@ -2648,31 +2444,6 @@ def render_legacy_collage_preview(
                 raise ValueError("Collage preview exceeds its byte limit.")
 
             return display.read_bytes()
-
-
-def validate_gallery_settings(settings, count):
-    if not 1 <= count <= 200:
-        raise ValueError("Select between 1 and 200 gallery images.")
-
-    if settings["theme"] not in ("dark", "light"):
-        raise ValueError("Invalid gallery theme.")
-
-    if settings["resolution"] not in (1920, 3840):
-        raise ValueError("Invalid gallery resolution.")
-
-    if not 1 <= settings["columns"] <= 100:
-        raise ValueError("Invalid gallery column count.")
-
-    if len(settings["captions"]) != count:
-        raise ValueError("Invalid gallery caption inventory.")
-
-    for text in (
-        settings["title"],
-        settings["author"],
-        *settings["captions"],
-    ):
-        if not isinstance(text, str) or "\0" in text:
-            raise ValueError("Invalid gallery text.")
 
 
 def gallery_image_records(path, *, full_decode=False):

@@ -990,9 +990,34 @@ def _transform_embedded_thumbnail(thumb_bytes: bytes, composed_op: str) -> bytes
     return transformed
 
 
+def _jpeg_has_no_exif_segment(data: bytes | None) -> bool:
+    """Return True only when a clean full JPEG scan proves zero EXIF APP1 segments."""
+    if not data or not data.startswith(b"\xff\xd8"):
+        return False
+    from kim_jpeg_gainmap import EXIF, GainMapError, scan
+
+    try:
+        end, segments = scan(data)
+    except GainMapError:
+        return False
+    if end < len(data):
+        return False
+    for seg in segments:
+        if seg.marker != 0xE1:
+            continue
+        seg_data = data[seg.payload:seg.end]
+        if seg_data.startswith(EXIF) or seg_data[:4].lower() == b"exif":
+            return False
+    return True
+
+
 def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, target_h: int,
-                             exif_orientation: int) -> None:
+                             exif_orientation: int, *,
+                             source_data: bytes | None = None) -> None:
     """Update EXIF Orientation, dimensions, and embedded thumbnail without re-encoding main pixels."""
+    if exif_orientation == 1 and _jpeg_has_no_exif_segment(source_data):
+        return
+
     exiftool = shutil.which("exiftool")
     if not exiftool:
         if exif_orientation != 1:
@@ -1015,16 +1040,22 @@ def _normalize_jpeg_metadata(tmp_path: Path, composed_op: str, target_w: int, ta
 
     args = [exiftool, "-overwrite_original", "-n"]
     has_changes = False
-    if any(k.endswith(":Orientation") for k in info) or exif_orientation != 1:
+    if (
+        exif_orientation != 1
+        or any(
+            k.endswith(":Orientation") and v != 1
+            for k, v in info.items()
+        )
+    ):
         args.append("-EXIF:Orientation#=1")
         has_changes = True
-    if "IFD1:Orientation" in info:
+    if "IFD1:Orientation" in info and info["IFD1:Orientation"] != 1:
         args.append("-IFD1:Orientation#=1")
         has_changes = True
-    if any(k.endswith(":ExifImageWidth") for k in info):
+    if any(k.endswith(":ExifImageWidth") and v != target_w for k, v in info.items()):
         args.append(f"-EXIF:ExifImageWidth={target_w}")
         has_changes = True
-    if any(k.endswith(":ExifImageHeight") for k in info):
+    if any(k.endswith(":ExifImageHeight") and v != target_h for k, v in info.items()):
         args.append(f"-EXIF:ExifImageHeight={target_h}")
         has_changes = True
 
@@ -1089,13 +1120,20 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
     if not plan.eligible or plan.method != "lossless":
         raise ValueError(f"Approved lossless transformation is unavailable: {plan.reason}")
 
+    from kim_jpeg_gainmap import protected_read
     from kim_samsung_sef import (
         inspect_descriptive_sef_candidate,
         restore_descriptive_sef_file,
     )
 
+    source_data = None
+    try:
+        source_data = protected_read(source_str)
+    except Exception:
+        source_data = None
+
     descriptive_sef = inspect_descriptive_sef_candidate(
-        source_str
+        source_str, data=source_data
     )
 
     if tuple(identity(source_str)) != before:
@@ -1124,7 +1162,8 @@ def execute_lossless_transform(source: str | Path, tmp_output: str | Path,
 
     try:
         _normalize_jpeg_metadata(
-            tmp_path, plan.jpegtran_op, plan.target_width, plan.target_height, plan.exif_orientation
+            tmp_path, plan.jpegtran_op, plan.target_width, plan.target_height,
+            plan.exif_orientation, source_data=source_data,
         )
 
         if descriptive_sef is not None:

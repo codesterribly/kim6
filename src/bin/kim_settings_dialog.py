@@ -9250,6 +9250,11 @@ def create_dialog(about_path, path=None, metadata_preferences=None, *, metadata_
             if metadata_changed:
                 stage = "save metadata preferences"
 
+                if metadata_store_snapshot(preferences) != original_metadata_store:
+                    raise ValueError(
+                        tr("Metadata preferences changed before publication.")
+                    )
+
                 preferences.save(*metadata)
 
                 if preferences.settings.status() != QSettings.NoError:

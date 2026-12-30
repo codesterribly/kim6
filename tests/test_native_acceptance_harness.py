@@ -157,6 +157,81 @@ class NativeAcceptanceHarnessTests(unittest.TestCase):
         results = harness.discover_target_actions(owned)
         self.assertTrue(any(r["status"] == "failed" and "does not dispatch" in r["detail"] for r in results))
 
+    def test_verify_trace_report_detects_missing_and_dropped_events(self):
+        ok, msg = harness.verify_trace_report({"report_count": 0, "reports": []}, require_report=True)
+        self.assertFalse(ok)
+        self.assertIn("No completed", msg)
+
+        ok, msg = harness.verify_trace_report({
+            "report_count": 1,
+            "reports": [{"dropped_detail_events": 2, "subprocess_launches": 4}],
+        }, require_report=True, max_dropped=0)
+        self.assertFalse(ok)
+        self.assertIn("Dropped", msg)
+
+        ok, msg = harness.verify_trace_report({
+            "report_count": 1,
+            "reports": [{"dropped_detail_events": 0, "subprocess_launches": 1}],
+        }, require_report=True, max_dropped=0, min_subprocesses=3)
+        self.assertFalse(ok)
+        self.assertIn("subprocess", msg)
+
+        ok, msg = harness.verify_trace_report({
+            "report_count": 2,
+            "reports": [
+                {"dropped_detail_events": 0, "subprocess_launches": 3},
+                {"dropped_detail_events": 0, "subprocess_launches": 2},
+            ],
+        }, require_report=True, max_dropped=0, min_subprocesses=5)
+        self.assertTrue(ok)
+        self.assertIn("reports=2", msg)
+
+    def test_verify_approved_output_path_and_collision_detection(self):
+        owned = harness.create_owned_workspace()
+        self.addCleanup(harness.cleanup_owned_workspace, owned)
+        out_dir = owned / "dest"
+        out_dir.mkdir()
+        target = out_dir / "approved.jpg"
+        target.write_bytes(b"sentinel")
+
+        ok, _ = harness.verify_approved_output_path(target, expected_dir=out_dir, expected_name="approved.jpg")
+        self.assertTrue(ok)
+        ok, _ = harness.verify_approved_output_path(target, expected_dir=out_dir, expected_name="wrong.jpg")
+        self.assertFalse(ok)
+        ok, _ = harness.verify_collision_preserved(target, b"sentinel")
+        self.assertTrue(ok)
+        ok, msg = harness.verify_collision_preserved(target, b"different")
+        self.assertFalse(ok)
+        self.assertIn("modified", msg)
+
+        alias = out_dir / "link.jpg"
+        alias.symlink_to(target)
+        ok, msg = harness.verify_approved_output_path(alias, expected_dir=out_dir, expected_name="link.jpg")
+        self.assertFalse(ok)
+        self.assertIn("symlink", msg)
+
+    def test_main_exit_codes_for_pass_with_manual_and_failure(self):
+        from unittest.mock import patch
+
+        pass_report = {
+            "harness": "kimng-native-acceptance-v3",
+            "elapsed_seconds": 0.01,
+            "workspace": "/tmp/fake",
+            "totals": {"passed": 2, "failed": 0, "blocked": 0, "manual_unverified": 4},
+            "checks": [],
+        }
+        fail_report = {
+            "harness": "kimng-native-acceptance-v3",
+            "elapsed_seconds": 0.01,
+            "workspace": "/tmp/fake",
+            "totals": {"passed": 1, "failed": 1, "blocked": 0, "manual_unverified": 4},
+            "checks": [],
+        }
+        with patch.object(harness, "run_automated_checks", return_value=pass_report):
+            self.assertEqual(harness.main(["--json"]), 0)
+        with patch.object(harness, "run_automated_checks", return_value=fail_report):
+            self.assertEqual(harness.main(["--json"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

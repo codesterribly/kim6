@@ -188,7 +188,7 @@ class CliContractTests(unittest.TestCase):
             bdir = rt / "bin"
             bdir.mkdir()
             manifest_files = {}
-            for name in ("kim_all", "kim_cli.py", "kim_diagnostics.py", "kim_settings_file.py", "kim_trace.py"):
+            for name in ("kim_all", "kim_cli.py", "kim_diagnostics.py", "kim_process.py", "kim_settings_file.py", "kim_trace.py"):
                 dst = bdir / name
                 shutil.copy2(BIN_DIR / name, dst)
                 st = dst.lstat()
@@ -215,7 +215,7 @@ class CliContractTests(unittest.TestCase):
 
             r = _run_cli("--json", "doctor", exe=inst_exe)
             self.assertEqual(r.returncode, 0, r.stdout)
-            self.assertEqual(json.loads(r.stdout)["runtime_integrity"]["counts"]["verified"], 5)
+            self.assertEqual(json.loads(r.stdout)["runtime_integrity"]["counts"]["verified"], len(manifest_files))
 
             # Append a comment so kim_trace.py stays importable while its hash changes.
             trace_file = bdir / "kim_trace.py"

@@ -398,6 +398,33 @@ def display_position(position):
     return f'{position[0]:.12f}, {position[1]:.12f} ({"N" if position[0] >= 0 else "S"}, {"E" if position[1] >= 0 else "W"})'
 
 
+def invalid_gps_fix_reasons(raw):
+    """Return explicit invalid-fix reasons from EXIF/XMP GPS status tags.
+
+    Distinguishes explicitly marked invalid fixes (EXIF GPSStatus='V',
+    XMP-drone-dji GpsStatus='Invalid') from absent status tags and legitimate
+    zero-valued coordinates (0, 0).
+    """
+    reasons = []
+    seen = set()
+    for key, value in raw.items():
+        if not isinstance(value, str):
+            continue
+        group, name = tag_parts(key)
+        normalized = value.strip().casefold()
+        if group in ('GPS', 'XMP-exif') and name == 'GPSStatus' and normalized in ('v', 'void', 'invalid'):
+            msg = f"{key}={value.strip()!r} marks the GPS fix as void/invalid"
+            if msg not in seen:
+                seen.add(msg)
+                reasons.append(msg)
+        elif group == 'XMP-drone-dji' and name == 'GpsStatus' and normalized in ('invalid', 'void'):
+            msg = f"{key}={value.strip()!r} marks the DJI GPS fix as invalid"
+            if msg not in seen:
+                seen.add(msg)
+                reasons.append(msg)
+    return reasons
+
+
 def coordinate_category(key):
     group, name = tag_parts(key)
     if group == 'XMP-iptcExt' and name.startswith('LocationShown'): return 'depicted'
@@ -1336,7 +1363,10 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
                     entry['match_status'] = 'matched'
                     entry['match'] = dict(match, effective=utc_text(effective), correction=correction)
                 else:
-                    camera_issues = info['categories']['camera']['issues']
+                    camera_issues = list(info['categories']['camera']['issues'])
+                    invalid_fix = invalid_gps_fix_reasons(raw)
+                    if invalid_fix:
+                        camera_issues.extend(invalid_fix)
                     if camera_issues or not info['position']: raise ValueError('Reduction requires an unambiguous camera position: ' + '; '.join(camera_issues or ['no camera coordinate pair']))
                     position, displacement = generalize(info['position'], int(config.get('grid', 1000)))
                     entry['displacement_m'] = displacement

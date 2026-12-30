@@ -916,7 +916,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         (self.w.control / "rotate-test-options.json").write_text(json.dumps(options))
         log_path = self.w.control / "rotate-ui-log.json"
         helper.write_text(
-            "import json\n"
+            "import json, traceback\n"
             "from pathlib import Path\n"
             "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as ui\n"
@@ -927,20 +927,37 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "orig_batch_exec = ui.TransformBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
             "orig_workflow = ui.run_transform_workflow\n"
+            "def _planned_angles(dialog):\n"
+            "    out = []\n"
+            "    for r in dialog.rows:\n"
+            "        if r['mode'] == 'custom':\n"
+            "            val = float(r['custom_angle'])\n"
+            "            out.append(str(int(val)) if val.is_integer() else str(val))\n"
+            "        else:\n"
+            "            out.append(r['mode'])\n"
+            "    return out\n"
+            "def _safe(dialog, fn):\n"
+            "    def wrapped():\n"
+            "        try:\n"
+            "            fn()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dialog.reject()\n"
+            "    return wrapped\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    adjusted = {'done': False}\n"
             "    def step():\n"
             "        if dialog.counts['pending'] or dialog.tasks:\n"
-            "            ui.QTimer.singleShot(10, step)\n"
+            "            ui.QTimer.singleShot(10, _safe(dialog, step))\n"
             "            return\n"
             "        log['primary_button_text'] = dialog.apply.text()\n"
-            "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
+            "        log['overwrite_enabled'] = hasattr(dialog, 'overwrite_radio') and dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
             "            if opts.get('custom_row0') is not None and not adjusted['done']:\n"
             "                adjusted['done'] = True\n"
             "                dialog.set_row_action(0, 'custom', opts['custom_row0'])\n"
-            "                ui.QTimer.singleShot(10, step)\n"
+            "                ui.QTimer.singleShot(10, _safe(dialog, step))\n"
             "                return\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
@@ -950,10 +967,10 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "                'destination': dialog.selected_destination(),\n"
             "                'row0_mode': dialog.rows[0]['mode'],\n"
             "                'row0_custom': dialog.rows[0]['custom_angle'],\n"
-            "                'angles': dialog.planned_angles(),\n"
+            "                'angles': _planned_angles(dialog),\n"
             "            }\n"
             "        dialog.apply.click()\n"
-            "    ui.QTimer.singleShot(0, step)\n"
+            "    ui.QTimer.singleShot(0, _safe(dialog, step))\n"
             "    return orig_batch_exec(dialog)\n"
             "def review_exec(dialog):\n"
             "    log['review_visits'] += 1\n"
@@ -979,7 +996,7 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
             "            dialog.reject()\n"
             "            return\n"
             "        dialog.apply_button.click()\n"
-            "    ui.QTimer.singleShot(0, step)\n"
+            "    ui.QTimer.singleShot(0, _safe(dialog, step))\n"
             "    return orig_review_exec(dialog)\n"
             "ui.TransformBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
@@ -1009,8 +1026,9 @@ class TestNativeRotateReviewWorkflow(unittest.TestCase):
         )
 
         log = json.loads(log_path.read_text())
+        self.assertIsNone(log.get("error"), log.get("error"))
         self.assertEqual(log["primary_button_text"], "Review Changes…")
-        self.assertEqual(log["review_title"], "KIMng – Rotate – Review Changes")
+        self.assertEqual(log["review_title"], "KIMng – Rotate, Flip and Flop – Review Changes")
         self.assertEqual(log["review_buttons"], ["Back", "Apply Changes"])
         self.assertEqual(log["review_policy"], "create")
         self.assertEqual([i["method"] for i in log["review_items"]], ["lossless", "reencode", "reencode"])
@@ -1150,7 +1168,7 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
         (self.w.control / "flip-ui-options.json").write_text(json.dumps(options))
         log_path = self.w.control / "flip-ui-log.json"
         helper.write_text(
-            "import json\n"
+            "import json, traceback\n"
             "from pathlib import Path\n"
             "from kim_action_dialog_real import *\n"
             "import kim_action_dialog_real as ui\n"
@@ -1160,23 +1178,31 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "orig_batch_exec = ui.TransformBatchDialog.exec\n"
             "orig_review_exec = ui.RotateReviewDialog.exec\n"
             "orig_flip_review = ui.run_transform_workflow\n"
+            "def _safe(dialog, fn):\n"
+            "    def wrapped():\n"
+            "        try:\n"
+            "            fn()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dialog.reject()\n"
+            "    return wrapped\n"
             "def batch_exec(dialog):\n"
             "    log['config_visits'] += 1\n"
             "    adjusted = {'done': False}\n"
             "    def step():\n"
             "        if dialog.counts['pending'] or dialog.tasks:\n"
-            "            ui.QTimer.singleShot(10, step)\n"
+            "            ui.QTimer.singleShot(10, _safe(dialog, step))\n"
             "            return\n"
             "        log['config_title'] = dialog.windowTitle()\n"
             "        log['primary_button_text'] = dialog.apply.text()\n"
-            "        log['initial_modes'] = dialog.planned_modes()\n"
-            "        log['overwrite_enabled'] = dialog.overwrite_radio.isEnabled()\n"
+            "        log['initial_modes'] = [r['mode'] for r in dialog.rows]\n"
+            "        log['overwrite_enabled'] = hasattr(dialog, 'overwrite_radio') and dialog.overwrite_radio.isEnabled()\n"
             "        if log['config_visits'] == 1:\n"
             "            if opts.get('set_modes') and not adjusted['done']:\n"
             "                adjusted['done'] = True\n"
             "                for idx, mode in opts.get('set_modes', {}).items():\n"
             "                    dialog.set_row_action(int(idx), mode)\n"
-            "                ui.QTimer.singleShot(10, step)\n"
+            "                ui.QTimer.singleShot(10, _safe(dialog, step))\n"
             "                return\n"
             "            if opts.get('destination'):\n"
             "                dialog.destination_entry.setText(opts['destination'])\n"
@@ -1184,10 +1210,10 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "            log['preserved_after_back'] = {\n"
             "                'policy': dialog.selected_policy(),\n"
             "                'destination': dialog.selected_destination(),\n"
-            "                'modes': dialog.planned_modes(),\n"
+            "                'modes': [r['mode'] for r in dialog.rows],\n"
             "            }\n"
             "        dialog.apply.click()\n"
-            "    ui.QTimer.singleShot(0, step)\n"
+            "    ui.QTimer.singleShot(0, _safe(dialog, step))\n"
             "    return orig_batch_exec(dialog)\n"
             "def review_exec(dialog):\n"
             "    log['review_visits'] += 1\n"
@@ -1217,7 +1243,7 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
             "            dialog.reject()\n"
             "            return\n"
             "        dialog.apply_button.click()\n"
-            "    ui.QTimer.singleShot(0, step)\n"
+            "    ui.QTimer.singleShot(0, _safe(dialog, step))\n"
             "    return orig_review_exec(dialog)\n"
             "ui.TransformBatchDialog.exec = batch_exec\n"
             "ui.RotateReviewDialog.exec = review_exec\n"
@@ -1251,9 +1277,10 @@ class TestNativeFlipReviewWorkflow(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
         log = json.loads(log_path.read_text())
-        self.assertEqual(log["config_title"], "KIMng - Flip and Flop")
+        self.assertIsNone(log.get("error"), log.get("error"))
+        self.assertEqual(log["config_title"], "KIMng - Rotate, Flip and Flop")
         self.assertEqual(log["primary_button_text"], "Review Changes…")
-        self.assertEqual(log["review_title"], "KIMng – Flip and Flop – Review Changes")
+        self.assertEqual(log["review_title"], "KIMng – Rotate, Flip and Flop – Review Changes")
         self.assertEqual(log["review_buttons"], ["Back", "Apply Changes"])
         self.assertEqual(log["config_visits"], 2)
         self.assertEqual(log["review_visits"], 2)
@@ -1368,6 +1395,85 @@ class TestLosslessSafetyRegressions(unittest.TestCase):
                 pass
             else:
                 self.assertTrue(out.is_file())
+
+    def test_no_exif_jpeg_skips_exiftool_probe_and_matches_geometry(self):
+        if not shutil.which("magick") or not shutil.which("jpegtran"):
+            self.skipTest("magick and jpegtran required")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = _make_asymmetric_jpeg(root / "stripped.jpg", 64, 48, "4:2:0")
+            raw = base.read_bytes()
+            self.assertTrue(jl._jpeg_has_no_exif_segment(raw))
+            self.assertFalse(jl._jpeg_has_no_exif_segment(raw + b"trailing"))
+            self.assertFalse(jl._jpeg_has_no_exif_segment(raw[:-2]))
+
+            calls = []
+            orig_rp = jl.run_process
+
+            def spy_rp(args, *a, **kw):
+                calls.append(list(args))
+                return orig_rp(args, *a, **kw)
+
+            jl.run_process = spy_rp
+            try:
+                out = root / "out.jpg"
+                w, h = jl.execute_lossless_transform(base, out, "rotate", "90")
+            finally:
+                jl.run_process = orig_rp
+
+            self.assertEqual((w, h), (48, 64))
+            self.assertFalse(
+                any(os.path.basename(c[0]) == "exiftool" for c in calls),
+                calls,
+            )
+
+    def test_orientation1_skips_redundant_write_while_orientation6_normalizes(self):
+        if not shutil.which("magick") or not shutil.which("jpegtran") or not shutil.which("exiftool"):
+            self.skipTest("magick, jpegtran, and exiftool required")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            o1 = _make_asymmetric_jpeg(root / "o1.jpg", 64, 48, "4:2:0")
+            subprocess.run(
+                ["exiftool", "-overwrite_original", "-q", "-n", "-EXIF:Orientation=1", str(o1)],
+                check=True,
+            )
+            o6 = _make_asymmetric_jpeg(root / "o6.jpg", 64, 48, "4:2:0")
+            subprocess.run(
+                ["exiftool", "-overwrite_original", "-q", "-n", "-EXIF:Orientation=6", str(o6)],
+                check=True,
+            )
+
+            def run_and_trace(src, dst):
+                calls = []
+                orig_rp = jl.run_process
+
+                def spy_rp(args, *a, **kw):
+                    calls.append(list(args))
+                    return orig_rp(args, *a, **kw)
+
+                jl.run_process = spy_rp
+                try:
+                    dims = jl.execute_lossless_transform(src, dst, "rotate", "90")
+                finally:
+                    jl.run_process = orig_rp
+                return dims, calls
+
+            dims1, calls1 = run_and_trace(o1, root / "o1_out.jpg")
+            self.assertEqual(dims1, (48, 64))
+            self.assertFalse(
+                any("-overwrite_original" in c for c in calls1),
+                calls1,
+            )
+
+            dims6, calls6 = run_and_trace(o6, root / "o6_out.jpg")
+            self.assertEqual(dims6, (64, 48))
+            self.assertTrue(
+                any("-overwrite_original" in c for c in calls6),
+                calls6,
+            )
+            self.assertEqual(jl.read_exif_orientation(root / "o6_out.jpg"), (1, True))
 
 
 if __name__ == "__main__":

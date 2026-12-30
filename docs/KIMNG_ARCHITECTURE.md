@@ -3911,3 +3911,78 @@ discloses these limitations before publication.
 - **Bounded acknowledged worker delivery**: `AcknowledgedBatchWorker` in `src/bin/kim_review_ui.py` delivers ordered batches capped at 16 items with at most one outstanding batch awaiting `acknowledge_batch()` and cancellation checks during wait intervals; `ImageSourceInspector` in `src/bin/kim_create_dialog.py` owns thread cancellation, `finished`, `wait`, and destruction.
 - **Execution tracing milestones and dialog lifetime**: `src/bin/kim_trace.py` and `src/bin/kim_trace_qt.py` record `gui.first_review_actionable` (via `set_review_actionable` / `QEvent.Type.EnabledChange`), `gui.first_preview_ready`, and `QMainWindow` lifetime (flushed on `aboutToQuit`). Point milestones are excluded from work-phase duration totals; `review_timing` separates elapsed time to actionable review from active preparation and dialog dwell; early startup-only failure reports remain preserved.
 - **Automated acceptance qualification**: `qa/native_acceptance_harness.py` reuses `qa/acceptance.py`, `kim_process.open_inspection_fd`, and `kim_trace.completed_reports` with explicit qualification tiers (`source_desktop_contract`, `automated_backend`, `native_dolphin_manual`), `O_NOATIME` identity + hash + timestamp preservation checks, real reviewed composition cancellation/no-publication verification, deliberate failure detectors, and marker-gated cleanup.
+
+## Integrated processing and publication refinements
+
+### Composition processing
+
+`kim_composition_planning.py` owns compatible headless composition
+settings, validation and geometry planning. Composition dialogs reuse
+these contracts without importing rendering and publication services
+solely for planning.
+
+`kim_annotations.py` supports batched annotation rendering in an
+isolated helper process. Contact Sheet and Album reuse compatible
+metadata observations and batch annotation requests. Qt font rendering
+remains isolated from worker threads, and cancellation retains owned
+process and temporary-resource cleanup.
+
+### Source observations and inventory presentation
+
+Compatible header observation projections reuse identity-bound
+inspection results. Lossless JPEG processing avoids redundant EXIF
+operations where qualified observations establish that they are
+unnecessary. Independent decoding and output verification remain
+mandatory.
+
+Image Health caches compatible presentation and sorting values and
+prepares filter predicates outside repeated per-cell evaluation.
+Inventory updates must preserve accurate eligibility, status and
+source identity.
+
+Acknowledged batch delivery supports explicit cancellation and wakes
+workers waiting for batch acknowledgement. Destination review
+lifecycle handling invalidates failed replanning state and disconnects
+closed consumers.
+
+### Reviewed publication
+
+Conversion execution independently binds reviewed output targets
+rather than relying solely on a digest carried by the execution plan.
+Changed filenames and destinations require renewed review.
+
+Shared reviewed derivative publication performs final revalidation
+after blocking staging synchronization and before atomic publication.
+This qualification does not establish equivalent coverage for every
+direct completed-file publication caller.
+
+GPS Reduce rejects explicitly invalid GPS fixes. Valid zero
+coordinates must not be treated as missing solely because their
+numeric values are zero. DJI capture-native valid-fix qualification
+and MakerNote-safe removal remain outstanding.
+
+### Configuration persistence
+
+Settings parsing preserves Unicode characters that are not physical
+configuration line separators. Qualified partial location preference
+updates preserve unrelated stored values. Runtime schema checks and
+headless locale fallback are shared through the existing settings
+services.
+
+Additional metadata snapshot checking reduces stale-write exposure
+but does not establish an atomic checked-write transaction across
+Settings, Metadata Browser and Metadata Editor. Shared metadata
+preference transactions and CLI effective-configuration consistency
+remain outstanding.
+
+### Acceptance qualification
+
+The acceptance harness distinguishes automated backend, offscreen Qt,
+desktop contract and native Dolphin manual qualification. Interactive
+Rotate Apply and Cancel checks exercise reviewed execution and
+publication outcomes.
+
+Automated qualification does not replace native Dolphin acceptance.
+Remaining interactive publication coverage, historical publication
+test maintenance and direct publication caller qualification are
+tracked in the development backlog.

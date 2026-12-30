@@ -168,6 +168,89 @@ class PublicationTests(unittest.TestCase):
         link.assert_called_once()
         self.assertEqual(self.target.read_bytes(), b'winner')
 
+    def test_alias_retarget_during_stage_sync_blocks_publication(self):
+        approved_directory = self.root / 'approved'
+        other_directory = self.root / 'other'
+        approved_directory.mkdir()
+        other_directory.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(approved_directory, target_is_directory=True)
+
+        entry = preview.base_entry(self.source)
+        preview.finish_entry(entry, str(alias / self.target.name), 'create')
+        sync = os.fsync
+        redirected = False
+
+        def retarget_on_stage_sync(fd):
+            nonlocal redirected
+            sync(fd)
+            if stat.S_ISREG(os.fstat(fd).st_mode) and not redirected:
+                alias.unlink()
+                alias.symlink_to(other_directory, target_is_directory=True)
+                redirected = True
+
+        with patch.object(os, 'fsync', side_effect=retarget_on_stage_sync):
+            with self.assertRaisesRegex(ValueError, 'Destination changed after preview'):
+                self.publish(entry)
+
+        self.assertTrue(redirected)
+        self.assertFalse((approved_directory / self.target.name).exists())
+        self.assertFalse((other_directory / self.target.name).exists())
+
+    def test_alias_retarget_during_directory_sync_blocks_publication(self):
+        approved_directory = self.root / 'approved_dir'
+        other_directory = self.root / 'other_dir'
+        approved_directory.mkdir()
+        other_directory.mkdir()
+        alias = self.root / 'alias_dir'
+        alias.symlink_to(approved_directory, target_is_directory=True)
+
+        entry = preview.base_entry(self.source)
+        preview.finish_entry(entry, str(alias / self.target.name), 'create')
+        sync = os.fsync
+        redirected = False
+
+        def retarget_on_dir_sync(fd):
+            nonlocal redirected
+            sync(fd)
+            if stat.S_ISDIR(os.fstat(fd).st_mode) and not redirected:
+                alias.unlink()
+                alias.symlink_to(other_directory, target_is_directory=True)
+                redirected = True
+
+        with patch.object(os, 'fsync', side_effect=retarget_on_dir_sync):
+            with self.assertRaisesRegex(ValueError, 'Destination changed after preview'):
+                self.publish(entry)
+
+        self.assertTrue(redirected)
+        self.assertFalse((approved_directory / self.target.name).exists())
+        self.assertFalse((other_directory / self.target.name).exists())
+
+    def test_source_replacement_during_stage_sync_blocks_publication(self):
+        temp_source = self.root / 'race_source.jpg'
+        original_bytes = b'source-race-fixture-bytes'
+        temp_source.write_bytes(original_bytes)
+        entry = preview.base_entry(temp_source)
+        preview.finish_entry(entry, str(self.target), 'create')
+        sync = os.fsync
+        replaced = False
+
+        def replace_source_on_sync(fd):
+            nonlocal replaced
+            sync(fd)
+            if stat.S_ISREG(os.fstat(fd).st_mode) and not replaced:
+                new_src = self.root / 'replacement_src.jpg'
+                new_src.write_bytes(original_bytes)
+                new_src.replace(temp_source)
+                replaced = True
+
+        with patch.object(os, 'fsync', side_effect=replace_source_on_sync):
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                self.publish(entry)
+
+        self.assertTrue(replaced)
+        self.assertFalse(self.target.exists())
+
     def test_failed_link_has_no_copy_fallback(self):
         for code in (errno.EXDEV, errno.EACCES):
             with self.subTest(code=code), patch.object(os, 'link', side_effect=OSError(code, 'refused')) as link:

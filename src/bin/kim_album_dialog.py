@@ -455,7 +455,7 @@ class AlbumDialog(OrderedImageDialog):
 
         paths = self.ordered.eligible_paths()
 
-        from kim_composition import validate_pdf_settings
+        from kim_composition_planning import validate_pdf_settings
 
         settings = {
             "layout": self.album_layout.currentData(),

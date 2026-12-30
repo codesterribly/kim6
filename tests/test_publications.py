@@ -253,12 +253,102 @@ class PublicationActionTests(unittest.TestCase):
                                     event['status'] == 0 for event in result.events))
                 self.clean()
 
+    def _install_album_driver(self, layout_key, output):
+        import json
+        helper = self.w.control / 'kim_album_dialog.py'
+        original = self.w.control / 'kim_album_dialog_real.py'
+        if not original.exists():
+            shutil.copyfile(helper, original)
+        opts_path = self.w.control / 'album-ui-options.json'
+        log_path = self.w.control / 'album-ui-log.json'
+        opts_path.write_text(json.dumps({
+            'layout': str(layout_key),
+            'output': str(output),
+            'expected_count': 2,
+        }))
+        helper.write_text(
+            "import json, sys, traceback\n"
+            "from pathlib import Path\n"
+            "from PySide6.QtCore import QTimer\n"
+            "from PySide6.QtWidgets import QDialog, QPushButton\n"
+            "from kim_album_dialog_real import *\n"
+            "import kim_album_dialog_real as mod\n"
+            "root = Path(__file__).parent\n"
+            "opts = json.loads((root / 'album-ui-options.json').read_text())\n"
+            "log = {'review_seen': False, 'dialogs': [], 'error': None}\n"
+            "orig_exec = mod.AlbumDialog.exec\n"
+            "orig_dialog_exec = QDialog.exec\n"
+            "def review_exec(dlg):\n"
+            "    if isinstance(dlg, mod.AlbumDialog):\n"
+            "        return album_exec(dlg)\n"
+            "    title = dlg.windowTitle()\n"
+            "    log['dialogs'].append(title)\n"
+            "    if 'Job progress' in title:\n"
+            "        return orig_dialog_exec(dlg)\n"
+            "    if 'Review' in title:\n"
+            "        log['review_seen'] = True\n"
+            "    def approve():\n"
+            "        try:\n"
+            "            btns = dlg.findChildren(QPushButton)\n"
+            "            btn = next((b for b in btns if any(k in b.text().lower() for k in ('apply', 'create', 'close', 'ok'))), None)\n"
+            "            if btn is not None and btn.isEnabled():\n"
+            "                btn.click()\n"
+            "            else:\n"
+            "                dlg.accept()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dlg.reject()\n"
+            "    QTimer.singleShot(0, approve)\n"
+            "    try:\n"
+            "        return orig_dialog_exec(dlg)\n"
+            "    finally:\n"
+            "        (root / 'album-ui-log.json').write_text(json.dumps(log))\n"
+            "def album_exec(dlg):\n"
+            "    log['dialogs'].append(dlg.windowTitle())\n"
+            "    def step():\n"
+            "        try:\n"
+            "            ready, blocked, pending = dlg.ordered.counts()\n"
+            "            if pending or dlg.ordered.admission_worker is not None or dlg.ordered.worker is not None or ready < opts['expected_count']:\n"
+            "                QTimer.singleShot(20, step)\n"
+            "                return\n"
+            "            idx = dlg.album_layout.findData(opts['layout'])\n"
+            "            assert idx >= 0, opts['layout']\n"
+            "            dlg.album_layout.setCurrentIndex(idx)\n"
+            "            dlg.output.setText(opts['output'])\n"
+            "            dlg.update_controls()\n"
+            "            dlg.accept()\n"
+            "        except BaseException:\n"
+            "            log['error'] = traceback.format_exc()\n"
+            "            dlg.reject()\n"
+            "    QTimer.singleShot(0, step)\n"
+            "    try:\n"
+            "        return orig_exec(dlg)\n"
+            "    finally:\n"
+            "        (root / 'album-ui-log.json').write_text(json.dumps(log))\n"
+            "QDialog.exec = review_exec\n"
+            "mod.AlbumDialog.exec = album_exec\n"
+        )
+        return log_path
+
     def test_album_layout_one_produces_ordered_multipage_pdf(self):
+        import json
         self.real()
+        for tool in ('pdfunite', 'pdfseparate'):
+            exe = shutil.which(tool)
+            if not exe:
+                self.skipTest(f'{tool} unavailable')
+            link = self.w.bin / tool
+            if not link.exists():
+                link.symlink_to(exe)
+        self.w.subprocess_timeout = 30
         output = self.w.path('out/album.pdf')
-        self.dialogs('Kim - Select album type:', 1, output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        log_path = self._install_album_driver(1, output)
         result = self.w.dispatch('album', self.w.root, self.first, self.second)
         self.assertEqual(result.returncode, 0, result.stderr)
+        log = json.loads(log_path.read_text())
+        self.assertIsNone(log['error'], log['error'])
+        self.assertTrue(log['review_seen'])
         info = self.page_info(output)
         self.assertEqual(info.get('Pages'), '2')
         self.assertEqual(info.get('Page size'), '595 x 842 pts (A4)')
@@ -457,7 +547,9 @@ class PublicationActionTests(unittest.TestCase):
 
     def test_occupied_create_output_is_numbered_and_preserved(self):
         self.real()
+        self.w.subprocess_timeout = 30
         output = self.w.path('out/album.pdf')
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b'keep existing')
         before = output.read_bytes()
@@ -479,7 +571,9 @@ class PublicationActionTests(unittest.TestCase):
 
     def test_cancellation_before_publication_keeps_existing_pdf(self):
         self.real()
+        self.w.subprocess_timeout = 30
         output = self.w.path('out/album.pdf')
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b'preserve me')
         before = output.read_bytes()

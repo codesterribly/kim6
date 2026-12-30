@@ -510,7 +510,7 @@ class ContactSheetDialog(OrderedImageDialog):
         target = self.approve_creation_target()
         if target is None:
             return
-        from kim_composition import (
+        from kim_composition_planning import (
             CONTACT_CHOICES,
             validate_contact_settings,
         )

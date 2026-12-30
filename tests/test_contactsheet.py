@@ -500,3 +500,122 @@ assert data.startswith(b'\\x89PNG\\r\\n\\x1a\\n'), len(data)
 """],
                 env=env, check=True, capture_output=True, text=True, timeout=20,
             )
+
+    def test_render_annotations_batches_multiple_labels_without_mutating_platform_env(self):
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, PYTHONPATH=str(root / 'src/bin'), DISPLAY=':0')
+            env.pop('QT_QPA_PLATFORM', None)
+            subprocess.run(
+                [sys.executable, '-c', f"""
+import os
+from pathlib import Path
+import kim_composition as kc
+
+work = Path({directory!r})
+launches = []
+orig_checked = kc.checked_tool
+
+def spy_checked(args, **kwargs):
+    launches.append(list(args))
+    return orig_checked(args, **kwargs)
+
+kc.checked_tool = spy_checked
+jobs = [
+    {{
+        'source': str(work / f'src-{{i}}.jpg'),
+        'output': str(work / f'label-{{i}}.png'),
+        'width': 320, 'height': 48, 'pixels': 12,
+        'background': 'white', 'mode': 'custom',
+        'index': i + 1, 'date': False, 'camera': False,
+        'custom': f'Item {{i}} $(echo unsafe) %m',
+    }}
+    for i in range(4)
+]
+kc.render_annotations(jobs, workspace=work)
+assert len(launches) == 1, launches
+assert '--batch' in launches[0], launches[0]
+assert 'QT_QPA_PLATFORM' not in os.environ, os.environ.get('QT_QPA_PLATFORM')
+assert not list(work.glob('.annotations-*.json'))
+for i in range(4):
+    data = (work / f'label-{{i}}.png').read_bytes()
+    assert data.startswith(b'\\x89PNG\\r\\n\\x1a\\n'), (i, len(data))
+"""],
+                env=env, check=True, capture_output=True, text=True, timeout=30,
+            )
+
+    def test_metadata_batch_matches_single_file_reader_and_handles_missing(self):
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        if not shutil.which('magick') or not shutil.which('exiftool'):
+            self.skipTest('magick and exiftool required')
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / 'src/bin'))
+        import kim_annotations as ka
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            base = work / 'a.jpg'
+            subprocess.run(['magick', '-size', '64x48', 'xc:#224466', str(base)], check=True)
+            subprocess.run([
+                'exiftool', '-overwrite_original', '-q',
+                '-DateTimeOriginal=2025:05:01 10:20:30',
+                '-Model=CamA',
+                '-LensModel=Lens35',
+                '-ImageDescription=Caption Alpha',
+                str(base),
+            ], check=True)
+            second = work / 'b.jpg'
+            second.write_bytes(base.read_bytes())
+            subprocess.run([
+                'exiftool', '-overwrite_original', '-q',
+                '-DateTimeOriginal=2024:11:12 08:09:10',
+                '-Model=CamB',
+                '-ImageDescription=Caption Beta',
+                str(second),
+            ], check=True)
+            missing = work / 'missing.jpg'
+
+            batched = ka.metadata_batch([str(base), str(second), str(base), str(missing)])
+            self.assertEqual(batched[str(base.resolve())], ka.metadata(str(base)))
+            self.assertEqual(batched[str(second.resolve())], ka.metadata(str(second)))
+            self.assertEqual(batched[str(missing.resolve())], dict(capture='', camera='', caption=''))
+
+    def test_render_annotations_cancellation_cleans_manifest(self):
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / 'src/bin'))
+        import kim_composition as kc
+        from kim_process import ProcessCancelled, inspection_context
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            jobs = [
+                {
+                    'source': str(work / f'src-{i}.jpg'),
+                    'output': str(work / f'label-{i}.png'),
+                    'width': 320, 'height': 48, 'pixels': 12,
+                    'background': 'white', 'mode': 'custom',
+                    'index': i + 1, 'date': False, 'camera': False,
+                    'custom': f'Cancel test {i}',
+                }
+                for i in range(5)
+            ]
+            with inspection_context(cancelled=lambda: True):
+                with self.assertRaises(ProcessCancelled):
+                    kc.render_annotations(jobs, workspace=work)
+            self.assertEqual(list(work.glob('.annotations-*.json')), [])
+            self.assertEqual(list(work.glob('label-*.png')), [])

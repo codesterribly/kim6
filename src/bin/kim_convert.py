@@ -462,6 +462,10 @@ def run_convert_controller(argv: list[str]) -> int:
         "sources": files,
         "config": authoritative_config,
         "destination": authoritative_destination,
+        "reviewed_targets": {
+            logical_absolute(entry["source"]): entry["target"]
+            for entry in approved_plan["entries"]
+        },
     }
 
     try:

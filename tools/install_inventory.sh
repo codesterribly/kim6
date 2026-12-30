@@ -171,6 +171,7 @@ src/bin/kim_dependencies.sh|bin/kim_dependencies.sh|0644
 src/bin/kim_manual_viewer.py|bin/kim_manual_viewer.py|0644
 src/bin/kim_create_dialog.py|bin/kim_create_dialog.py|0644
 src/bin/kim_composition.py|bin/kim_composition.py|0644
+src/bin/kim_composition_planning.py|bin/kim_composition_planning.py|0644
 INSTALL.md|INSTALL.md|0644
 README.md|README.md|0644
 docs/ACTIONS.md|docs/ACTIONS.md|0644

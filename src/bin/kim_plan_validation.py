@@ -48,6 +48,7 @@ class ReviewPlan(TypedDict, total=False):
     excluded_entries: list[ExcludedPlanEntry]
     destination: str
     preservation_digest: str
+    approved_targets_digest: str
 
 
 def verify_dependencies(plan: ReviewPlan) -> None:
@@ -114,6 +115,20 @@ def preservation_approval_digest(plan: ReviewPlan) -> str:
     ).hexdigest()
 
 
+def approved_targets_digest(plan: ReviewPlan) -> str:
+    """Hash the exact ordered source-to-target bindings for active entries."""
+    frozen = [
+        {
+            'source': entry.get('source'),
+            'target': entry.get('target'),
+        }
+        for entry in plan.get('entries', ())
+    ]
+    return hashlib.sha256(
+        json.dumps(frozen, sort_keys=True).encode('utf-8')
+    ).hexdigest()
+
+
 @trace_span("review.validation", detail=False)
 def verify_plan(plan: ReviewPlan) -> None:
     """Revalidate reviewed inputs without authorizing or publishing outputs."""
@@ -129,6 +144,12 @@ def verify_plan(plan: ReviewPlan) -> None:
         if plan['preservation_digest'] != preservation_approval_digest(plan):
             raise ValueError(
                 'Approved preservation disclosures or classification changed; '
+                'review a fresh plan.'
+            )
+    if 'approved_targets_digest' in plan:
+        if plan['approved_targets_digest'] != approved_targets_digest(plan):
+            raise ValueError(
+                'Approved output filename or destination changed; '
                 'review a fresh plan.'
             )
     for entry in entries:

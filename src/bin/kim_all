@@ -37,8 +37,10 @@ PROG="kim_all"
 # Resolve resources relative to the installed dispatcher, not the caller's
 # working directory. Preserve explicit gettext environment overrides.
 DISPATCHER_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-KIM_LOCALE_DIR="$(cd -P -- "$DISPATCHER_DIR/.." && pwd -P)/locale"
-export TEXTDOMAINDIR="${TEXTDOMAINDIR:-$KIM_LOCALE_DIR}"
+if [ -z "${TEXTDOMAINDIR:-}" ]; then
+  KIM_LOCALE_DIR="$(cd -P -- "$DISPATCHER_DIR/.." && pwd -P)/locale"
+  export TEXTDOMAINDIR="$KIM_LOCALE_DIR"
+fi
 export TEXTDOMAIN="${TEXTDOMAIN:-kimng}"
 
 # Report an invocation or dependency failure. Use KDE's error dialog
@@ -352,47 +354,47 @@ main() {
           local trace_action="$1"
           shift
           export KIMNG_TRACE_HANDOFF_US="${EPOCHREALTIME/./}"
-          python3 "$DISPATCHER_DIR/kim_${trace_action}.py" "$@"
+          exec python3 "$DISPATCHER_DIR/kim_${trace_action}.py" "$@"
           ;;
         *) main "$@" ;;
       esac
       ;;
     --json)
       [[ $# -ge 1 ]] || die "Usage: kim_all --json <version|actions|doctor|config|capabilities|inspect|plan> [arguments...]"
-      python3 -B "$DISPATCHER_DIR/kim_cli.py" --json "$@"
+      exec python3 -B "$DISPATCHER_DIR/kim_cli.py" --json "$@"
       ;;
     --version|version|actions|doctor|config|capabilities|inspect|plan)
-      python3 -B "$DISPATCHER_DIR/kim_cli.py" "$cmd" "$@"
+      exec python3 -B "$DISPATCHER_DIR/kim_cli.py" "$cmd" "$@"
       ;;
-    crop|overlay)    python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
-    pdf-pages)       python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
-    pdf-extract)     python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;
-    photo-story)     python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
-    live-photo)      python3 -B "$DISPATCHER_DIR/kim_live_photo_dialog.py" "$@" ;;
+    crop|overlay)    exec python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
+    pdf-pages)       exec python3 "$DISPATCHER_DIR/kim_pdf_pages.py" "$@" ;;
+    pdf-extract)     exec python3 "$DISPATCHER_DIR/kim_pdf_extract.py" "$@" ;;
+    photo-story)     exec python3 "$DISPATCHER_DIR/kim_photo_story_dialog.py" "$@" ;;
+    live-photo)      exec python3 -B "$DISPATCHER_DIR/kim_live_photo_dialog.py" "$@" ;;
     icons)
       if [ "${1:-}" = -- ]; then shift; fi
-      python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"
+      exec python3 -B "$DISPATCHER_DIR/kim_icon_dialog.py" -- "$@"
       ;;
-    metadata-view) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" browser "$@" ;;
-    metadata-compare) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" compare "$@" ;;
-    metadata-edit) python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" editor "$@" ;;
+    metadata-view) exec python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" browser "$@" ;;
+    metadata-compare) exec python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" compare "$@" ;;
+    metadata-edit) exec python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" editor "$@" ;;
     album|animate|contactsheet|gallery|collage|print|slideshow|tiffjoin)
-      python3 "$DISPATCHER_DIR/kim_composition.py" "$cmd" "$@"
+      exec python3 "$DISPATCHER_DIR/kim_composition.py" "$cmd" "$@"
       ;;
-    checkextensions) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --extensions "$@" ;;
-    inspectintegrity) python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --integrity "$@" ;;
+    checkextensions) exec python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --extensions "$@" ;;
+    inspectintegrity) exec python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --integrity "$@" ;;
     location-gpx|location-copy|location-apply|location-report|location-reduce)
-      python3 "$DISPATCHER_DIR/kim_location_dialog.py" "${cmd#location-}" "$@"
+      exec python3 "$DISPATCHER_DIR/kim_location_dialog.py" "${cmd#location-}" "$@"
       ;;
-    capturedate|datesync|timeshift) python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$cmd" "$@" ;;
-    copyright|stripmeta) python3 "$DISPATCHER_DIR/kim_metadata_workflow.py" "$cmd" "$@" ;;
-    gallery-choose)  python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "$@" ;;
-    rename)          python3 "$DISPATCHER_DIR/kim_rename.py" "$@" ;;
+    capturedate|datesync|timeshift) exec python3 "$DISPATCHER_DIR/kim_date_dialog.py" "$cmd" "$@" ;;
+    copyright|stripmeta) exec python3 "$DISPATCHER_DIR/kim_metadata_workflow.py" "$cmd" "$@" ;;
+    gallery-choose)  exec python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "$@" ;;
+    rename)          exec python3 "$DISPATCHER_DIR/kim_rename.py" "$@" ;;
 
-    video)           python3 "$DISPATCHER_DIR/kim_video_convert.py" "$@" ;;
-    videoframes)     python3 "$DISPATCHER_DIR/kim_video_frames.py" "$@" ;;
-    videoaudio)      python3 "$DISPATCHER_DIR/kim_video_audio.py" "$@" ;;
-    videogif)        python3 "$DISPATCHER_DIR/kim_video_gif.py" "$@" ;;
+    video)           exec python3 "$DISPATCHER_DIR/kim_video_convert.py" "$@" ;;
+    videoframes)     exec python3 "$DISPATCHER_DIR/kim_video_frames.py" "$@" ;;
+    videoaudio)      exec python3 "$DISPATCHER_DIR/kim_video_audio.py" "$@" ;;
+    videogif)        exec python3 "$DISPATCHER_DIR/kim_video_gif.py" "$@" ;;
     settings)        action_settings "$@" ;;
     about)           action_about "$@" ;;
     license)         action_license "$@" ;;

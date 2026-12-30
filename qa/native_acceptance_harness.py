@@ -205,6 +205,60 @@ def verify_no_publication_after_cancel(target_dir: Path) -> tuple[bool, str]:
     return True, "no publication"
 
 
+def verify_trace_report(
+    trace_summary: dict[str, object] | None,
+    *,
+    require_report: bool = False,
+    max_dropped: int = 0,
+    min_subprocesses: int = 0,
+) -> tuple[bool, str]:
+    """Validate execution trace presence, dropped-event ceiling, and subprocess floor."""
+    if not trace_summary:
+        if require_report:
+            return False, "Missing trace summary"
+        return True, "no trace required"
+    count = int(trace_summary.get("report_count", 0))
+    if require_report and count < 1:
+        return False, "No completed execution trace reports found"
+    reports = trace_summary.get("reports") or []
+    dropped = sum(int(r.get("dropped_detail_events", 0)) for r in reports)
+    subprocs = sum(int(r.get("subprocess_launches", 0)) for r in reports)
+    if dropped > max_dropped:
+        return False, f"Dropped trace detail events: {dropped} > {max_dropped}"
+    if subprocs < min_subprocesses:
+        return False, f"Unexpected subprocess launch count: {subprocs} < {min_subprocesses}"
+    return True, f"reports={count} dropped={dropped} subprocesses={subprocs}"
+
+
+def verify_approved_output_path(
+    actual: Path,
+    *,
+    expected_dir: Path,
+    expected_name: str,
+) -> tuple[bool, str]:
+    """Verify exact approved output directory, filename, and non-symlink regular file."""
+    if actual.is_symlink():
+        return False, f"Output must not be a symlink: {actual.name}"
+    if not actual.is_file() or actual.stat().st_size == 0:
+        return False, f"Missing or empty approved output: {actual.name}"
+    if actual.parent.resolve() != expected_dir.resolve():
+        return False, f"Unexpected output directory: {actual.parent} != {expected_dir}"
+    if actual.name != expected_name:
+        return False, f"Unexpected output filename: {actual.name} != {expected_name}"
+    return True, f"{actual.name} in {expected_dir.name}"
+
+
+def verify_collision_preserved(existing_path: Path, expected_bytes: bytes) -> tuple[bool, str]:
+    """Verify a pre-existing destination file was never overwritten or replaced."""
+    if existing_path.is_symlink():
+        return False, f"Existing destination became a symlink: {existing_path.name}"
+    if not existing_path.is_file():
+        return False, f"Existing destination missing: {existing_path.name}"
+    if existing_path.read_bytes() != expected_bytes:
+        return False, f"Existing destination content modified: {existing_path.name}"
+    return True, f"{existing_path.name} untouched"
+
+
 def discover_target_actions(repo: Path = REPO_ROOT) -> list[dict[str, object]]:
     """Discover and verify all target desktop action contracts from source."""
     results = []
@@ -332,6 +386,109 @@ def _headless_env(state_dir: Path, repo: Path = REPO_ROOT) -> dict[str, str]:
         "QT_QPA_PLATFORM": "offscreen",
     })
     return env
+
+
+def _run_interactive_rotate_check(
+    workspace: Path,
+    fixture: Path,
+    repo: Path,
+    *,
+    cancel_in_review: bool,
+) -> dict[str, object]:
+    """Drive real TransformBatchDialog -> RotateReviewDialog -> Apply/Cancel offscreen."""
+    out_dir = workspace / ("out_i_rotate_cancel" if cancel_in_review else "out_i_rotate_apply")
+    out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state_dir = workspace / ("state_i_rotate_cancel" if cancel_in_review else "state_i_rotate_apply")
+    expected_out = out_dir / f"{fixture.stem}_rotated.jpg"
+    driver = (
+        "import json, sys, traceback\n"
+        "from pathlib import Path\n"
+        "from PySide6.QtCore import QTimer\n"
+        "from PySide6.QtWidgets import QDialog, QPushButton\n"
+        "import kim_action_dialog as ui\n"
+        "import kim_transform as kt\n"
+        "src, dest, cancel_mode = sys.argv[1], sys.argv[2], sys.argv[3] == '1'\n"
+        "log = {'config_seen': False, 'review_seen': False, 'error': None}\n"
+        "orig_batch = ui.TransformBatchDialog.exec\n"
+        "orig_review = ui.RotateReviewDialog.exec\n"
+        "orig_qdialog = QDialog.exec\n"
+        "def safe(dlg, fn):\n"
+        "    def run():\n"
+        "        try: fn()\n"
+        "        except BaseException:\n"
+        "            log['error'] = traceback.format_exc()\n"
+        "            dlg.reject()\n"
+        "    return run\n"
+        "def batch_exec(dlg):\n"
+        "    log['config_seen'] = True\n"
+        "    def step():\n"
+        "        if dlg.counts['pending'] or dlg.tasks:\n"
+        "            QTimer.singleShot(10, safe(dlg, step)); return\n"
+        "        dlg.destination_entry.setText(dest)\n"
+        "        dlg.apply.click()\n"
+        "    QTimer.singleShot(0, safe(dlg, step))\n"
+        "    return orig_batch(dlg)\n"
+        "def review_exec(dlg):\n"
+        "    log['review_seen'] = True\n"
+        "    def step():\n"
+        "        if cancel_mode: dlg.reject()\n"
+        "        else: dlg.apply_button.click()\n"
+        "    QTimer.singleShot(0, safe(dlg, step))\n"
+        "    return orig_review(dlg)\n"
+        "def qdialog_exec(dlg):\n"
+        "    title = dlg.windowTitle()\n"
+        "    if isinstance(dlg, (ui.TransformBatchDialog, ui.RotateReviewDialog)) or 'Job progress' in title:\n"
+        "        return orig_qdialog(dlg)\n"
+        "    def close_done():\n"
+        "        btn = next((b for b in dlg.findChildren(QPushButton) if 'close' in b.text().lower()), None)\n"
+        "        if btn is not None: btn.click()\n"
+        "        else: dlg.accept()\n"
+        "    QTimer.singleShot(0, safe(dlg, close_done))\n"
+        "    return orig_qdialog(dlg)\n"
+        "ui.TransformBatchDialog.exec = batch_exec\n"
+        "ui.RotateReviewDialog.exec = review_exec\n"
+        "QDialog.exec = qdialog_exec\n"
+        "rc = kt.run_transform_controller(['rotate', '--preview', '--angle', '90', '--', src])\n"
+        "print('__RESULT__' + json.dumps({'rc': rc, **log}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", driver, str(fixture), str(out_dir), "1" if cancel_in_review else "0"],
+        env=_headless_env(state_dir, repo),
+        capture_output=True, text=True, timeout=60,
+    )
+    info = {}
+    for line in reversed(proc.stdout.splitlines()):
+        if line.startswith("__RESULT__"):
+            info = json.loads(line[10:])
+            break
+    check_id = "interactive-rotate-review-cancel" if cancel_in_review else "interactive-rotate-review-apply"
+    if proc.returncode != 0 or not info or info.get("error"):
+        return {
+            "id": check_id,
+            "tier": "automated_offscreen_qt",
+            "status": "failed",
+            "detail": f"driver failed rc={proc.returncode} err={info.get('error') or proc.stderr[-160:]}",
+        }
+    if cancel_in_review:
+        no_pub_ok, no_pub_msg = verify_no_publication_after_cancel(out_dir)
+        passed = info["config_seen"] and info["review_seen"] and info["rc"] != 0 and no_pub_ok
+        detail = f"rc={info['rc']} review={info['review_seen']} {no_pub_msg}"
+    else:
+        path_ok, path_msg = verify_approved_output_path(
+            expected_out, expected_dir=out_dir, expected_name=expected_out.name
+        )
+        img_ok, img_msg = verify_output_image(
+            expected_out, expected_format="JPEG", expected_dims=(1600, 2400)
+        )
+        passed = info["config_seen"] and info["review_seen"] and info["rc"] == 0 and path_ok and img_ok
+        detail = f"rc={info['rc']} review={info['review_seen']} {path_msg}; {img_msg}"
+    return {
+        "id": check_id,
+        "tier": "automated_offscreen_qt",
+        "status": "passed" if passed else "failed",
+        "detail": detail,
+        "trace": collect_trace_summary(state_dir),
+    }
 
 
 def _run_reviewed_cancel_check(
@@ -703,7 +860,98 @@ def run_automated_checks(repo: Path = REPO_ROOT, *, keep_workspace: bool = False
         # 11. Real reviewed-operation cancellation & no-publication check.
         checks.append(_run_reviewed_cancel_check(workspace, fixtures[0], repo))
 
-        # 12. Source preservation verification (hash + atime/mtime/ctime).
+        # 12. Late destination collision preservation (create-only refusal).
+        coll_dir = workspace / "out_collision"
+        coll_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        coll_existing = coll_dir / "existing.jpg"
+        sentinel = b"KIMNG-EXISTING-SENTINEL-DO-NOT-OVERWRITE"
+        coll_existing.write_bytes(sentinel)
+        coll_staged = workspace / "staged_collision.jpg"
+        coll_staged.write_bytes(b"new-staged-bytes")
+        coll_proc = subprocess.run(
+            [
+                sys.executable, "-c",
+                "import os, sys; from pathlib import Path\n"
+                "from kim_destination import publish_reviewed_derivative, target_snapshot\n"
+                "from kim_process import identity, private_stage_workspace\n"
+                "src, target = Path(sys.argv[1]), Path(sys.argv[2])\n"
+                "snap = target_snapshot(target)\n"
+                "with private_stage_workspace(target.parent) as ws:\n"
+                "    staged = Path(ws) / 'output.jpg'\n"
+                "    staged.write_bytes(b'new-staged-bytes')\n"
+                "    entry = {\n"
+                "        'source': str(src), 'identity': list(identity(src)),\n"
+                "        'target': str(target), 'destination': snap,\n"
+                "        'status': 'change', 'publication': 'create',\n"
+                "    }\n"
+                "    try:\n"
+                "        publish_reviewed_derivative(entry, staged)\n"
+                "    except (FileExistsError, OSError, ValueError):\n"
+                "        raise SystemExit(0)\n"
+                "raise SystemExit(2)\n",
+                str(fixtures[0]), str(coll_existing),
+            ],
+            env=_headless_env(workspace / "state_collision", repo),
+            capture_output=True, text=True, timeout=30,
+        )
+        coll_ok, coll_msg = verify_collision_preserved(coll_existing, sentinel)
+        checks.append({
+            "id": "late-destination-collision-preserved",
+            "tier": "automated_backend",
+            "status": "passed" if (coll_proc.returncode == 0 and coll_ok) else "failed",
+            "detail": f"rc={coll_proc.returncode}; {coll_msg}",
+        })
+
+        # 13. Trace integrity audit (zero dropped detail events across all captured reports).
+        all_reports = []
+        for check in checks:
+            tr = check.get("trace")
+            if isinstance(tr, dict):
+                all_reports.extend(tr.get("reports") or [])
+        agg_trace = {
+            "report_count": len(all_reports),
+            "reports": all_reports,
+        }
+        tr_ok, tr_msg = verify_trace_report(agg_trace, require_report=True, max_dropped=0)
+        checks.append({
+            "id": "trace-integrity-zero-drops",
+            "tier": "automated_backend",
+            "status": "passed" if tr_ok else "failed",
+            "detail": tr_msg,
+        })
+
+        # 14. Offscreen Qt dialog construction check (distinct from native Dolphin acceptance).
+        qt_proc = subprocess.run(
+            [
+                sys.executable, "-c",
+                "import sys\n"
+                "from PySide6.QtWidgets import QApplication\n"
+                "from kim_album_dialog import AlbumDialog\n"
+                "from kim_contactsheet_dialog import ContactSheetDialog\n"
+                "app = QApplication(sys.argv[:1])\n"
+                "a = AlbumDialog([sys.argv[1]])\n"
+                "c = ContactSheetDialog([sys.argv[1]])\n"
+                "assert a.album_layout.count() == 8\n"
+                "assert c.labels.count() >= 4\n"
+                "a.reject(); c.reject()\n"
+                "print('offscreen_dialogs_ok')\n",
+                str(fixtures[0]),
+            ],
+            env=_headless_env(workspace / "state_offscreen_qt", repo),
+            capture_output=True, text=True, timeout=60,
+        )
+        checks.append({
+            "id": "offscreen-qt-dialog-construction",
+            "tier": "automated_offscreen_qt",
+            "status": "passed" if (qt_proc.returncode == 0 and "offscreen_dialogs_ok" in qt_proc.stdout) else "failed",
+            "detail": f"rc={qt_proc.returncode} AlbumDialog(8 layouts) + ContactSheetDialog constructed offscreen",
+        })
+
+        # 14b. Real offscreen interactive Rotate (Settings -> Review Changes -> Apply / Cancel).
+        checks.append(_run_interactive_rotate_check(workspace, fixtures[0], repo, cancel_in_review=False))
+        checks.append(_run_interactive_rotate_check(workspace, fixtures[0], repo, cancel_in_review=True))
+
+        # 15. Source preservation verification (hash + atime/mtime/ctime).
         preservation_failures = []
         for snap in snapshots:
             ok, msg = verify_source_preserved(snap)

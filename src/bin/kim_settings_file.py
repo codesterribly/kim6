@@ -57,7 +57,10 @@ def read_settings(path):
         raise ValueError('KIMng Settings must be UTF-8 text') from exc
     if '\0' in content:
         raise ValueError('KIMng Settings must not contain NUL bytes')
-    return [tuple(line.split('=', 1)) for line in content.splitlines()
+    # The writer forbids CR and LF in values. Other Unicode separators
+    # are literal text and must survive reading and rewriting.
+    lines = content.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    return [tuple(line.split('=', 1)) for line in lines
             if line and not line.startswith('#') and '=' in line]
 
 
@@ -90,7 +93,10 @@ def read_setting_values(defaults, *, env=None, path=None, normalize=None):
 
     convert = normalize if normalize is not None else lambda value: value
 
-    for key, value in read_settings(path):
+    entries = read_settings(path)
+    settings_schema(entries)
+
+    for key, value in entries:
         if key in values:
             values[key] = convert(value)
 
@@ -117,7 +123,9 @@ def output_policy_from_values(persisted, env=None):
 def read_output_policy(*, env=None, path=None):
     if path is None:
         path = config_path(env)
-    return output_policy_from_values(dict(read_settings(path)), env)
+    entries = read_settings(path)
+    settings_schema(entries)
+    return output_policy_from_values(dict(entries), env)
 
 
 def read_affix_preferences(defaults, *, env=None):
@@ -775,6 +783,64 @@ def publish_settings_file(path, temporary, expected_snapshot, *,
     os.replace(temporary, path)
 
 
+def _prepare_merged_settings_file(path, updates, entries):
+    """Patch only updated literal keys while keeping unrelated raw entries intact."""
+    import re
+    import tempfile
+    from pathlib import Path
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    settings_schema(entries)
+
+    written = set()
+    patched = []
+    for key, value in entries:
+        if key in updates:
+            if key not in written:
+                patched.append((key, updates[key]))
+                written.add(key)
+            continue
+        if (
+            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+            or any(character in value for character in ("\r", "\n", "\0"))
+        ):
+            raise ValueError(
+                "The existing configuration contains an entry "
+                "that cannot be safely preserved."
+            )
+        patched.append((key, value))
+
+    for key, value in updates.items():
+        if key not in written:
+            patched.append((key, value))
+
+    has_schema = any(key == SETTINGS_SCHEMA_KEY for key, _ in patched)
+    lines = [
+        "# KIMng user preferences\n",
+        "# Environment variables may override applicable preferences.\n",
+    ]
+    if not has_schema:
+        lines.append(f"{SETTINGS_SCHEMA_KEY}={SETTINGS_SCHEMA_VERSION}\n")
+    lines.extend(f"{key}={value}\n" for key, value in patched)
+
+    encoded = "".join(lines).encode("utf-8")
+    if len(encoded) > MAX_SETTINGS_BYTES:
+        raise ValueError("The resulting configuration exceeds its size limit.")
+
+    fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return Path(temporary)
+
+
 def save_settings(path, settings, *, merge=False):
     """Persist complete settings or merge a benign preference update under the lock."""
     from pathlib import Path
@@ -794,9 +860,11 @@ def save_settings(path, settings, *, merge=False):
     temporary = None
     try:
         snapshot = settings_snapshot(path)
-        if merge:
-            settings = settings_from_entries(snapshot[1]) | settings
-        temporary = prepare_settings_file(path, settings, snapshot[1])
+        if merge and snapshot[0] is not None:
+            temporary = _prepare_merged_settings_file(path, settings, snapshot[1])
+        else:
+            merged = (settings_from_entries(snapshot[1]) | settings) if merge else settings
+            temporary = prepare_settings_file(path, merged, snapshot[1])
         publish_settings_file(path, temporary, snapshot)
     finally:
         if temporary is not None:
@@ -810,7 +878,7 @@ def system_location_units():
         from PySide6.QtCore import QLocale
         if QLocale.system().measurementSystem() in (QLocale.ImperialUSSystem, QLocale.ImperialUKSystem):
             return 'imperial'
-    except (AttributeError, RuntimeError):
+    except (ImportError, AttributeError, RuntimeError):
         pass
     return 'metric'
 

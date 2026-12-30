@@ -2358,7 +2358,10 @@ def approve_reviewed_subset(plan, operation, policy, config, sources, excluded, 
                 raise ValueError('The output is outside the reviewed destination.')
     approved = dict(plan, entries=[entry for entry in plan['entries'] if entry['status'] != 'error'],
                     excluded_entries=blocked)
+    from kim_plan_validation import approved_targets_digest
+
     approved['preservation_digest'] = preservation_approval_digest(approved)
+    approved['approved_targets_digest'] = approved_targets_digest(approved)
     _verify_plan(approved)
     return approved
 
@@ -2433,7 +2436,10 @@ def convert_approval_plan(plan):
 
         targets.add(target_key)
 
+    from kim_plan_validation import approved_targets_digest
+
     approved['preservation_digest'] = preservation_approval_digest(approved)
+    approved['approved_targets_digest'] = approved_targets_digest(approved)
     _verify_plan(approved)
     return approved
 

@@ -1106,7 +1106,14 @@ def real_publication_tool(tools, tool, args):
         if len(args) < 4 or args[-1].split('.')[-1].lower() not in ('pdf', 'tif', 'tiff', 'gif'):
             raise ValueError('publication producer requires an approved derived format')
         output = owned(args[-1])
-        if output.exists() or output.is_symlink() or not output.parent.name.startswith('.kimng-stage.'):
+        in_stage = (
+            output.parent.name.startswith('.kimng-stage.')
+            or (
+                output.parent.name.startswith('.pdf-pages-')
+                and output.parent.parent.name.startswith('.kimng-stage.')
+            )
+        )
+        if output.exists() or output.is_symlink() or not in_stage:
             raise ValueError('publication producer requires a new private stage')
         if args[0] == 'montage':
             if (len(args) < 14 or args[1] != '-tile' or args[3] != '-geometry' or

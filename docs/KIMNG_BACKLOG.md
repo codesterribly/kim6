@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 28, 2026
+Last reconciled: December 29, 2026
 
 ## Scope
 
@@ -14,8 +14,10 @@ does not authorize implementation, commits or pushes.
 
 - **C07**: Qualify representative DJI Osmo Action 6 D-Log M footage,
   10-bit color handling and remaining proprietary telemetry.
-- **C07-GPS**: Qualify DJI GPS Remove and coarse-coordinate Reduce
-  using representative DJI media.
+- **C07-GPS**: Qualify coarse-coordinate Reduce using capture-native
+  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes. Resolve the
+  MakerNote preservation blocker for GPS Remove without weakening
+  fail-closed behavior.
 - **C08**: Qualify Samsung signed Content Credentials policy and exact
   GPS rational representation preservation.
 - **C09**: Qualify remaining Rotate, Flip, Flop, custom-angle Rotate and
@@ -36,16 +38,18 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
+- Repair the historical Album two-by-two landscape layout test and
+  Print preset interactive test timeout. Qualify remaining publication
+  tests using bounded, exception-safe dialog drivers.
+- Extend interactive acceptance automation beyond Rotate Apply/Cancel
+  to remaining derivative and Creation workflows, including destination
+  recovery, source changes and late collisions.
+
 ### Measured performance investigation candidates
 
-- Contact Sheet: investigate safe consolidation of annotation-helper
-  Python launches in interactive `CompositionWorker` execution without
-  worker-thread Qt font painting or process-global platform mutation.
 - Rotation: investigate six full-decode observations for three
   JPEG sources. Preserve independent full source/output verification
   and lossless-transform safety; avoid competing EXIF parsers.
-- Image Health: investigate remaining large-inventory filtering cost
-  (10,000 rows: ~7.97 s across six filter calls).
 
 ## 3. Shared architecture and infrastructure
 
@@ -59,6 +63,10 @@ does not authorize implementation, commits or pushes.
 - Clarify existing plan, entry, identity and validation contracts.
 - Add precise types where useful without changing runtime behavior.
 - Remove GUI dependencies from foundational helpers where justified.
+- Qualify independent exact approved-target binding across remaining
+  derivative consumers.
+- Audit direct completed-file publication callers, particularly Recipe,
+  for final source and destination revalidation before publication.
 
 ### ACTION-01: Action definitions
 - Reconcile remaining CLI and desktop action inventories where
@@ -68,6 +76,13 @@ does not authorize implementation, commits or pushes.
 ### ARCH-05A / ARCH-09: Configuration ownership
 - Reconcile remaining QSettings ownership and multi-store checkpoint
   orchestration with the shared headless configuration services.
+- Implement shared checked metadata preference writes with field-level
+  deltas and coordinated conflict detection across Settings, Browser
+  and Editor, including Overview preferences.
+- Reconcile CLI effective configuration reporting with actual runtime
+  defaults, schema validation and environment precedence.
+- Reconcile execution tracing coverage in Reset All and selective
+  configuration backup/restore after approval of the product policy.
 - Preserve defaults, validation, locking, atomic writes, unknown keys,
   environment overrides, backup/restore and concurrent-change detection.
 

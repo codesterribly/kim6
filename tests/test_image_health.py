@@ -1484,11 +1484,12 @@ class ImageHealthFilterModernizationTests(unittest.TestCase):
         captured = {}
 
         def fake_exec(win):
+            app.processEvents()
             win.timer.stop()
             if win.worker:
                 win.worker.requestInterruption()
                 win.worker.wait(2000)
-            captured["win"] = win
+            captured["has_begin_filter_change"] = hasattr(win.proxy, "beginFilterChange")
             rows = [
                 {
                     "path": "/photos/alpha.jpg",
@@ -1550,7 +1551,7 @@ class ImageHealthFilterModernizationTests(unittest.TestCase):
         self.assertEqual(captured["attention_rows"], 1)
         self.assertEqual(captured["search_rows"], 1)
         self.assertEqual(captured["all_rows"], 2)
-        if hasattr(captured["win"].proxy, "beginFilterChange"):
+        if captured["has_begin_filter_change"]:
             self.assertEqual(captured["legacy_calls"], 0)
         app.processEvents()
 

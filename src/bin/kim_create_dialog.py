@@ -1997,7 +1997,10 @@ class OrderedImages(QWidget):
         self.inspection_notify_timer.stop()
         for worker in (self.admission_worker, self.worker, self.thumbnail_worker):
             if worker is not None:
-                worker.requestInterruption()
+                if hasattr(worker, "cancel"):
+                    worker.cancel()
+                else:
+                    worker.requestInterruption()
         self.notify_idle()
 
     def notify_idle(self):

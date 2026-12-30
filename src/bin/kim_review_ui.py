@@ -760,6 +760,7 @@ class DestinationReviewLifecycle:
         self.directory = controls.entry.text()
         self.dirty = False
         self.closed = False
+        self._last_failed = False
 
         self.timer = QTimer(parent)
         self.timer.setSingleShot(True)
@@ -778,6 +779,7 @@ class DestinationReviewLifecycle:
         self.timer.stop()
         if not self.closed:
             self.dirty = True
+            self._last_failed = True
             self.invalidate()
             self.controls.feedback.setText(message)
 
@@ -805,7 +807,7 @@ class DestinationReviewLifecycle:
 
         previous = self.directory
 
-        if directory == previous:
+        if directory == previous and not self._last_failed:
             self.controls.set_current(directory)
             callback = self.unchanged
         else:
@@ -818,11 +820,13 @@ class DestinationReviewLifecycle:
 
         if callback() is False:
             self.directory = previous
+            self._last_failed = True
             return
 
         if not self.closed:
             self.directory = directory
             self.dirty = False
+            self._last_failed = False
 
     def close(self, *_):
         if self.closed:
@@ -830,6 +834,15 @@ class DestinationReviewLifecycle:
 
         self.closed = True
         self.timer.stop()
+        for signal, slot in (
+            (self.controls.edited, self.edited),
+            (self.controls.submitted, self.submitted),
+            (self.controls.validation_failed, self._validation_failed),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
 
 
 class RecipeReviewSummary(QWidget):
@@ -1549,33 +1562,59 @@ class AcknowledgedBatchWorker(QThread):
 
     GUI consumers should verify sender identity and call acknowledge_batch()
     in a finally block so the producer cannot accumulate unbounded queues.
+    Call cancel() when stopping the worker to wake any in-flight acknowledgment
+    wait immediately without waiting for the poll interval.
     """
 
     batch_ready = Signal(object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, generation=None):
         super().__init__(parent)
 
         from threading import Event
 
         self._batch_consumed = Event()
+        self._cancelled = Event()
+        self.generation = generation
+        self._in_flight = False
+        self.max_in_flight = 0
+        self.emitted_batches = 0
+
+    def is_cancelled(self):
+        return self._cancelled.is_set() or self.isInterruptionRequested()
+
+    def cancel(self):
+        self._cancelled.set()
+        self.requestInterruption()
+        self._batch_consumed.set()
 
     def acknowledge_batch(self):
+        self._in_flight = False
         self._batch_consumed.set()
 
     def emit_batch(self, batch):
-        if self.isInterruptionRequested() or not batch:
-            return not self.isInterruptionRequested()
+        if self.is_cancelled() or not batch:
+            return not self.is_cancelled()
 
         payload = tuple(batch)
         self._batch_consumed.clear()
+        # Close lost-wakeup race if cancel() ran immediately before clear().
+        if self.is_cancelled():
+            self._batch_consumed.set()
+            return False
+
+        self._in_flight = True
+        self.max_in_flight = max(self.max_in_flight, 1)
+        self.emitted_batches += 1
         self.batch_ready.emit(payload)
 
         while not self._batch_consumed.wait(0.025):
-            if self.isInterruptionRequested():
+            if self.is_cancelled():
+                self._in_flight = False
                 return False
 
-        return not self.isInterruptionRequested()
+        self._in_flight = False
+        return not self.is_cancelled()
 
     def emit_batches(self, items, *, batch_size=16, flush_interval=0.025):
         """Emit items in acknowledged batches bounded by count or flush interval."""
@@ -1585,7 +1624,7 @@ class AcknowledgedBatchWorker(QThread):
         batch = []
         deadline = 0.0
         for item in items:
-            if self.isInterruptionRequested():
+            if self.is_cancelled():
                 return False
             batch.append(item)
             if len(batch) >= limit or monotonic() >= deadline:
@@ -1595,7 +1634,7 @@ class AcknowledgedBatchWorker(QThread):
                 deadline = monotonic() + flush_interval
         if batch:
             return self.emit_batch(batch)
-        return not self.isInterruptionRequested()
+        return not self.is_cancelled()
 
 
 class ReviewPreparationWorker(QThread):
