@@ -127,8 +127,30 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(direct_modules, set(DIRECT_MODULES))
         self.assertEqual(
             dispatcher_routes,
-            {"settings", "about", "license", "manual"},
+            {
+                "about",
+                "inspectintegrity",
+                "license",
+                "live-photo",
+                "manual",
+                "settings",
+            },
         )
+
+    def test_generated_dispatcher_block_matches_action_specs(self):
+        result = subprocess.run(
+            [
+                "python3",
+                "-B",
+                str(ROOT / "tools/render_desktop_menus.py"),
+                "--check-dispatch",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("49 actions", result.stdout)
 
     def test_unified_dates_menu_has_installed_controller(self):
         path = ROOT / "src/kim_metadataorganize.desktop.in"

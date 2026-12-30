@@ -378,6 +378,10 @@ def run_resize_controller(argv: list[str]) -> int:
             "auto_orient": bool(auto_orient),
         },
         "destination": destination,
+        "reviewed_targets": {
+            logical_absolute(entry["source"]): entry["target"]
+            for entry in approved_plan["entries"]
+        },
     }
     try:
         return run_reviewed_image_batch(

@@ -49,6 +49,43 @@ class ApngChunkDetectionTests(unittest.TestCase):
         finally:
             os.close(fd)
 
+    def test_owning_apng_probe_closes_descriptors_on_success_and_failure(self):
+        import errno
+        import os
+        from unittest.mock import patch
+
+        from kim_process import (
+            PNGInspectionError, ProcessCancelled, has_apng_control_chunk,
+            open_inspection_fd,
+        )
+
+        broken = self.source.with_name("truncated.png")
+        broken.write_bytes(b"\x89PNG\r\n\x1a\n")
+        os.utime(self.source, ns=(1_000_000_000, 2_000_000_000))
+        before = self.source.stat()
+        for _ in range(64):
+            fd = open_inspection_fd(self.source)
+            self.assertFalse(has_apng_control_chunk(fd))
+            with self.assertRaises(OSError) as closed:
+                os.fstat(fd)
+            self.assertEqual(closed.exception.errno, errno.EBADF)
+
+        for path, error in ((broken, PNGInspectionError), (self.source, ProcessCancelled)):
+            fd = open_inspection_fd(path)
+            if error is ProcessCancelled:
+                with patch("kim_process._apng_control", side_effect=ProcessCancelled("cancelled")):
+                    with self.assertRaises(error):
+                        has_apng_control_chunk(fd)
+            else:
+                with self.assertRaises(error):
+                    has_apng_control_chunk(fd)
+            with self.assertRaises(OSError) as closed:
+                os.fstat(fd)
+            self.assertEqual(closed.exception.errno, errno.EBADF)
+        after = self.source.stat()
+        self.assertEqual((after.st_atime_ns, after.st_mtime_ns, after.st_ctime_ns),
+                         (before.st_atime_ns, before.st_mtime_ns, before.st_ctime_ns))
+
     def test_png_text_value_containing_acTL_is_not_animation(self):
         insert_after_ihdr(
             self.source,

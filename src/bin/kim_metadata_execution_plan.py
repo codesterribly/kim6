@@ -14,6 +14,8 @@ from pathlib import Path
 import stat
 from types import MappingProxyType
 
+from kim_metadata_sources import TargetIdentity as Target
+
 
 QUALIFIED_EXACT_EXIF_TAGS = (
     "IFD0:Artist",
@@ -46,16 +48,6 @@ class OutputIdentity:
     parent_device: int
     parent_inode: int
     expected_absent: bool
-
-
-@dataclass(frozen=True)
-class Target:
-    source: str
-    source_path: str
-    qualified_tag: str
-    language: str | None
-    entry_keys: tuple[str, ...]
-    is_new: bool
 
 
 @dataclass(frozen=True)

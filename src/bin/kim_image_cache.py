@@ -305,24 +305,20 @@ class OriginalImageCache:
                 and scaled_bytes <= self._thumb_budget
                 and scaled_bytes <= self.maximum_bytes
             ):
-                previous = self._thumbnails.pop(thumb_key, None)
-                if previous is not None:
-                    prev_bytes = previous.sizeInBytes()
-                    self._thumbnail_bytes -= prev_bytes
-                    self._used_bytes -= prev_bytes
-
-                self._thumbnails[thumb_key] = QImage(scaled)
-                self._thumbnail_bytes += scaled_bytes
-                self._used_bytes += scaled_bytes
-
-                while (
-                    self._thumbnails
-                    and (
-                        self._thumbnail_bytes > self._thumb_budget
-                        or self._used_bytes > self.maximum_bytes
-                    )
-                ):
-                    self._evict_thumbnail()
+                orig_used = self._used_bytes - self._thumbnail_bytes
+                new_thumb_used, _ = remember_bounded(
+                    self._thumbnails,
+                    thumb_key,
+                    QImage(scaled),
+                    measure=lambda value: value.sizeInBytes(),
+                    maximum_bytes=min(
+                        self._thumb_budget,
+                        self.maximum_bytes - orig_used,
+                    ),
+                    used_bytes=self._thumbnail_bytes,
+                )
+                self._thumbnail_bytes = new_thumb_used
+                self._used_bytes = orig_used + new_thumb_used
 
         return scaled
 

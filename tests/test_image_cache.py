@@ -84,6 +84,35 @@ class OriginalImageCacheTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cache.get(source, identity)
 
+    def test_thumbnail_pressure_refreshes_lru_and_reclaims_thumbnails_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = [root / f"image-{i}.png" for i in range(3)]
+            image = QImage(80, 80, QImage.Format_RGB32)
+            image.fill(0xff334455)
+            for source in sources:
+                self.assertTrue(image.save(str(source)))
+            keys = [(source, source_token(source.stat())) for source in sources]
+
+            # Three originals fit exactly. Two thumbnails fit in the sub-budget.
+            budget = 80 * 80 * 4 * 3
+            cache = OriginalImageCache(maximum_bytes=budget)
+            first = cache.thumbnail(*keys[0], QSize(44, 44))
+            cache.thumbnail(*keys[1], QSize(44, 44))
+            cache.thumbnail(*keys[0], QSize(44, 44))
+            hits = cache.thumbnail_hits
+            cache.thumbnail(*keys[0], QSize(43, 43))
+            cache.thumbnail(*keys[0], QSize(44, 44))
+            self.assertEqual(cache.thumbnail_hits, hits + 1)
+            cache.thumbnail(*keys[1], QSize(44, 44))
+            self.assertEqual(cache.thumbnail_hits, hits + 1)
+            self.assertGreater(cache.used_bytes, first.sizeInBytes())
+
+            cache.get(*keys[2])
+            self.assertEqual(cache.used_bytes, budget)
+            self.assertTrue(all(cache.peek(*key) is not None for key in keys))
+            self.assertEqual(cache.evictions, 0)
+
     def test_cache_retention_is_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = OriginalImageCache(

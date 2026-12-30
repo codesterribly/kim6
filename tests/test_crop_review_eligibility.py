@@ -178,7 +178,7 @@ class CropReviewEligibilityTests(unittest.TestCase):
         dialog = self.review()
 
         with patch.object(dialog, "recheck") as recheck:
-            dialog.apply_destination("")
+            dialog.destination_controls.submit()
 
         recheck.assert_not_called()
         self.assertTrue(dialog.apply_button.isEnabled())
@@ -188,7 +188,8 @@ class CropReviewEligibilityTests(unittest.TestCase):
         destination = str(self.root / "new")
 
         with patch.object(dialog, "recheck") as recheck:
-            dialog.apply_destination(destination)
+            dialog.destination_entry.setText(destination)
+            dialog.destination_controls.submit()
 
         recheck.assert_called_once()
 
@@ -196,6 +197,26 @@ class CropReviewEligibilityTests(unittest.TestCase):
             dialog.recipe["destination"]["path"],
             destination,
         )
+
+    def test_failed_destination_validation_invalidates_and_rechecks_previous_path(self):
+        directory = self.root / "destination"
+        directory.mkdir()
+        self.recipe["destination"] = {"mode": "directory", "path": str(directory), "ask": False}
+        dialog = self.review()
+        self.assertTrue(dialog.apply_button.isEnabled())
+
+        directory.rmdir()
+        directory.write_text("occupied by a regular file")
+        dialog.destination_controls.submit()
+        self.assertFalse(dialog.apply_button.isEnabled())
+        self.assertEqual(dialog.destination_entry.text(), str(directory))
+
+        directory.unlink()
+        directory.mkdir()
+        with patch.object(dialog, "recheck") as recheck:
+            dialog.destination_controls.submit()
+        recheck.assert_called_once()
+        self.assertFalse(dialog.apply_button.isEnabled())
 
     def test_grouped_warnings_preserve_paths(self):
         dialog = self.review()

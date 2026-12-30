@@ -123,6 +123,251 @@ class MetadataSettingsTests(unittest.TestCase):
         self.assertFalse(self.read_preferences().sync_default)
         self.assertEqual(before, self.path.read_bytes())
 
+    def run_metadata_process(self, script):
+        result = subprocess.run(
+            [sys.executable, '-B', '-c', script, str(self.metadata_path)],
+            env={**os.environ, 'PYTHONPATH': str(Path(settings.__file__).parent)},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.strip()
+
+    def save_browser_order(self):
+        self.run_metadata_process('''import sys
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QListWidget, QPushButton
+from kim_metadata_browser import MetadataBrowser
+from kim_metadata_sources import MetadataSourcePreferences
+
+class BrowserHost(QDialog):
+    open_metadata_settings = MetadataBrowser.open_metadata_settings
+
+    def _reload_overview_preferences(self):
+        self.metadata_preferences.reload()
+
+app = QApplication([])
+browser = BrowserHost()
+browser.metadata_preferences = MetadataSourcePreferences(QSettings(sys.argv[1], QSettings.IniFormat))
+def change_order():
+    modal = app.activeModalWidget()
+    modal.findChild(QListWidget).setCurrentRow(0)
+    next(button for button in modal.findChildren(QPushButton) if button.text() == 'Move down').click()
+    modal.findChild(QDialogButtonBox).button(QDialogButtonBox.Save).click()
+
+QTimer.singleShot(0, change_order)
+browser.open_metadata_settings()
+assert browser.metadata_preferences.priority[0] == 'XMP sidecar'
+''')
+        self.assertEqual('XMP sidecar', self.read_preferences().priority[0])
+
+    def test_browser_order_during_settings_preparation_merges_sync_default(self):
+        dialog = self.open_settings()
+        self.sync.setChecked(True)
+        self.jpeg_quality(dialog).setValue(72)
+        prepare = settings.prepare_settings_file
+
+        def interleave(*args):
+            result = prepare(*args)
+            self.save_browser_order()
+            return result
+
+        with patch.object(settings, 'prepare_settings_file', side_effect=interleave), \
+             patch.object(settings.QMessageBox, 'critical') as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        error.assert_not_called()
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertTrue(self.read_preferences().sync_default)
+        self.assertEqual('XMP sidecar', self.read_preferences().priority[0])
+
+    def test_browser_order_during_settings_preparation_conflicts_with_order_draft(self):
+        dialog = self.open_settings()
+        self.sources.setCurrentRow(2)
+        self.click(self.tab, 'Move up')
+        draft = self.order()
+        self.jpeg_quality(dialog).setValue(72)
+        prepare = settings.prepare_settings_file
+
+        def interleave(*args):
+            result = prepare(*args)
+            self.save_browser_order()
+            return result
+
+        with patch.object(settings, 'prepare_settings_file', side_effect=interleave), \
+             patch.object(settings.QMessageBox, 'critical') as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        self.assertIn('changed', error.call_args.args[2])
+        self.assertEqual(QDialog.Rejected, dialog.result())
+        self.assertEqual(draft, self.order())
+        self.assertFalse(self.path.exists())
+        self.assertEqual('XMP sidecar', self.read_preferences().priority[0])
+
+    def test_competing_process_is_rejected_between_check_and_metadata_publication(self):
+        from kim_metadata_sources import SYNC_SETTING_KEY
+
+        dialog = self.open_settings()
+        self.sync.setChecked(True)
+        set_value = QSettings.setValue
+        contention = []
+
+        def interleave(store, key, value):
+            if key == SYNC_SETTING_KEY:
+                contention.append(self.run_metadata_process('''import sys
+from PySide6.QtCore import QSettings
+from kim_metadata_sources import MetadataSourcePreferences
+prefs = MetadataSourcePreferences(QSettings(sys.argv[1], QSettings.IniFormat))
+try:
+    prefs.save(priority=('XMP sidecar', 'Embedded XMP'))
+except OSError as error:
+    print(error)
+'''))
+            return set_value(store, key, value)
+
+        with patch.object(QSettings, 'setValue', interleave):
+            self.buttons.button(QDialogButtonBox.Ok).click()
+
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertEqual(1, len(contention))
+        self.assertIn('Retry', contention[0])
+        self.save_browser_order()
+        self.assertTrue(self.read_preferences().sync_default)
+
+    def test_overview_toggle_rechecks_under_lock_and_preserves_other_pins(self):
+        from kim_metadata_reader import MetadataEntry, MetadataRecord
+        from kim_metadata_sources import OverviewPreferences
+
+        first = OverviewPreferences(self.preferences.settings)
+        second = OverviewPreferences(self.read_preferences().settings)
+        path = str(self.root / 'image.jpg')
+        rating = MetadataEntry('Rating', ('XMP',), None, 3, path, 'XMP:Rating')
+        software = MetadataEntry('Software', ('EXIF',), None, 'Camera', path, 'EXIF:Software')
+        record = MetadataRecord(path, [rating, software])
+
+        set_value = QSettings.setValue
+        competing = []
+
+        def interleave(store, key, value):
+            if key == OverviewPreferences.KEY:
+                try:
+                    second.toggle_entry(software, record)
+                except OSError as error:
+                    competing.append(str(error))
+            return set_value(store, key, value)
+
+        with patch.object(QSettings, 'setValue', interleave):
+            self.assertTrue(first.toggle_entry(rating, record))
+        self.assertEqual(1, len(competing))
+        self.assertIn('Retry', competing[0])
+        self.assertTrue(second.toggle_entry(software, record))
+        self.assertFalse(first.toggle_entry(rating, record))
+        stored = OverviewPreferences(self.read_preferences().settings)
+        self.assertFalse(stored.is_pinned(rating, record))
+        self.assertTrue(stored.is_pinned(software, record))
+
+    def test_native_metadata_sync_failure_does_not_publish_general_or_pending_values(self):
+        from kim_metadata_sources import SYNC_SETTING_KEY
+
+        folder = self.root / 'settings'
+        folder.mkdir()
+        self.metadata_path = folder / 'metadata.ini'
+        self.preferences = self.read_preferences()
+        self.preferences.settings.setValue('future/key', 'preserve')
+        self.preferences.settings.setValue(SYNC_SETTING_KEY, False)
+        self.preferences.settings.sync()
+        before = self.metadata_path.read_bytes()
+        dialog = self.open_settings()
+        self.sync.setChecked(True)
+        self.jpeg_quality(dialog).setValue(72)
+        set_value = QSettings.setValue
+
+        def sabotage_sync(store, key, value):
+            if key == SYNC_SETTING_KEY:
+                staged = Path(store.fileName())
+                self.assertNotEqual(self.metadata_path, staged)
+                staged.unlink()
+                staged.mkdir()
+            return set_value(store, key, value)
+
+        with patch.object(QSettings, 'setValue', sabotage_sync), \
+             patch.object(settings.QMessageBox, 'critical') as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+        self.assertIn('QSettings reported a metadata storage failure', error.call_args.args[2])
+
+        self.assertEqual(QDialog.Rejected, dialog.result())
+        self.assertTrue(self.sync.isChecked())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(before, self.metadata_path.read_bytes())
+        self.assertFalse(self.read_preferences().sync_default)
+        self.assertEqual('preserve', self.read_preferences().settings.value('future/key'))
+        self.run_metadata_process('''import sys
+from PySide6.QtCore import QSettings
+from kim_metadata_sources import MetadataSourcePreferences
+MetadataSourcePreferences(QSettings(sys.argv[1], QSettings.IniFormat)).save(sync_default=True)
+''')
+        self.assertTrue(self.preferences.reload().sync_default)
+
+
+    def test_checkpoint_backup_and_checked_restore_preserve_external_overview(self):
+        from PySide6.QtCore import QTimer
+        from kim_metadata_sources import OverviewField, OverviewPreferences
+
+        older_pins = [OverviewField('Rating', 'Saved rating')]
+        current_pins = [OverviewField('Software', 'Current software')]
+        competing_pins = [OverviewField('Creator', 'New creator')]
+        overview = OverviewPreferences(self.preferences.settings)
+        self.preferences.save(sync_default=True)
+        overview.save(older_pins)
+        dialog = self.open_settings()
+        tab = dialog.findChild(settings.ConfigurationRestorationTab)
+        capture = tab.checkpoints.capture
+        contention = []
+
+        def capture_with_competitor(*args, **kwargs):
+            contention.append(self.run_metadata_process('''import sys
+from PySide6.QtCore import QSettings
+from kim_metadata_sources import MetadataSourcePreferences
+prefs = MetadataSourcePreferences(QSettings(sys.argv[1], QSettings.IniFormat))
+try:
+    prefs.save(sync_default=False)
+except OSError as error:
+    print(error)
+'''))
+            return capture(*args, **kwargs)
+
+        def click_modal_button(text):
+            self.click(QApplication.activeModalWidget(), text)
+
+        with patch.object(tab.checkpoints, 'capture', side_effect=capture_with_competitor):
+            QTimer.singleShot(0, lambda: click_modal_button('Save checkpoint'))
+            tab.create_checkpoint()
+
+        self.assertEqual(1, len(contention))
+        self.assertIn('Retry', contention[0])
+        files = list(tab.checkpoints.root.glob('*.json'))
+        self.assertEqual(1, len(files))
+        saved = tab.checkpoints.read(files[0])
+        self.assertTrue(saved['payload']['metadata']['sync_default'])
+        self.assertEqual('Saved rating', saved['payload']['overview'][0]['label'])
+
+        self.preferences.save(sync_default=False)
+        overview.save(current_pins)
+        dialog = self.open_settings()
+        tab = dialog.findChild(settings.ConfigurationRestorationTab)
+        with patch.object(settings.QMessageBox, 'information'):
+            QTimer.singleShot(0, lambda: click_modal_button('Load selected preferences'))
+            tab.preview_restore(saved)
+        self.assertTrue(self.sync.isChecked())
+        self.assertFalse(self.read_preferences().sync_default)
+        overview.save(competing_pins)
+
+        with patch.object(settings.QMessageBox, 'critical') as error:
+            self.buttons.button(QDialogButtonBox.Ok).click()
+        self.assertIn('overview fields changed', error.call_args.args[2])
+        self.assertTrue(self.sync.isChecked())
+        self.assertFalse(self.read_preferences().sync_default)
+        self.assertEqual(competing_pins, overview.reload().fields)
+
     def test_cancel_discards_priority_sync_and_general_changes(self):
         settings.save_settings(self.path, settings.DEFAULTS)
         self.preferences.save(('EXIF', 'IPTC-IIM', 'XMP sidecar', 'Embedded XMP'), True)

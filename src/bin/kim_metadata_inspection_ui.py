@@ -636,7 +636,9 @@ class OverviewFieldsDialog(QDialog):
     def __init__(self, preferences, parent=None):
         super().__init__(parent)
         self.preferences = preferences
-        self.fields = list(preferences.fields)
+        self.fields = list(preferences.reload().fields)
+        self.baseline_fields = list(self.fields)
+        self.baseline_stored = preferences.stored_fields
         self.setWindowTitle(tr('Configure pinned fields'))
         self.resize(680, 540)
         layout = QVBoxLayout(self)
@@ -756,9 +758,10 @@ class OverviewFieldsDialog(QDialog):
     def save(self):
         try:
             self._sync_drag_order()
-            self.preferences.save(self.fields)
+            if self.fields != self.baseline_fields:
+                self.preferences.save(self.fields, expected=self.baseline_stored)
             self.accept()
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             QMessageBox.warning(self, tr('Cannot save fields'), str(exc))
 
 
@@ -1108,10 +1111,20 @@ class OverviewPresentation:
 
 
     def _set_section_expanded(self, section, expanded, body, button):
+        if self.settings is self.overview_preferences.settings:
+            try:
+                self.overview_preferences.save_section_expanded(section, expanded)
+            except (OSError, ValueError) as exc:
+                button.blockSignals(True)
+                button.setChecked(self.section_expanded[section])
+                button.blockSignals(False)
+                QMessageBox.warning(self, tr('Cannot save overview preferences'), str(exc))
+                return
+        else:
+            self.settings.setValue(f"overview/expanded/{section}", expanded)
         self.section_expanded[section] = expanded
         body.setVisible(expanded)
         button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
-        self.settings.setValue(f"overview/expanded/{section}", expanded)
         body.updateGeometry()
         self.overview_layout.invalidate()
         self.overview_body.updateGeometry()

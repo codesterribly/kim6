@@ -111,7 +111,7 @@ class ResizeInspectionTests(unittest.TestCase):
             delivered = []
             worker.compression_progress.connect(lambda *args: delivered.append(args))
 
-            def inspect(path, token, *, timeout, observed_format, observe_auxiliary):
+            def inspect(path, token, *, timeout, observed_format, observe_auxiliary, observe_fallback):
                 observed_format("PNG")
                 observe_auxiliary(False)
                 cancelled.set()
@@ -163,7 +163,7 @@ class ResizeInspectionTests(unittest.TestCase):
                 lambda index, total, path, record, problem: delivered.append((path, record, problem))
             )
 
-            def inspect(path, token, *, timeout, observed_format, observe_auxiliary):
+            def inspect(path, token, *, timeout, observed_format, observe_auxiliary, observe_fallback):
                 if path == blocked:
                     observed_format("JPEG")
                     raise ValueError("unsupported auxiliary data")

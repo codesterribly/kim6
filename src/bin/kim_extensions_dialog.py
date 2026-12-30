@@ -10,14 +10,14 @@ import stat
 import sys
 
 from kim_annotations import identity
-from kim_process import inspection_context
 from kim_translation import tr
 from kim_health_formats import inspect_extended_structure
-from kim_health_sidecars import SidecarInventory, inspect_sidecars
+from kim_health_sidecars import inspect_sidecars
 
 # Deliberately distinguish JPEG 2000 containers from raw codestreams. Generic
 # HEIF content is accepted under either established HEIF/HEIC image suffix.
-from kim_health_inspection import FORMATS, health_coverage_limited, health_result, inspect_animation_health, inspect_color_profile, inspect_decoding, inspect_embedded_previews, inspect_file, inspect_hdr_health, inspect_jpeg_preview, inspect_metadata_health, inspect_motion_health, inspect_properties_health, named_health_checks, project_image_health
+from kim_health_inspection import project_image_health as project_image_health
+from kim_health_inspection import FORMATS, health_coverage_limited, health_result, inspect_animation_health, inspect_color_profile, inspect_decoding, inspect_embedded_previews, inspect_file, inspect_hdr_health, inspect_jpeg_preview, inspect_metadata_health, inspect_motion_health, inspect_properties_health
 
 
 IMAGE_SUFFIXES = {ext for _, extensions in FORMATS.values() for ext in extensions}
@@ -455,27 +455,10 @@ from kim_health_findings import group_health_findings, summarize_health_checks
 from kim_selection import selected_sources
 
 
-CORRECTABLE_SUFFIXES = frozenset({
-    "jpg", "png", "webp", "avif", "heic", "heif",
-    "gif", "tif", "bmp", "psd", "jp2", "j2k", "jxl",
-})
-
-
-HEALTH_STATUS_GROUPS = {
-    'passed': frozenset({"correct", "structural", "not_applicable", "limited_healthy"}),
-    "warnings": frozenset({"mismatch", "diagnostic_warning"}),
-    "damaged": frozenset({"damaged", "empty"}),
-    "failed": frozenset({
-        "failure", "decode_failed", "diagnostic_failed",
-    }),
-    "incomplete": frozenset({"partial", "unknown"}),
-    'advisories': frozenset({"diagnostic_advisory"}),
-}
-
-HEALTH_PROBLEM_STATUSES = frozenset().union(
-    HEALTH_STATUS_GROUPS["warnings"],
-    HEALTH_STATUS_GROUPS["damaged"],
-    HEALTH_STATUS_GROUPS["failed"],
+from kim_health_policy import (
+    CORRECTABLE_SUFFIXES,
+    HEALTH_PROBLEM_STATUSES,
+    HEALTH_STATUS_GROUPS,
 )
 
 
@@ -497,18 +480,16 @@ def build_extension_plan(rows, directory=""):
     """Create an exact, collision-safe plan from inspected sources."""
     from kim_destination import (
         DestinationReservations,
-        validate_shared_directory,
-        reserve_numbered_destination,
-    )
-    from kim_preview import (
         logical_absolute,
-        identity,
         physical_target_key,
+        reserve_numbered_destination,
         target_snapshot,
+        validate_shared_directory,
     )
     from kim_plan_validation import verify_plan
     from kim_process import (
         checkpoint,
+        identity as reviewed_identity,
         validate_workflow_component,
     )
 
@@ -896,11 +877,10 @@ def run_selection(inputs, *, integrity=True):
     from collections import Counter
     from html import escape
     from time import monotonic
-    from queue import Queue, Empty, Full
+    from queue import Empty
 
     from PySide6.QtCore import (
-        QAbstractTableModel, QModelIndex, QSortFilterProxyModel,
-        QSettings, QThread, Signal, QTimer, QSize, Qt, QUrl,
+        QSettings, QTimer, QSize, Qt, QUrl,
     )
     from PySide6.QtGui import (
         QIcon, QImage, QFont, QPalette, QDesktopServices,
@@ -917,10 +897,7 @@ def run_selection(inputs, *, integrity=True):
 
     from kim_review_ui import remember_dialog_size
     from kim_filename_execution import run_interactive_copies
-    from kim_process import (
-        ordered_inspections, inspection_worker_count,
-        ProcessCancelled, checkpoint, source_token,
-    )
+    from kim_process import source_token
     from kim_image_cache import OriginalImageCache
     from kim_photo_selection import (
         ImageCanvas, ThumbnailWorker, start_thumbnail_worker,
@@ -929,70 +906,23 @@ def run_selection(inputs, *, integrity=True):
     if not inputs:
         raise ValueError(tr("Select images or a folder in Dolphin."))
 
-    modes = {
-        "all": (
-            tr("Check everything"),
-            tr("Check extensions, container structures, decoding, "
-               "color profiles, metadata, image properties, XMP sidecars and supported auxiliary content."),
-        ),
-        "extensions": (
-            tr("Check extensions"),
-            tr("Compare filename extensions with detected image formats. "
-               "Incorrect extensions can be corrected by creating copies."),
-        ),
-        "integrity": (
-            tr("Check image integrity"),
-            tr("Detect empty files and inspect image headers and "
-               "supported JPEG, PNG and WebP container structures."),
-        ),
-        "decoding": (
-            tr("Check image decoding"),
-            tr("Completely decode supported JPEG, PNG, WebP, GIF "
-               "and TIFF image data. This check may take longer."),
-        ),
-        "icc": (
-            tr("Check color profiles"),
-            tr("Inspect embedded ICC profile headers, tag boundaries "
-               "and supported color-space interpretation."),
-        ),
-        "metadata": (
-            tr("Check metadata"),
-            tr("Validate supported embedded metadata structures "
-               "and report ExifTool warnings and errors."),
-        ),
-        "previews": (
-            tr("Check embedded previews"),
-            tr("Inspect supported embedded EXIF JPEG thumbnail references."),
-        ),
-        "hdr": (
-            tr("Check HDR content"),
-            tr("Inspect qualified JPEG gain maps and auxiliary references."),
-        ),
-        "motion": (
-            tr("Check Motion Photos"),
-            tr("Inspect qualified embedded Motion Photo video "
-               "and component boundaries."),
-        ),
-        "sidecars": (
-            tr("Check sidecars"),
-            tr("Inspect adjacent XMP files and identify "
-               "ambiguous image associations."),
-        ),
-        "properties": (
-            tr("Check image properties"),
-            tr("Compare image geometry with primary EXIF "
-               "dimension and orientation declarations."),
-        ),
-        "animation": (
-            tr("Check animation"),
-            tr("Inspect supported animation markers and frame observations."),
-        ),
-    }
-
-    modes["custom"] = (
-        tr("Custom checks…"),
-        tr("Choose a combination of image health checks."),
+    from kim_health_model import HealthFilterProxy, HealthInventoryModel
+    from kim_health_policy import (
+        PROFILE_KEY as profile_key,
+        REQUIRED_HEALTH_CHECKS,
+        classify_health_row,
+        custom_check_dependencies,
+        health_check_titles,
+        health_modes,
+        health_result_labels,
+        health_status_icons,
+        health_status_labels,
+        is_extension_correction_eligible as eligible,
+        visible_health_checks as _visible_health_checks,
     )
+    from kim_health_scan import HealthScanWorker
+
+    modes = health_modes()
 
     additional_checks = {
         "icc": inspect_color_profile,
@@ -1005,913 +935,26 @@ def run_selection(inputs, *, integrity=True):
     }
 
     required_checks = {
-        "all": {
-            "extensions", "integrity", "decoding",
-            "icc", "metadata", "previews",
-            "hdr", "motion", "animation", "properties", "sidecars",
-        },
-        "extensions": {"extensions"},
-        "integrity": {"extensions", "integrity"},
-        "decoding": {"extensions", "integrity", "decoding"},
-        "icc": {"extensions", "integrity", "icc"},
-        "metadata": {"extensions", "integrity", "metadata"},
-        "properties": {
-            "extensions", "integrity", "metadata", "properties",
-        },
-        "sidecars": {"extensions", "sidecars"},
-        "previews": {"extensions", "integrity", "previews"},
-        "hdr": {"extensions", "integrity", "hdr"},
-        "motion": {"extensions", "integrity", "motion"},
-        "animation": {
-            "extensions", "integrity", "decoding", "animation",
-        },
+        key: set(value) for key, value in REQUIRED_HEALTH_CHECKS.items()
     }
-
-    check_titles = {
-        "extensions": tr("Filename extension"),
-        "integrity": tr("Container structure"),
-        "decoding": tr("Image decoding"),
-        "icc": tr("Color profile"),
-        "metadata": tr("Embedded metadata"),
-        "previews": tr("JPEG embedded previews"),
-        "hdr": tr("JPEG HDR content"),
-        "motion": tr("JPEG Motion Photo"),
-        "animation": tr("Animation"),
-        "properties": tr("Image properties"),
-        "sidecars": tr("XMP sidecars"),
-    }
-
-    profile_key = "metadata_profile"
-    check_titles[profile_key] = tr("Metadata profile")
-    required_checks[profile_key] = {"extensions", profile_key}
-
+    check_titles = health_check_titles()
     custom_checks = set()
     required_checks["custom"] = set()
 
     def custom_dependencies(selected):
-        required = set()
+        return custom_check_dependencies(selected, required_checks)
 
-        for key in selected:
-            required.update(required_checks[key])
-
-        return required
-
-    result_labels = {
-        "passed": tr("Passed"),
-        "absent": tr("Not present"),
-        "not_applicable": tr("Not applicable"),
-        "warning": tr("Warning"),
-        "failed": tr("Failed"),
-        "failure": tr("Check failed"),
-        "limited": tr("Limited checks"),
-        "unchecked": tr("Not checked"),
-        'advisory': tr("Advisory"),
-    }
-
-    labels = {
-        "correct": tr("Passed"),
-        "not_applicable": tr("Not applicable"),
-        'structural': tr("No problems detected"),
-        "mismatch": tr("Incorrect extension"),
-        "partial": tr("Limited checks"),
-        "damaged": tr("Damaged"),
-        "empty": tr("Empty file"),
-        "unknown": tr("Unsupported"),
-        "failure": tr("Check failed"),
-        "decode_failed": tr("Decode failed"),
-        "diagnostic_warning": tr("Check warning"),
-        "diagnostic_failed": tr("Failed check"),
-        'diagnostic_advisory': tr("Metadata advisory"),
-        'limited_healthy': tr("No problems detected"),
-    }
-
-    icons = {
-        "correct": "dialog-ok-apply",
-        "not_applicable": "dialog-information",
-        "structural": "dialog-ok-apply",
-        "mismatch": "dialog-warning",
-        "partial": "dialog-information",
-        "damaged": "dialog-error",
-        "empty": "dialog-error",
-        "unknown": "dialog-information",
-        "failure": "dialog-error",
-        "decode_failed": "dialog-error",
-        "diagnostic_warning": "dialog-warning",
-        "diagnostic_failed": "dialog-error",
-        'diagnostic_advisory': "dialog-information",
-        'limited_healthy': "dialog-ok-apply",
-    }
-
-    def extension_status(row):
-        if row.get("extension_detail"):
-            return "failure"
-        if row.get("mismatch"):
-            return "mismatch"
-        if row.get("stamp"):
-            return "correct"
-        return "unknown"
+    result_labels = health_result_labels()
+    labels = health_status_labels()
+    icons = health_status_icons()
 
     def visible_health_checks(mode):
-        if mode == "all":
-            return required_checks["all"]
-        if mode == "custom":
-            return custom_checks
-        return {mode}
+        return _visible_health_checks(mode, custom_checks)
 
     def classification(row, mode, *, checks=None):
-        if mode == "extensions":
-            return extension_status(row)
-
-        return project_image_health(
-            row, visible_health_checks(mode),
-            checks=checks,
+        return classify_health_row(
+            row, mode, custom_checks=custom_checks, checks=checks
         )
-
-    def eligible(row):
-        return (
-            bool(row.get("mismatch"))
-            and bool(row.get("stamp"))
-            and row.get("suggested") in CORRECTABLE_SUFFIXES
-            and row.get("integrity") not in (
-                "damaged", "empty", "failure"
-            )
-            and row.get("decode_status") not in (
-                "failed", "failure"
-            )
-            and not any(
-                result["status"] in ("failed", "failure")
-                for result in row.get(
-                    "additional_checks", {}
-                ).values()
-            )
-        )
-
-    def profile_health_rows(rows, compiled, profile_name):
-        from itertools import islice
-        from kim_metadata_audit import evaluate_profile_batch
-        from kim_metadata_profiles import PASS, UNKNOWN
-
-        iterator = iter(rows)
-
-        while True:
-            checkpoint()
-            batch = list(islice(iterator, 16))
-
-            if not batch:
-                return
-
-            paths = [
-                row["path"] for row in batch
-                if row is not None and row.get("stamp")
-            ]
-
-            findings = {}
-
-            if paths:
-                try:
-                    findings = {
-                        result.path: result
-                        for result in evaluate_profile_batch(
-                            paths, compiled
-                        )
-                    }
-                except ProcessCancelled:
-                    raise
-                except (OSError, ValueError, RuntimeError) as error:
-                    failure = str(error)
-                else:
-                    failure = ""
-            else:
-                failure = ""
-
-            for row in batch:
-                checkpoint()
-
-                if row is None:
-                    yield None
-                    continue
-
-                result = findings.get(row["path"])
-                reason = failure
-
-                if result is not None:
-                    try:
-                        stamp = ":".join(map(
-                            str, identity(os.lstat(row["path"]))
-                        ))
-                        if stamp != row.get("stamp"):
-                            reason = tr(
-                                "Source changed during profile inspection."
-                            )
-                            result = None
-                    except OSError as error:
-                        reason = str(error)
-                        result = None
-
-                if result is None:
-                    report = health_result(
-                        "limited",
-                        reason or tr("Profile inspection unavailable."),
-                    )
-                else:
-                    failures = [
-                        finding for finding in result.findings
-                        if finding.status != PASS
-                    ]
-
-                    unknown = [
-                        finding for finding in failures
-                        if finding.status == UNKNOWN
-                    ]
-
-                    status = (
-                        "limited" if unknown else
-                        "warning" if failures else
-                        "passed"
-                    )
-
-                    messages = [
-                        profile_name + " · "
-                        + str(len(result.findings) - len(failures))
-                        + " of " + str(len(result.findings))
-                        + " checks passed"
-                    ]
-
-                    messages.extend(
-                        f"{finding.rule}: {finding.status}"
-                        for finding in failures
-                    )
-
-                    messages.extend(dict.fromkeys(
-                        finding.detail for finding in failures
-                        if finding.detail
-                    ))
-
-                    messages.extend(
-                        warning for warning in result.warnings
-                        if warning and warning not in messages
-                    )
-
-                    report = health_result(
-                        status, chr(10).join(messages)
-                    )
-
-                # Profile results belong only to this inspection.
-                projected = row.copy()
-                checks = dict(row.get("additional_checks", {}))
-                checks[profile_key] = report
-                projected["additional_checks"] = checks
-
-                yield projected
-
-    class Scan(QThread):
-        discovered = Signal(int)
-
-        def __init__(self, parent, mode, observations=None):
-            super().__init__(parent)
-            self.mode = mode
-            required = frozenset(required_checks[mode])
-            self.required = required - {profile_key}
-            self.profile_check = None
-            self.profile_name = ""
-
-            if mode == "custom" and profile_key in required:
-                from kim_metadata_profiles import CompiledProfile
-
-                self.profile_check = CompiledProfile(
-                    parent.health_profile
-                )
-                self.profile_name = parent.health_profile_name
-            self.observations = observations or {}
-            self.sidecar_inventory = SidecarInventory(
-                IMAGE_SUFFIXES
-            )
-            self.results = Queue(maxsize=256)
-            self.total = None
-            self.error = ""
-            self.complete = False
-
-        def inspect(self, candidate):
-            path, folder = candidate
-            checkpoint()
-
-            processing_started = monotonic()
-            costs = {}
-
-            from kim_process import open_inspection_fd
-            from kim_health_cache import cache_key
-
-            fresh = self.fresh or path in self.fresh_paths
-
-            observation = (
-                None if fresh else self.observations.get(path)
-            )
-
-            persistent_key = None
-            persistent_identity = None
-            cache_hit = False
-            compatible = False
-
-            caching = (
-                self.health_cache is not None
-                and "integrity" in self.required
-            )
-
-            # A saved observation never substitutes for protected
-            # source admission. The descriptor establishes both
-            # identity and current protected-read eligibility.
-            if observation is not None or caching:
-                try:
-                    fd = open_inspection_fd(path)
-
-                    try:
-                        info = os.fstat(fd)
-                        current = source_token(info)
-                        stamp = ":".join(map(str, identity(info)))
-
-                        if source_token(os.lstat(path)) != current:
-                            raise OSError(
-                                "Source changed during inspection admission"
-                            )
-                    finally:
-                        os.close(fd)
-
-                    if caching:
-                        persistent_identity = current
-                        persistent_key = cache_key(
-                            path,
-                            current,
-                            self.cache_validator,
-                            self.required,
-                        )
-
-                        if observation is None and not fresh:
-                            cached = self.health_cache.get(
-                                persistent_key
-                            )
-
-                            if (
-                                cached is not None
-                                and cached.get("stamp") == stamp
-                                and cached.get("structural_observed")
-                            ):
-                                observation = cached
-                                observation.update(path=path, additional_checks={})
-                                cache_hit = True
-
-                    if observation is not None:
-                        if observation.get("stamp") != stamp:
-                            observation = None
-                            cache_hit = False
-                        else:
-                            compatible = bool(
-                                observation.get("structural_observed")
-                            )
-
-                except (OSError, ValueError):
-                    observation = None
-                    persistent_key = None
-                    cache_hit = False
-
-            if compatible:
-                row = observation if cache_hit else observation.copy()
-            else:
-                row = inspect_integrity(
-                    path,
-                    extensions_only="integrity" not in self.required,
-                    observation=observation,
-                    validate_metadata="metadata" in self.required,
-                )
-
-            costs["preliminary"] = (
-                monotonic() - processing_started
-            )
-
-            required = self.required
-
-            if (
-                "decoding" in required
-                and row.get("decode_status", "unchecked")
-                    == "unchecked"
-            ):
-                started = monotonic()
-                row = inspect_decoding(row)
-                costs["decoding"] = monotonic() - started
-
-            if (
-                self.health_cache is not None
-                and persistent_key is not None
-                and not cache_hit
-            ):
-                from kim_health_cache import identity_for_cache
-
-                try:
-                    current = identity_for_cache(path)
-
-                    if current == persistent_identity:
-                        self.health_cache.put(
-                            persistent_key, row
-                        )
-
-                except (OSError, ValueError):
-                    pass
-
-            row["persistent_cache_hit"] = (
-                cache_hit
-                or (
-                    compatible
-                    and bool(row.get("persistent_cache_hit"))
-                )
-            )
-
-            results = dict(
-                row.get("additional_checks", {})
-            )
-
-            for key, inspector in additional_checks.items():
-                if key in required and key not in results:
-                    checkpoint()
-                    started = monotonic()
-                    results[key] = inspector(row)
-                    costs[key] = monotonic() - started
-
-            if "sidecars" in required:
-                checkpoint()
-
-                started = monotonic()
-
-                results["sidecars"] = inspect_sidecars(
-                    row["path"],
-                    self.sidecar_inventory,
-                    embedded=row.get("embedded_scalar_xmp"),
-                )
-
-                costs["sidecars"] = monotonic() - started
-
-            row.pop("_metadata_response", None)
-            results.pop(profile_key, None)
-            row["additional_checks"] = results
-
-            row["processing_costs"] = costs
-
-            row["processing_seconds"] = (
-                monotonic() - processing_started
-            )
-
-            # Preserve independent extension observations. A structural
-            # diagnostic must not be mistaken for a format-read failure.
-            row.setdefault("extension_detail", "")
-
-            if (
-                folder
-                and not row.get("stamp")
-                and row.get("extension") not in IMAGE_SUFFIXES
-            ):
-                return None
-
-            return row
-
-        def run(self):
-            try:
-                with inspection_context(
-                    cancelled=self.isInterruptionRequested
-                ):
-                    if self.cache_enabled:
-                        from kim_health_cache import (
-                            HealthCache,
-                            validator_fingerprint,
-                        )
-                        import sqlite3
-
-                        try:
-                            self.cache_validator = (
-                                validator_fingerprint()
-                            )
-
-                            self.health_cache = HealthCache().open()
-
-                        except (
-                            OSError, ValueError, sqlite3.Error
-                        ):
-                            self.health_cache = None
-
-                    candidates = []
-
-                    for candidate in selected_sources(inputs):
-                        checkpoint()
-                        candidates.append(candidate)
-
-                    self.total = len(candidates)
-                    self.discovered.emit(self.total)
-
-                    workers = min(
-                        6, inspection_worker_count(6)
-                    )
-
-                    with ordered_inspections(
-                        self.inspect,
-                        candidates,
-                        workers=workers,
-                    ) as results:
-                        if self.profile_check is not None:
-                            results = profile_health_rows(
-                                results,
-                                self.profile_check,
-                                self.profile_name,
-                            )
-
-                        for row in results:
-                            checkpoint()
-
-                            while True:
-                                checkpoint()
-                                try:
-                                    self.results.put(
-                                        row, timeout=0.05
-                                    )
-                                    break
-                                except Full:
-                                    continue
-
-                    checkpoint()
-                    self.complete = True
-
-            except ProcessCancelled:
-                pass
-
-            except Exception as exc:
-                self.error = str(exc)
-
-            finally:
-                if self.health_cache is not None:
-                    self.health_cache.close()
-                    self.health_cache = None
-
-    class Model(QAbstractTableModel):
-        headers = (
-            tr("Filename"),
-            tr("Format"),
-            tr("Status"),
-            tr("Dimensions"),
-            tr("File size"),
-            tr("Current suffix"),
-            tr("Suggested suffix"),
-            tr("Frames"),
-            tr("Warnings"),
-            tr("Advisories"),
-            tr("Coverage"),
-            tr("Decoding"),
-        )
-
-        def __init__(self, parent):
-            super().__init__(parent)
-            self.rows = []
-            self.statuses = []
-            self.display_statuses = []
-            self.paths = []
-            self.filenames = []
-            self.filenames_fold = []
-            self.formats = []
-            self.dimensions = []
-            self.size_labels = []
-            self.size_sort = []
-            self.ext_labels = []
-            self.sugg_labels = []
-            self.frames = []
-            self.limited_flags = []
-            self.mode = "all"
-            self._active_keys = visible_health_checks("all")
-            self._unknown_label = tr("Unknown")
-            self._failed_suffix = tr(" failed")
-            self._warning_suffix = tr(" warning")
-            self._limited_label = tr("Limited")
-            self._complete_label = tr("Complete")
-            self._unchecked_result = health_result("unchecked", "")
-            self._check_titles = tuple(check_titles.items())
-            self.diagnostic_cache = {}
-            self.check_inventory = []
-
-        def _display_status(self, status, checks):
-            if status in ("diagnostic_failed", "diagnostic_warning"):
-                wanted = "failed" if status == "diagnostic_failed" else "warning"
-                active = self._active_keys
-                affected = [
-                    title
-                    for key, title in self._check_titles
-                    if key in active
-                    and checks.get(key, {}).get("status") == wanted
-                ]
-                if len(affected) == 1:
-                    return affected[0] + (
-                        self._failed_suffix if wanted == "failed" else self._warning_suffix
-                    )
-            return labels[status]
-
-        def _is_limited(self, checks):
-            unchecked = self._unchecked_result
-            active = self._active_keys
-            return health_coverage_limited({
-                key: checks.get(key, unchecked) for key in active
-            })
-
-        def active_checks(self, number):
-            observed = self.check_inventory[number]
-            unchecked = self._unchecked_result
-            return {
-                key: observed.get(key, unchecked)
-                for key in self._active_keys
-            }
-
-        def limited(self, number):
-            return self.limited_flags[number]
-
-        def rowCount(self, parent=QModelIndex()):
-            return 0 if parent.isValid() else len(self.rows)
-
-        def columnCount(self, parent=QModelIndex()):
-            return 12
-
-        def headerData(self, section, orientation, role):
-            if (
-                orientation == Qt.Horizontal
-                and role == Qt.DisplayRole
-            ):
-                return self.headers[section]
-            return None
-
-        def data(self, index, role=Qt.DisplayRole):
-            if not index.isValid():
-                return None
-
-            r = index.row()
-            c = index.column()
-
-            if role == Qt.DisplayRole:
-                if c == 0:
-                    return self.filenames[r]
-                if c == 1:
-                    return self.formats[r]
-                if c == 2:
-                    return self.display_statuses[r]
-                if c == 3:
-                    return self.dimensions[r]
-                if c == 4:
-                    return self.size_labels[r]
-                if c == 5:
-                    return self.ext_labels[r]
-                if c == 6:
-                    return self.sugg_labels[r]
-                if c == 7:
-                    return self.frames[r]
-            elif role == Qt.UserRole:
-                if c == 4:
-                    return self.size_sort[r]
-                if c == 0:
-                    return self.filenames[r]
-                if c == 1:
-                    return self.formats[r]
-                if c == 2:
-                    return self.display_statuses[r]
-                if c == 3:
-                    return self.dimensions[r]
-                if c == 5:
-                    return self.ext_labels[r]
-                if c == 6:
-                    return self.sugg_labels[r]
-                if c == 7:
-                    return self.frames[r]
-            elif role == Qt.ToolTipRole:
-                row = self.rows[r]
-                return row["path"] + "\n" + row.get("findings", "")
-            elif role == Qt.DecorationRole and c == 2:
-                return QIcon.fromTheme(icons[self.statuses[r]])
-            else:
-                return None
-
-            if c >= 8:
-                cached = self.diagnostic_cache.get(r)
-                if cached is None:
-                    observed = self.check_inventory[r]
-                    checks = self.active_checks(r)
-                    counts = summarize_health_checks(checks)
-                    limited = self.limited_flags[r]
-                    decoding = observed.get(
-                        "decoding",
-                        self._unchecked_result,
-                    )["status"]
-                    cached = (
-                        counts["warnings"],
-                        counts["advisories"],
-                        limited,
-                        decoding,
-                    )
-                    self.diagnostic_cache[r] = cached
-
-                value = cached[c - 8]
-                if c in (8, 9):
-                    return value
-                if c == 10:
-                    if role == Qt.UserRole:
-                        return int(value)
-                    return self._limited_label if value else self._complete_label
-                return result_labels.get(value, value)
-
-            return None
-
-        def append(self, rows):
-            if not rows:
-                return
-
-            start = len(self.rows)
-
-            self.beginInsertRows(
-                QModelIndex(), start, start + len(rows) - 1
-            )
-
-            unknown = self._unknown_label
-            mode = self.mode
-            new_checks = [named_health_checks(row) for row in rows]
-            new_paths = []
-            new_names = []
-            new_names_fold = []
-            new_formats = []
-            new_dims = []
-            new_size_labels = []
-            new_size_sort = []
-            new_ext = []
-            new_sugg = []
-            new_frames = []
-            new_statuses = []
-            new_disp_statuses = []
-            new_limited = []
-
-            for row, checks in zip(rows, new_checks):
-                path = row["path"]
-                name = os.path.basename(path)
-                size = row.get("size", "")
-                is_int = isinstance(size, int)
-                ext = row["extension"]
-                sugg = row["suggested"]
-                status = classification(row, mode, checks=checks)
-
-                new_paths.append(path.casefold())
-                new_names.append(name)
-                new_names_fold.append(name.casefold())
-                new_formats.append(row.get("format") or unknown)
-                new_dims.append(row.get("dimensions", ""))
-                new_size_labels.append(format_health_size(size) if is_int else size)
-                new_size_sort.append(size if is_int else -1)
-                new_ext.append("." + ext if ext else "")
-                new_sugg.append("." + sugg if sugg else "")
-                new_frames.append(row.get("frames", ""))
-                new_statuses.append(status)
-                new_disp_statuses.append(self._display_status(status, checks))
-                new_limited.append(self._is_limited(checks))
-
-            self.rows.extend(rows)
-            self.check_inventory.extend(new_checks)
-            self.paths.extend(new_paths)
-            self.filenames.extend(new_names)
-            self.filenames_fold.extend(new_names_fold)
-            self.formats.extend(new_formats)
-            self.dimensions.extend(new_dims)
-            self.size_labels.extend(new_size_labels)
-            self.size_sort.extend(new_size_sort)
-            self.ext_labels.extend(new_ext)
-            self.sugg_labels.extend(new_sugg)
-            self.frames.extend(new_frames)
-            self.statuses.extend(new_statuses)
-            self.display_statuses.extend(new_disp_statuses)
-            self.limited_flags.extend(new_limited)
-
-            self.endInsertRows()
-
-        def project(self, mode):
-            self.beginResetModel()
-            self.diagnostic_cache.clear()
-            self.mode = mode
-            self._active_keys = visible_health_checks(mode)
-            new_statuses = []
-            new_disp_statuses = []
-            new_limited = []
-            for row, checks in zip(self.rows, self.check_inventory):
-                status = classification(row, mode, checks=checks)
-                new_statuses.append(status)
-                new_disp_statuses.append(self._display_status(status, checks))
-                new_limited.append(self._is_limited(checks))
-            self.statuses = new_statuses
-            self.display_statuses = new_disp_statuses
-            self.limited_flags = new_limited
-            self.endResetModel()
-
-        def clear(self):
-            self.beginResetModel()
-            self.diagnostic_cache.clear()
-            self.rows.clear()
-            self.check_inventory.clear()
-            self.paths.clear()
-            self.filenames.clear()
-            self.filenames_fold.clear()
-            self.formats.clear()
-            self.dimensions.clear()
-            self.size_labels.clear()
-            self.size_sort.clear()
-            self.ext_labels.clear()
-            self.sugg_labels.clear()
-            self.frames.clear()
-            self.statuses.clear()
-            self.display_statuses.clear()
-            self.limited_flags.clear()
-            self.endResetModel()
-
-    class Filter(QSortFilterProxyModel):
-        def __init__(self, parent):
-            super().__init__(parent)
-            self.term = ""
-            self.status = ""
-            self._status_kind = 0  # 0=all, 1=attention, 2=coverage, 3=set, 4=exact
-            self._status_set = ()
-            self.setSortRole(Qt.UserRole)
-            self.setSortCaseSensitivity(Qt.CaseInsensitive)
-
-        def _compile_status(self, status):
-            if not status:
-                self._status_kind = 0
-                self._status_set = ()
-            elif status == "attention":
-                self._status_kind = 1
-                self._status_set = HEALTH_PROBLEM_STATUSES
-            elif status == "group:coverage":
-                self._status_kind = 2
-                self._status_set = ()
-            elif status.startswith("group:"):
-                self._status_kind = 3
-                self._status_set = HEALTH_STATUS_GROUPS.get(
-                    status.removeprefix("group:"),
-                    (),
-                )
-            else:
-                self._status_kind = 4
-                self._status_set = ()
-
-        def set_filter(self, term, status):
-            """Update filter criteria using the supported Qt 6.9+ API."""
-            if term == self.term and status == self.status:
-                return
-            if (
-                hasattr(self, "beginFilterChange")
-                and hasattr(self, "endFilterChange")
-            ):
-                self.beginFilterChange()
-                self.term = term
-                self.status = status
-                self._compile_status(status)
-                self.endFilterChange(
-                    QSortFilterProxyModel.Direction.Rows
-                )
-            else:
-                self.term = term
-                self.status = status
-                self._compile_status(status)
-                self.invalidateFilter()
-
-        def filterAcceptsRow(self, row, parent):
-            model = self.sourceModel()
-            term = self.term
-            if term and term not in model.paths[row]:
-                return False
-
-            kind = self._status_kind
-            if kind == 0:
-                return True
-            if kind == 2:
-                return model.limited_flags[row]
-            if kind == 4:
-                return model.statuses[row] == self.status
-            return model.statuses[row] in self._status_set
-
-        def lessThan(self, left, right):
-            model = self.sourceModel()
-            col = left.column()
-            lr = left.row()
-            rr = right.row()
-            if col == 0:
-                return model.filenames_fold[lr] < model.filenames_fold[rr]
-            if col == 4:
-                return model.size_sort[lr] < model.size_sort[rr]
-            if col == 1:
-                return model.formats[lr].casefold() < model.formats[rr].casefold()
-            if col == 2:
-                return model.display_statuses[lr].casefold() < model.display_statuses[rr].casefold()
-            if col == 3:
-                return model.dimensions[lr] < model.dimensions[rr]
-            if col == 5:
-                return model.ext_labels[lr].casefold() < model.ext_labels[rr].casefold()
-            if col == 6:
-                return model.sugg_labels[lr].casefold() < model.sugg_labels[rr].casefold()
-            if col == 7:
-                return model.frames[lr] < model.frames[rr]
-            return super().lessThan(left, right)
 
     class Inspector(QDialog):
         def __init__(self):
@@ -2156,8 +1199,16 @@ def run_selection(inputs, *, integrity=True):
 
             layout.addLayout(filters)
 
-            self.model = Model(self)
-            self.proxy = Filter(self)
+            self.model = HealthInventoryModel(
+                self,
+                labels=labels,
+                result_labels=result_labels,
+                icons=icons,
+                check_titles=check_titles,
+                custom_checks_provider=lambda: custom_checks,
+                format_size=format_health_size,
+            )
+            self.proxy = HealthFilterProxy(self)
             self.proxy.setSourceModel(self.model)
 
             self.table = QTableView()
@@ -3530,8 +2581,15 @@ def run_selection(inputs, *, integrity=True):
             self.progress.show()
             self.refresh_summary()
 
-            self.worker = Scan(
-                self, self.mode.currentData(), observations
+            self.worker = HealthScanWorker(
+                self, self.mode.currentData(), observations,
+                inputs=inputs,
+                required_checks=required_checks,
+                additional_checks=additional_checks,
+                selected_sources_fn=selected_sources,
+                inspect_integrity_fn=inspect_integrity,
+                inspect_decoding_fn=inspect_decoding,
+                inspect_sidecars_fn=inspect_sidecars,
             )
 
             self.worker.health_cache = None
@@ -4905,7 +3963,7 @@ def run_selection(inputs, *, integrity=True):
 
         def cancel_scan(self):
             if self.worker is not None:
-                self.worker.requestInterruption()
+                self.worker.cancel()
                 self.cancel.setEnabled(False)
                 self.summary.setText(
                     tr("Cancelling inspection…")
@@ -5720,13 +4778,13 @@ def run_selection(inputs, *, integrity=True):
             dialog.closing = True
             dialog.timer.stop()
 
-            for worker in (
-                dialog.worker,
-                dialog.preview_worker,
-            ):
-                if worker is not None:
-                    worker.requestInterruption()
-                    worker.wait()
+            if dialog.worker is not None:
+                dialog.worker.cancel()
+                dialog.worker.wait()
+
+            if dialog.preview_worker is not None:
+                dialog.preview_worker.requestInterruption()
+                dialog.preview_worker.wait()
 
             shiboken6.delete(dialog)
 

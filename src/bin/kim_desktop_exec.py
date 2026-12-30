@@ -9,7 +9,6 @@ DIRECT_MODULES = frozenset({
     "kim_compress.py",
     "kim_convert.py",
     "kim_date_dialog.py",
-    "kim_extensions_dialog.py",
     "kim_gallery_chooser.py",
     "kim_icon_dialog.py",
     "kim_image_ops_dialog.py",

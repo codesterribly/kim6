@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 """Shared action settings and review dialogs."""
 from kim_dialog_buttons import style_button, style_button_box
 import sys
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from pathlib import Path
 from PySide6.QtCore import (
     QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QThread, QTimer, QSize,
@@ -20,7 +20,7 @@ from kim_ui import RotationInput, with_help
 from kim_review_ui import review_buttons, review_title, set_review_actionable
 from PySide6.QtGui import QPixmap, QTransform
 from kim_recipe_image import copyright_settings
-from PySide6.QtGui import QBrush, QIcon, QPalette
+from PySide6.QtGui import QBrush, QFont, QIcon, QPalette
 from PySide6.QtWidgets import (
     QButtonGroup, QRadioButton
 )
@@ -35,14 +35,14 @@ from kim_preview import (
 
 
 from kim_review_ui import (
-    style_skipped_values as style_resize_skipped,
+    skipped_value_color, style_skipped_values as style_resize_skipped,
     update_review_table_values,
 )
 
 
 
-def configure_resize_dimension_table(table, settings=False):
-    """Keep Resize dimension presentation consistent across stages."""
+def configure_resize_dimension_table(table):
+    """Center the dimension and status cells in Resize Review."""
     header = table.horizontalHeader()
 
     font = header.font()
@@ -59,21 +59,12 @@ def configure_resize_dimension_table(table, settings=False):
             item.setFont(item_font)
             item.setTextAlignment(Qt.AlignCenter)
 
-    centered_columns = (1, 2, 3) if settings else (2, 3, 4)
-
     for row in range(table.rowCount()):
-        for column in centered_columns:
+        for column in (2, 3, 4):
             item = table.item(row, column)
 
             if item is not None:
                 item.setTextAlignment(Qt.AlignCenter)
-
-    if settings:
-        table.setSelectionMode(
-            QAbstractItemView.NoSelection
-        )
-        table.clearSelection()
-        table.setCurrentItem(None)
 
 
 def resize_status_summary(ready, skipped=0, blocked=0, *, partial=0):
@@ -397,10 +388,9 @@ class GeometryPlan(QThread):
             resize_timing("settings geometry worker", started)
 
 
-class CompressionInventoryModel(QAbstractTableModel):
-    """Presentation of Settings inspection outcomes, keyed by source row."""
+class SettingsThumbnailInventory(QAbstractTableModel):
+    """Bounded thumbnail presentation shared by the image Settings inventories."""
 
-    headers = ('Image', 'Format', 'Status')
     thumbnail_limit = 128
 
     def __init__(self, parent):
@@ -408,9 +398,9 @@ class CompressionInventoryModel(QAbstractTableModel):
         self.rows = []
         self.thumbnails = OrderedDict()
         self.thumbnail_errors = {}
-        palette = QApplication.palette()
-        self.skipped_text = QBrush(palette.color(QPalette.Disabled, QPalette.Text))
-        self.skipped_background = QBrush(palette.color(QPalette.AlternateBase))
+
+    def source_at(self, row):
+        return self.rows[row][0]
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -423,6 +413,41 @@ class CompressionInventoryModel(QAbstractTableModel):
             return self.headers[section]
         return super().headerData(section, orientation, role)
 
+    def thumbnail_hint(self, index, path):
+        error = self.thumbnail_errors.get(path) if index.column() == 0 else None
+        return f'\nThumbnail unavailable: {error}' if error else ''
+
+    def apply_thumbnail(self, index, icon=None, error=None):
+        """Return the source of any evicted decoration for scheduler invalidation."""
+        row = index.row()
+        path = self.source_at(row)
+        if error:
+            self.thumbnail_errors[path] = error
+            self.dataChanged.emit(index, index, [Qt.ToolTipRole])
+            return None
+        if icon is None:
+            return None
+        self.thumbnails[row] = icon
+        self.dataChanged.emit(index, index, [Qt.DecorationRole])
+        if len(self.thumbnails) > self.thumbnail_limit:
+            evicted, _ = self.thumbnails.popitem(last=False)
+            changed = self.index(evicted, 0)
+            self.dataChanged.emit(changed, changed, [Qt.DecorationRole])
+            return self.source_at(evicted)
+        return None
+
+
+class CompressionInventoryModel(SettingsThumbnailInventory):
+    """Presentation of Settings inspection outcomes, keyed by source row."""
+
+    headers = ('Image', 'Format', 'Status')
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        palette = QApplication.palette()
+        self.skipped_text = QBrush(palette.color(QPalette.Disabled, QPalette.Text))
+        self.skipped_background = QBrush(palette.color(QPalette.AlternateBase))
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
@@ -433,10 +458,7 @@ class CompressionInventoryModel(QAbstractTableModel):
         if role == Qt.UserRole:
             return path
         if role == Qt.ToolTipRole:
-            detail = path + '\n' + explanation
-            if column == 0 and path in self.thumbnail_errors:
-                detail += '\nThumbnail unavailable: ' + self.thumbnail_errors[path]
-            return detail
+            return path + '\n' + explanation + self.thumbnail_hint(index, path)
         if role == Qt.DecorationRole and column == 0:
             return self.thumbnails.get(index.row())
         if status == 'Skipped':
@@ -470,24 +492,122 @@ class CompressionInventoryModel(QAbstractTableModel):
             [Qt.DisplayRole, Qt.ToolTipRole, Qt.ForegroundRole, Qt.BackgroundRole],
         )
 
-    def apply_thumbnail(self, index, icon=None, error=None):
-        """Return the source of any evicted decoration for scheduler invalidation."""
+
+class ResizeInventoryModel(SettingsThumbnailInventory):
+    """Present Resize observations in source order without inspecting from data()."""
+
+    headers = ('Image', 'Original', 'Planned', 'State')
+
+    def __init__(self, files, table):
+        super().__init__(table)
+        self.rows = [(str(path), Path(path).name, 'Pending', '') for path in files]
+        self.plan = None
+        self.message = ''
+        self.counts = Counter()
+        self._last_plan = None
+        self._last_counts = Counter()
+        self.has_inspection = False
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.TextAlignmentRole:
+            return Qt.AlignCenter
+        return super().headerData(section, orientation, role)
+
+    # The delegate requests several roles for each visible cell on every paint.
+    # Cache the enum values and return early for roles this model does not use.
+    _display_role = Qt.DisplayRole.value
+    _tooltip_role = Qt.ToolTipRole.value
+    _decoration_role = Qt.DecorationRole.value
+    _alignment_role = Qt.TextAlignmentRole.value
+    _font_role = Qt.FontRole.value
+    _foreground_role = Qt.ForegroundRole.value
+    _source_role = Qt.UserRole.value
+    _roles = frozenset((
+        _display_role, _tooltip_role, _decoration_role, _alignment_role,
+        _font_role, _foreground_role, _source_role,
+    ))
+    _state_tooltips = {
+        'Skipped': 'Dimensions unchanged; image will be skipped.',
+        'Ready': 'Image is eligible for Resize.',
+    }
+
+    def data(self, index, role=Qt.DisplayRole):
+        if role not in self._roles or not index.isValid():
+            return None
+
+        column = index.column()
+        if role == self._alignment_role:
+            return Qt.AlignCenter if column else None
+        if role == self._decoration_role:
+            return None if column else self.thumbnails.get(index.row())
+
         row = index.row()
-        path = self.rows[row][0]
-        if error:
-            self.thumbnail_errors[path] = error
-            self.dataChanged.emit(index, index, [Qt.ToolTipRole])
-            return None
-        if icon is None:
-            return None
-        self.thumbnails[row] = icon
-        self.dataChanged.emit(index, index, [Qt.DecorationRole])
-        if len(self.thumbnails) > self.thumbnail_limit:
-            evicted, _ = self.thumbnails.popitem(last=False)
-            changed = self.index(evicted, 0)
-            self.dataChanged.emit(changed, changed, [Qt.DecorationRole])
-            return self.rows[evicted][0]
+        path, name, original, problem = self.rows[row]
+        if role == self._source_role:
+            return path
+        if role == self._display_role and column == 0:
+            return name
+
+        plan = self.plan[row] if self.plan is not None else None
+        if plan is not None:
+            status, problem = plan[5], plan[6]
+        elif problem or self.message:
+            status, problem = 'Blocked', problem or self.message
+        else:
+            status = 'Inspecting'
+
+        if role == self._display_role:
+            if column == 1:
+                if plan is None:
+                    return original
+                width, height = plan[1], plan[2]
+                return f'{width} × {height}' if width and height else 'Unavailable'
+            if column == 2:
+                if plan is None:
+                    return 'Unavailable' if problem else 'Pending'
+                return 'No output' if status == 'Blocked' else f'{plan[3]} × {plan[4]}'
+            return status
+
+        if role == self._tooltip_role:
+            if column == 0:
+                detail = path + ('\n' + problem if problem else '')
+                return detail + self.thumbnail_hint(index, path)
+            if column == 3:
+                return problem or self._state_tooltips.get(status, '')
+            return problem if column == 2 or original == 'Unavailable' else ''
+        if status == 'Skipped' and column >= 2:
+            if role == self._font_role:
+                font = QFont(self.parent().font())
+                font.setItalic(True)
+                return font
+            return QBrush(skipped_value_color(self.parent(), row))
         return None
+
+    def update_inspection(self, row, path, record, problem):
+        source, name, original, _ = self.rows[row]
+        if source != str(path):
+            return
+        if record and record[0] and record[1]:
+            original = f'{int(record[0])} × {int(record[1])}'
+            self.has_inspection = True
+        elif problem:
+            original = 'Unavailable'
+        self.rows[row] = (source, name, original, problem or '')
+        self.dataChanged.emit(self.index(row, 0), self.index(row, 3),
+                              [Qt.DisplayRole, Qt.ToolTipRole])
+
+    def set_plan(self, rows=None, *, message=''):
+        if self.plan is rows and self.message == message:
+            return
+        self.plan = rows
+        self.message = message
+        if rows is not None and rows is not self._last_plan:
+            self._last_plan = rows
+            self._last_counts = Counter(row[5] for row in rows)
+        self.counts = self._last_counts if rows is not None else Counter()
+        if self.rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 3),
+                                  [Qt.DisplayRole, Qt.ToolTipRole, Qt.FontRole, Qt.ForegroundRole])
 
 
 class ActionDialog(QDialog):
@@ -550,17 +670,15 @@ class ActionDialog(QDialog):
             settings_heading.setFont(font)
             self.layout.insertWidget(0, settings_heading)
 
-            self.resize_rows = []
             self.message.setVisible(bool(self.message.text()))
             self.resize_heading = QLabel('Preview changes')
             font = self.resize_heading.font()
             font.setBold(True)
             self.resize_heading.setFont(font)
             self.layout.addWidget(self.resize_heading)
-            self.resize_table = QTableWidget(0, 4, self)
-            self.resize_table.setHorizontalHeaderLabels(
-                ['Image', 'Original', 'Planned', 'State']
-            )
+            self.resize_table = QTableView(self)
+            self.resize_model = ResizeInventoryModel(self.files, self.resize_table)
+            self.resize_table.setModel(self.resize_model)
             configure_image_review_table(
                 self.resize_table,
                 "ResizeSettingsColumnsV3",
@@ -608,34 +726,16 @@ class ActionDialog(QDialog):
 
             adaptive.minimum_widths = resize_dimension_minimums
 
-            self.resize_table.setRowCount(len(self.files))
-
-            for index, filename in enumerate(self.files):
-                item = QTableWidgetItem(Path(filename).name)
-                item.setToolTip(str(filename))
-
-                self.resize_table.setItem(index, 0, item)
-                self.resize_table.setItem(
-                    index, 1, QTableWidgetItem("Pending")
-                )
-                self.resize_table.setItem(
-                    index, 2, QTableWidgetItem("Pending")
-                )
-                self.resize_table.setItem(
-                    index, 3, QTableWidgetItem("Inspecting")
-                )
+            self.resize_table.setSelectionMode(QAbstractItemView.NoSelection)
+            self.resize_table.setSortingEnabled(False)
+            self.resize_table.setIconSize(QSize(84, 64))
+            vertical = self.resize_table.verticalHeader()
+            vertical.setSectionResizeMode(QHeaderView.Fixed)
+            vertical.setDefaultSectionSize(74)
 
             from kim_review_ui import fit_review_rows
-
             fit_review_rows(
-                self.resize_table,
-                expandable=True,
-                resize_rows=False,
-            )
-
-            configure_resize_dimension_table(
-                self.resize_table,
-                settings=True,
+                self.resize_table, maximum_rows=3, expandable=True, resize_rows=False,
             )
 
             self.layout.addWidget(self.resize_table, 1)
@@ -661,6 +761,10 @@ class ActionDialog(QDialog):
             self.resize_progress.setTextVisible(False)
             self.resize_progress.setMaximumHeight(12)
             self.layout.addWidget(self.resize_progress)
+            self._resize_inspection_progress = (0, len(self.files))
+            self._resize_progress_timer = QTimer(self)
+            self._resize_progress_timer.setSingleShot(True)
+            self._resize_progress_timer.timeout.connect(self._show_resize_inspection_progress)
             self.preview.hide()
             self.resize_table.show()
 
@@ -1380,6 +1484,8 @@ class ActionDialog(QDialog):
             if kind == 'rename':
                 if widget is not self.fields['directory']:
                     signal.connect(self.schedule_rename)
+            elif kind == 'resize':
+                signal.connect(self.schedule_resize_geometry)
             else:
                 signal.connect(lambda *_: self.timer.start())
         if kind in ('resize','percent','compress') and self.files:
@@ -2118,32 +2224,21 @@ class ActionDialog(QDialog):
     def update_resize_inspection(self, completed, total, path, record, problem):
         if self.closing or self.kind != 'resize':
             return
-        if hasattr(self, 'resize_progress'):
-            self.resize_progress.setRange(0, max(1, total))
-            self.resize_progress.setValue(completed)
-            self.resize_progress.show()
-        if hasattr(self, 'resize_summary'):
-            self.resize_summary.setText(
-                f"Inspecting images: {completed} of {total}"
-            )
-            self.resize_summary.show()
-        row = completed - 1
-        if hasattr(self, 'resize_table') and 0 <= row < self.resize_table.rowCount():
-            orig_item = self.resize_table.item(row, 1)
-            if orig_item is not None:
-                if record and record[0] and record[1]:
-                    orig_item.setText(f"{int(record[0])} × {int(record[1])}")
-                elif problem:
-                    orig_item.setText("Unavailable")
-                    orig_item.setToolTip(problem)
-                orig_item.setTextAlignment(Qt.AlignCenter)
+        if 0 < completed <= self.resize_model.rowCount():
+            self.resize_model.update_inspection(completed - 1, path, record, problem)
+        self._resize_inspection_progress = (completed, total)
+        if not self._resize_progress_timer.isActive():
+            self._resize_progress_timer.start(0)
 
-            state_item = self.resize_table.item(row, 3)
-            if state_item is not None:
-                state_item.setText(
-                    "Blocked" if problem else "Inspecting"
-                )
-                state_item.setToolTip(problem or "")
+    def _show_resize_inspection_progress(self):
+        if self.closing:
+            return
+        completed, total = self._resize_inspection_progress
+        self.resize_progress.setRange(0, max(1, total))
+        self.resize_progress.setValue(completed)
+        self.resize_progress.show()
+        self.resize_summary.setText(f"Inspecting images: {completed} of {total}")
+        self.resize_summary.show()
 
     def headers_finished(self):
         worker, self.worker = self.worker, None
@@ -2165,6 +2260,7 @@ class ActionDialog(QDialog):
             return
 
         if self.kind == 'resize' and hasattr(self, 'resize_progress'):
+            self._resize_progress_timer.stop()
             self.resize_progress.hide()
 
         if self.kind != 'compress':
@@ -2273,6 +2369,11 @@ class ActionDialog(QDialog):
         self.invalidate_rename()
         self.timer.start()
 
+    def schedule_resize_geometry(self, *_):
+        self.apply.setEnabled(False)
+        self.set_preview_text('Planning dimensions…')
+        self.timer.start()
+
     def update_resize_controls(self, *_):
         """Show only controls used by the selected sizing method."""
         method = self.fields['method'].currentData()
@@ -2320,108 +2421,22 @@ class ActionDialog(QDialog):
         if value:
             for key in ('width','height'): self.fields[key].setValue(int(value))
 
-    def show_resize_table(self):
-        rows = self.resize_rows
-        values = []
-        skipped = []
-        blocked = 0
-        ready = 0
-
-        for index, (
-            filename, w, h, new_w, new_h,
-            status, problem,
-        ) in enumerate(rows):
-            values.append((
-                Path(filename).name,
-                f"{w} × {h}" if w and h else "Unavailable",
-                (
-                    "No output"
-                    if status == "Blocked"
-                    else f"{new_w} × {new_h}"
-                ),
-                status,
-            ))
-
-            if status == "Skipped":
-                skipped.append(index)
-            elif status == "Blocked":
-                blocked += 1
-            elif status == "Ready":
-                ready += 1
-
-        if (
-            hasattr(self, "_resize_thumbnail_scheduler")
-            and self.resize_table.rowCount() != len(values)
-        ):
-            self._resize_thumbnail_scheduler.reset_inventory()
-
-        update_review_table_values(
-            self.resize_table,
-            values,
-            skipped,
-        )
-
-        for index, row in enumerate(rows):
-            item = self.resize_table.item(index, 0)
-            source_path = str(row[0])
-            item.setData(Qt.UserRole, source_path)
-            status, problem = row[5:7]
-
-            tooltip = (
-                source_path + "\n" + problem
-                if problem else source_path
-            )
-
-            item.setToolTip(tooltip)
-
-            state_item = self.resize_table.item(index, 3)
-            if state_item is not None:
-                state_item.setToolTip(
-                    problem
-                    or (
-                        "Dimensions unchanged; image will be skipped."
-                        if status == "Skipped"
-                        else "Image is eligible for Resize."
-                    )
-                )
-
-            planned_item = self.resize_table.item(index, 2)
-            if planned_item is not None:
-                planned_item.setToolTip(problem or "")
-
-            if hasattr(self, "_resize_thumbnail_scheduler"):
-                self._resize_thumbnail_scheduler.bind_item(source_path, item)
-
-        count = len(rows)
-
-        self.resize_heading.setText(
-            f"Preview changes: {count} image"
-            + ("s" if count != 1 else "")
-        )
-
+    def show_resize_table(self, rows):
+        self.resize_model.set_plan(rows)
+        counts = self.resize_model.counts
         self.resize_summary.setText(
-            resize_status_summary(
-                ready, len(skipped), blocked
-            )
+            resize_status_summary(counts['Ready'], counts['Skipped'], counts['Blocked'])
         )
         self.resize_summary.show()
-
-        configure_resize_dimension_table(
-            self.resize_table,
-            settings=True,
-        )
-
         self.preview.hide()
         self.resize_table.show()
-
         self.schedule_resize_thumbnails()
 
     def schedule_resize_thumbnails(self):
         from pathlib import Path
         from PySide6.QtCore import QSize
-        from PySide6.QtWidgets import QHeaderView
         from kim_image_cache import OriginalImageCache
-        from kim_preview import review_icon, fit_review_table
+        from kim_preview import review_icon
         from kim_review_ui import InventoryThumbnailScheduler
         from kim_process import check_source
 
@@ -2432,7 +2447,6 @@ class ActionDialog(QDialog):
             return
 
         table = self.resize_table
-        table.setIconSize(QSize(84, 64))
 
         if not hasattr(self, "_resize_original_cache"):
             self._resize_original_cache = OriginalImageCache()
@@ -2458,22 +2472,19 @@ class ActionDialog(QDialog):
                 check_source(Path(filename), expected)
                 return image, expected
 
-            def _resize_apply(filename, item, value, error):
+            def _resize_apply(filename, index, value, error):
+                icon = None
                 try:
-                    image, expected = value if value is not None else (None, None)
-                    if expected is not None:
+                    if value is not None:
+                        image, expected = value
                         check_source(Path(filename), expected)
-                    if image is not None and not image.isNull():
-                        item.setIcon(review_icon(image, False))
-                    elif error:
-                        item.setToolTip(
-                            filename + "\nThumbnail unavailable: " + error
-                        )
+                        if not image.isNull():
+                            icon = review_icon(image, False)
                 except Exception as exc:
-                    item.setToolTip(
-                        filename + "\nThumbnail unavailable: " + str(exc)
-                    )
-                # Terminal success or failure: mark settled to avoid retry loops.
+                    error = str(exc)
+                evicted = self.resize_model.apply_thumbnail(index, icon=icon, error=error)
+                if evicted is not None:
+                    self._resize_thumbnail_scheduler.invalidate([evicted])
                 return True
 
             self._resize_thumbnail_scheduler = InventoryThumbnailScheduler(
@@ -2490,22 +2501,6 @@ class ActionDialog(QDialog):
                 buffer=2,
                 fallback_rows=6,
                 interval_ms=20,
-            )
-
-        if getattr(
-            self, "_resize_thumbnail_row_count", None
-        ) != table.rowCount():
-            self._resize_thumbnail_row_count = table.rowCount()
-            vertical = table.verticalHeader()
-            vertical.setSectionResizeMode(QHeaderView.Fixed)
-            vertical.setDefaultSectionSize(74)
-            from kim_review_ui import fit_review_rows
-
-            fit_review_rows(
-                table,
-                maximum_rows=3,
-                expandable=True,
-                resize_rows=False,
             )
 
         self._resize_thumbnail_scheduler.schedule()
@@ -2525,62 +2520,16 @@ class ActionDialog(QDialog):
             self.preview.hide()
             self.resize_table.show()
 
-            loading = (
-                "Inspecting" in text
-                or "Planning" in text
-            )
-
-            summary_text = (
-                "Updating planned dimensions…"
-                if loading and self.headers
-                and any(
-                    self.resize_table.item(row, 1) is not None
-                    and self.resize_table.item(row, 1).text() != "Pending"
-                    for row in range(self.resize_table.rowCount())
-                )
-                else f"Inspecting images: {self.resize_progress.value()} of {len(self.files)}"
-                if loading and hasattr(self, 'resize_progress')
-                else "Inspecting images…"
-                if loading
-                else text
-            )
-            self.resize_summary.setText(summary_text)
-            self.resize_summary.setVisible(bool(summary_text))
-
-            for row in range(self.resize_table.rowCount()):
-                item = self.resize_table.item(row, 2)
-                state_item = self.resize_table.item(row, 3)
-
-                path = self.files[row]
-                problem = getattr(
-                    self, "header_errors", {}
-                ).get(path, "")
-
-                if state_item is not None:
-                    if problem:
-                        state_item.setText("Blocked")
-                        state_item.setToolTip(problem)
-                    elif loading:
-                        if state_item.text() != "Blocked":
-                            state_item.setText("Inspecting")
-                            state_item.setToolTip("")
-                    else:
-                        state_item.setText("Blocked")
-                        state_item.setToolTip(text)
-
-                if item is not None:
-                    item.setText(
-                        "Pending"
-                        if loading and not problem
-                        else "Unavailable"
-                    )
-
-                    from PySide6.QtGui import QBrush
-
-                    item.setForeground(QBrush())
-                    font = item.font()
-                    font.setItalic(False)
-                    item.setFont(font)
+            loading = text.startswith(('Inspecting', 'Planning'))
+            if loading:
+                if self.headers and self.resize_model.has_inspection:
+                    text = "Updating planned dimensions…"
+                else:
+                    completed, total = self._resize_inspection_progress
+                    text = f"Inspecting images: {completed} of {total}"
+            self.resize_summary.setText(text)
+            self.resize_summary.setVisible(bool(text))
+            self.resize_model.set_plan(message='' if loading else text)
 
             return
         if self.kind == 'compress':
@@ -2642,8 +2591,6 @@ class ActionDialog(QDialog):
                 self.fields['tiff_compression'],
                 self.fields['format'].currentData() == 'tiff',
             )
-        if self.kind == 'resize':
-            self.resize_rows = []
         if self.kind=='rename':
             self.start_rename_plan(); return
         if self.worker:
@@ -2725,14 +2672,16 @@ class ActionDialog(QDialog):
                     self.apply.setEnabled(False)
                     return
 
-                planned, error, rows = self.geometry_cache.get(
+                _, error, rows = self.geometry_cache.get(
                     geometry, ([], None, [])
                 )
                 if error:
                     raise ValueError(error)
 
-                self.resize_rows = rows
-                lines += planned
+                if self.files and len(rows) != len(self.files):
+                    raise ValueError("Resize did not inspect every selected image.")
+                if rows:
+                    self.show_resize_table(rows)
             elif self.kind=='convert':
                 fmt=self.fields['format'].currentData()
                 if fmt is None:
@@ -2893,23 +2842,12 @@ class ActionDialog(QDialog):
                 from kim_preview import STRIP_MODE_EXPLANATIONS
                 value=self.fields['mode'].currentData(); self.values=[value]
                 lines=[STRIP_MODE_EXPLANATIONS[value]]
-            if (
-                self.kind == 'resize'
-                and self.files
-                and len(self.resize_rows) == len(self.files)
-            ):
-                self.show_resize_table()
-            elif self.kind == 'copyright':
+            if self.kind == 'copyright':
                 self.preview.hide()
-            else:
+            elif self.kind != 'resize' or not self.files:
                 self.set_preview_text('\n'.join(lines))
             self.apply.setEnabled(
-                any(
-                    row[5] == "Ready"
-                    for row in self.resize_rows
-                )
-                if self.kind == "resize"
-                else True
+                bool(self.resize_model.counts['Ready']) if self.kind == 'resize' else True
             )
         except Exception as exc:
             if self.kind == 'copyright':

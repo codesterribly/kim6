@@ -699,9 +699,16 @@ def run_compression_review(
             )
             return
 
-        from kim_plan_validation import preservation_approval_digest
+        from kim_plan_validation import (
+            approved_targets_digest,
+            preservation_approval_digest,
+        )
 
-        approved_plan = dict(plan, preservation_digest=preservation_approval_digest(plan))
+        approved_plan = dict(
+            plan,
+            preservation_digest=preservation_approval_digest(plan),
+            approved_targets_digest=approved_targets_digest(plan),
+        )
         outcome_holder[0] = ReviewOutcome(
             "apply",
             destination,

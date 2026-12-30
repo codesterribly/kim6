@@ -163,9 +163,11 @@ def publish_pdf_output(stage, target, parent_id, source, progress):
     """Publish a completed raster into its approved destination."""
     directory_fd = _open_directory_chain(target.parent.absolute())
 
-    def cancelled():
+    def revalidate():
+        # Polling progress can block and dispatch Qt events. Do that before
+        # checking the reviewed inputs and before the publisher checks the stage.
         if progress.cancelled():
-            return True
+            raise ProcessCancelled("Operation cancelled.")
 
         current = target.parent.stat()
 
@@ -175,22 +177,19 @@ def publish_pdf_output(stage, target, parent_id, source, progress):
         if identity(source["path"]) != source["identity"]:
             raise PDFError("Source changed before publication.")
 
-        return False
-
     try:
         current = os.fstat(directory_fd)
 
         if (current.st_dev, current.st_ino) != parent_id:
             raise PDFError("Destination directory changed before publication.")
 
-        with inspection_context(cancelled=cancelled):
-            try:
-                publish_completed_file(
-                    stage, directory_fd, target.name,
-                    error_type=PDFError,
-                )
-            except ProcessCancelled as exc:
-                raise PDFError("Operation cancelled.") from exc
+        try:
+            publish_completed_file(
+                stage, directory_fd, target.name,
+                error_type=PDFError, revalidate=revalidate,
+            )
+        except ProcessCancelled as exc:
+            raise PDFError("Operation cancelled.") from exc
     finally:
         os.close(directory_fd)
 

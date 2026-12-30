@@ -242,6 +242,7 @@ def _run_with_progress(
     preset_label: str,
     preset_adjusted: bool,
     verified_sources=None,
+    expected_targets: dict[str, str] | None = None,
 ) -> CompressionBatchResult:
     """Execute the approved plan with responsive native Qt progress and JobStatus accounting (R04, R09)."""
     if not has_display():
@@ -250,7 +251,9 @@ def _run_with_progress(
             artifact_cache,
             preset_label=preset_label,
             preset_adjusted=preset_adjusted,
-         verified_sources=verified_sources)
+            verified_sources=verified_sources,
+            expected_targets=expected_targets,
+        )
 
     from PySide6.QtCore import QThread, Signal
     from PySide6.QtWidgets import QApplication
@@ -286,7 +289,9 @@ def _run_with_progress(
                     cancelled=self.isInterruptionRequested,
                     preset_label=preset_label,
                     preset_adjusted=preset_adjusted,
-                 verified_sources=verified_sources)
+                    verified_sources=verified_sources,
+                    expected_targets=expected_targets,
+                )
                 self.result_batch = batch
             except Exception as exc:
                 self.fatal_error = str(exc)
@@ -744,6 +749,12 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
             else None
         )
 
+        expected_targets = {
+            logical_absolute(entry["source"]): entry["target"]
+            for entry in approved_plan["entries"]
+            if entry.get("status") != "skip"
+        }
+
         try:
             batch = _run_with_progress(
                 approved_plan,
@@ -751,6 +762,7 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
                 preset_label=request.preset_label,
                 preset_adjusted=preset_adjusted,
                 verified_sources=verified_sources,
+                expected_targets=expected_targets,
             )
         except Exception as exc:
             _show_error(tr("KIMng – Compress"), f"Compression failed: {exc}")

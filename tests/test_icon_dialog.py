@@ -534,6 +534,96 @@ class IconDialogTests(unittest.TestCase):
         review.back_button.click()
         self.wait(lambda: d.review_dialog is None)
 
+    def test_review_dialog_preserves_logical_alias_and_canonical_binding(self):
+        from unittest.mock import patch
+        real = self.root / 'alias physical target'
+        real.mkdir()
+        alias = self.root / 'alias logical link'
+        alias.symlink_to(real, target_is_directory=True)
+
+        d = self.dialog
+        self.ready()
+        d.review_button.click()
+        review = d.review_dialog
+        self.assertIsNotNone(review)
+        try:
+            with patch(
+                'kim_review_ui.QFileDialog.getExistingDirectory',
+                return_value=str(alias),
+            ):
+                review.destination.choose.click()
+
+            self.wait(review.apply_button.isEnabled)
+            self.assertEqual(
+                review.destination.entry.text(),
+                str(alias),
+            )
+            # Review presents the logical directory alias spelling...
+            self.assertEqual(
+                review.destination.planned.text(),
+                str(alias / review.plan.destination.name),
+            )
+            self.assertEqual(
+                review.destination.planned.toolTip(),
+                str(alias / review.plan.destination.name),
+            )
+            # ...while the plan remains bound to the canonical physical directory.
+            self.assertEqual(
+                review.plan.destination,
+                real / review.plan.destination.name,
+            )
+            self.assertEqual(
+                review.plan.logical_destination,
+                alias / review.plan.destination.name,
+            )
+        finally:
+            review.back_button.click()
+            self.wait(lambda: d.review_dialog is None)
+
+    def test_completion_reports_canonical_path_if_alias_moves_during_staging(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        real = self.root / 'original destination'
+        other = self.root / 'other destination'
+        real.mkdir()
+        other.mkdir()
+        alias = self.root / 'selected alias'
+        alias.symlink_to(real, target_is_directory=True)
+        dialog = self.dialog
+        self.ready()
+        dialog.review_button.click()
+        review = dialog.review_dialog
+        published = []
+        dialog.published.connect(published.append)
+        real_generate = core._generate
+
+        def redirect(*args, **kwargs):
+            result = real_generate(*args, **kwargs)
+            alias.unlink()
+            alias.symlink_to(other, target_is_directory=True)
+            return result
+
+        try:
+            with patch('kim_review_ui.QFileDialog.getExistingDirectory', return_value=str(alias)):
+                review.destination.choose.click()
+            self.wait(review.apply_button.isEnabled)
+            expected = review.plan.destination
+            self.assertEqual(expected.parent, real)
+            with patch.object(core, '_generate', redirect):
+                review.apply_button.click()
+                self.wait(lambda: dialog.review_dialog is None, seconds=20)
+
+            self.assertEqual(published, [expected])
+            self.assertTrue(expected.exists())
+            self.assertEqual(list(other.iterdir()), [])
+            self.assertEqual(dialog.status.toolTip(), str(expected))
+            self.assertNotIn(str(alias), dialog.status.text())
+        finally:
+            if dialog.review_dialog is not None:
+                review.reject()
+                self.wait(lambda: dialog.review_dialog is None, seconds=20)
+
     def test_blocked_review_cannot_approve(self):
         from unittest.mock import patch
         import kim_icon_core as core

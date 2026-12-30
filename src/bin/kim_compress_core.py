@@ -1132,6 +1132,7 @@ def execute_compression(
     verified_sources: dict[
         str, VerifiedCompressionSource
     ] | None = None,
+    expected_targets: dict[str, str] | None = None,
 ) -> CompressionBatchResult:
     """Execute one exact, verified Compression plan headlessly.
 
@@ -1167,6 +1168,21 @@ def execute_compression(
         fmt = entry.get("format")
         if fmt in keys and entry.get("encoding_key") != keys[fmt]:
             raise ValueError("Compression settings differ from the reviewed encoder.")
+    if "approved_targets_digest" not in approved_plan:
+        raise ValueError("Missing approved output targets; review a fresh Compression plan.")
+    if expected_targets is not None:
+        from kim_destination import logical_absolute
+        active_targets = {
+            logical_absolute(entry["source"]): entry["target"]
+            for entry in approved_plan["entries"]
+            if entry.get("status") != "skip"
+        }
+        if (
+            not isinstance(expected_targets, dict)
+            or set(expected_targets) != set(active_targets)
+            or any(active_targets[src] != target for src, target in expected_targets.items())
+        ):
+            raise ValueError("Approved Compression output filename or destination changed.")
     verify_plan(approved_plan)
 
     entries = list(approved_plan["entries"])

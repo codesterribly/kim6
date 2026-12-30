@@ -58,8 +58,15 @@ _control = Path(os.environ["KIM_TEST_ROOT"]) / ".control"
 
 
 class ActionDialog(_real.ActionDialog):
+    def __init__(self, kind, files=(), **kwargs):
+        # Use real controls without launching Settings-only source inspection.
+        # The controller still passes its original files into APNG preflight.
+        super().__init__(kind, () if kind == "resize" else files, **kwargs)
+
     def exec(self):
         if self.kind == "resize":
+            if (_control / "apng-resize-blocked").exists():
+                return QDialog.Rejected
             self.values = ["8x8", "auto"]
             return QDialog.Accepted
         return super().exec()

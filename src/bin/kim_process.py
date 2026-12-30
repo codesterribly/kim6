@@ -1520,7 +1520,11 @@ def publish_completed_file(
             raise
         if revalidate is not None:
             revalidate()
-        if source_token(os.stat(stage, follow_symlinks=False)) != source_token(info):
+        try:
+            current = source_token(os.stat(stage, follow_symlinks=False))
+        except (FileNotFoundError, ValueError) as exc:
+            raise error_type('Staged output changed before publication') from exc
+        if current != source_token(info):
             raise error_type('Staged output changed before publication')
         checkpoint()
     finally:

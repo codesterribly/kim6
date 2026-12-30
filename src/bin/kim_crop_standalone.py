@@ -34,7 +34,7 @@ from kim_recipe_core import (
 from kim_recipe_image import standalone_crop_metadata_fallback
 from kim_recipe_execution import RecipeWorker
 from kim_review_ui import (
-    DestinationControls,
+    DestinationControls, DestinationReviewLifecycle,
     configure_image_review_table,
     fit_review_rows,
     save_review_columns,
@@ -504,17 +504,14 @@ class CropReview(QDialog):
         self.apply_button.setEnabled(False)
         layout.addLayout(button_row)
 
-        self.destination_controls.edited.connect(
-            self.invalidate_destination
+        self.destination_lifecycle = DestinationReviewLifecycle(
+            self.destination_controls, self,
+            invalidate=self.invalidate_destination,
+            replan=self.apply_destination,
+            unchanged=self.restore_destination,
+            debounce_ms=None,
         )
-
-        self.destination_controls.submitted.connect(
-            self.apply_destination
-        )
-
-        self.destination_entry.editingFinished.connect(
-            self.submit_destination
-        )
+        self.destination_entry.editingFinished.connect(self.destination_lifecycle.submit)
 
         self.refresh_destination()
         remember_image_review_size(
@@ -635,45 +632,18 @@ class CropReview(QDialog):
         if self.worker is None:
             self.destination_controls.choose_directory()
 
-    def submit_destination(self):
+    def restore_destination(self):
         if self.worker is not None or self.closing:
-            return
-
-        destination = self.recipe["destination"]
-
-        current = (
-            destination.get("path", "")
-            if destination["mode"] == "directory"
-            else ""
-        )
-
-        if (
-            self.destination_entry.text() == current
-            and self.apply_button.isEnabled()
-            and self.review_rows
-        ):
-            return
-
-        self.destination_controls.submit()
+            return False
+        if len(self.review_rows) != len(self.files):
+            self.recheck()
+        else:
+            self.refresh_destination()
+            self.apply_button.setEnabled(bool(self.ready_indices))
 
     def apply_destination(self, directory):
         if self.worker is not None or self.closing:
-            return
-
-        previous = self.recipe["destination"]
-
-        current = (
-            previous.get("path", "")
-            if previous["mode"] == "directory"
-            else ""
-        )
-
-        if directory == current and self.review_rows:
-            self.refresh_destination()
-            self.apply_button.setEnabled(
-                bool(self.ready_indices)
-            )
-            return
+            return False
 
         if directory:
             self.recipe["destination"] = {
@@ -1128,7 +1098,7 @@ class CropReview(QDialog):
         self.details.hide()
         self.details_button.setText("Show details")
 
-        self.apply_button.setEnabled(bool(ready))
+        self.apply_button.setEnabled(bool(ready) and not self.destination_lifecycle.dirty)
 
         self.thumbnail_scheduler.reindex()
         self.thumbnail_scheduler.schedule()
@@ -1143,6 +1113,7 @@ class CropReview(QDialog):
     def approve(self):
         if (
             self.worker is not None
+            or self.destination_lifecycle.dirty
             or not self.apply_button.isEnabled()
             or not self.ready_indices
             or len(self.review_rows) != len(self.files)

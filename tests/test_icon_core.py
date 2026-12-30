@@ -1146,6 +1146,92 @@ class IconCoreTests(unittest.TestCase):
         self.assertTrue(occupied.is_symlink())
         self.assertEqual(self.signature(), before)
 
+    def test_logical_destination_preserved_for_nested_and_multiple_aliases(self):
+        real = self.root / 'real'
+        real.mkdir()
+        first = self.root / 'alias-one'
+        first.symlink_to(real, target_is_directory=True)
+        nested = self.root / 'alias-nested'
+        nested.symlink_to(first, target_is_directory=True)
+        second = self.root / 'alias-two'
+        second.symlink_to(real, target_is_directory=True)
+
+        plan_a = self.custom(destination=nested / 'result')
+        plan_b = self.custom(destination=second / 'result')
+
+        self.assertEqual(plan_a.logical_destination, nested / 'result')
+        self.assertEqual(plan_b.logical_destination, second / 'result')
+        self.assertEqual(plan_a.destination, real / 'result')
+        self.assertEqual(plan_b.destination, real / 'result')
+        self.assertEqual(plan_a.parent_binding, plan_b.parent_binding)
+
+        execute(plan_a, approve(plan_a))
+        self.assertTrue((real / 'result' / 'custom/icon-24x24.png').is_file())
+        # Second alias pointing to the same physical directory detects collision.
+        with self.assertRaises(FileExistsError):
+            execute(plan_b, approve(plan_b))
+
+    def test_alias_retarget_during_staging_stays_bound_to_canonical_parent(self):
+        from unittest.mock import patch
+        import kim_icon_core as core
+
+        original = self.root / 'original'
+        original.mkdir()
+        replacement = self.root / 'replacement'
+        replacement.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(original, target_is_directory=True)
+
+        reviewed = self.custom(destination=alias / 'result')
+        self.assertEqual(reviewed.logical_destination, alias / 'result')
+        self.assertEqual(reviewed.destination, original / 'result')
+
+        real_generate = core._generate
+
+        def retarget_then_generate(*args, **kwargs):
+            alias.unlink()
+            alias.symlink_to(replacement, target_is_directory=True)
+            return real_generate(*args, **kwargs)
+
+        with patch.object(core, '_generate', side_effect=retarget_then_generate):
+            published = execute(reviewed, approve(reviewed))
+
+        self.assertEqual(published, original / 'result')
+        self.assertTrue((original / 'result' / 'custom/icon-24x24.png').is_file())
+        self.assertFalse((replacement / 'result').exists())
+        self.assertEqual(
+            [p.name for p in original.iterdir() if p.name.startswith('.kimng-icons-')],
+            [],
+        )
+
+    def test_broken_circular_and_missing_alias_destinations_rejected(self):
+        broken = self.root / 'broken'
+        broken.symlink_to(self.root / 'does-not-exist', target_is_directory=True)
+        loop_a = self.root / 'loop-a'
+        loop_b = self.root / 'loop-b'
+        loop_a.symlink_to(loop_b, target_is_directory=True)
+        loop_b.symlink_to(loop_a, target_is_directory=True)
+
+        for candidate in (broken, loop_a, self.root / 'missing-dir'):
+            with self.subTest(candidate=candidate.name), self.assertRaises((ValueError, OSError)):
+                self.custom(destination=candidate / 'result')
+
+    def test_cancellation_through_alias_cleans_staging_and_publishes_nothing(self):
+        from kim_process import inspection_context
+
+        real = self.root / 'real'
+        real.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(real, target_is_directory=True)
+
+        reviewed = self.custom(destination=alias / 'result')
+        with self.assertRaises(Exception):
+            with inspection_context(cancelled=lambda: True):
+                execute(reviewed, approve(reviewed))
+
+        self.assertFalse((real / 'result').exists())
+        self.assertEqual(list(real.iterdir()), [])
+
     def custom(self, destination=None, publication='folder'):
         return plan(self.source, Settings(platforms=('custom',), custom_png=((24, 24),)),
                     destination, publication=publication)

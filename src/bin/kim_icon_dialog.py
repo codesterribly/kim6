@@ -1571,12 +1571,20 @@ class IconDialog(QDialog):
         output = review.output
         review.deleteLater()
         if output is not None:
+            display_output = output
+            logical = review.plan.logical_destination
+            if logical is not None:
+                try:
+                    if logical.resolve(strict=True) == output:
+                        display_output = logical
+                except (OSError, RuntimeError):
+                    pass
             self.published.emit(output)
             self.status.setText(
                 f'{len(review.plan.outputs)} icon files created successfully.\\n'
-                f'{output}'
+                f'{display_output}'
             )
-            self.status.setToolTip(str(output))
+            self.status.setToolTip(str(display_output))
             self.cancel_button.setText('Done')
             style_button(
                 self.cancel_button, 'apply', workflow_colors=True)

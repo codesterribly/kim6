@@ -3,11 +3,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import json
+import os
+import stat
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
 
 from kim_statistics import Observation
+from kim_metadata_reader import _source_identity
 from kim_journey_publication import (
     GeographicPrivacy,
     geographic_dataset,
@@ -290,6 +293,102 @@ class GeographicPublicationTests(unittest.TestCase):
                     write_geographic_export(plan)
 
             self.assertFalse(target.exists())
+
+    def test_source_replacement_during_stage_sync_blocks_publication(self):
+        from dataclasses import replace
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "image.jpg"
+            source.write_bytes(b"observed bytes")
+            target = root / "journey.geojson"
+            observation = replace(
+                self.observation(str(source)),
+                identities=((str(source), _source_identity(source.stat())),),
+            )
+            plan = plan_geographic_export(
+                [observation], GeographicPrivacy(coordinates="exact"), target,
+            )
+            replacement = root / "replacement"
+            replacement.write_bytes(b"observed bytes")
+            sync = os.fsync
+
+            def replace_on_sync(fd):
+                if stat.S_ISREG(os.fstat(fd).st_mode) and replacement.exists():
+                    replacement.replace(source)
+                return sync(fd)
+
+            with patch.object(os, "fsync", replace_on_sync):
+                with self.assertRaisesRegex(ValueError, "Source changed"):
+                    write_geographic_export(plan)
+
+            self.assertFalse(replacement.exists())
+            self.assertFalse(target.exists())
+            self.assertFalse(list(root.glob(".kimng-stage.*")))
+
+    def test_canonical_target_is_retained_if_selection_alias_moves_during_sync(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original"
+            other = root / "other"
+            original.mkdir()
+            other.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(original, target_is_directory=True)
+            sync = os.fsync
+
+            def retarget(fd):
+                if os.path.samestat(os.fstat(fd), original.stat()):
+                    alias.unlink()
+                    alias.symlink_to(other, target_is_directory=True)
+                return sync(fd)
+
+            with patch.object(Observation, "is_current", return_value=True):
+                plan = plan_geographic_export(
+                    [self.observation()], GeographicPrivacy(coordinates="exact"),
+                    alias / "journey.kml",
+                )
+                with patch.object(os, "fsync", retarget):
+                    result = write_geographic_export(plan)
+
+            self.assertEqual(alias.resolve(), other)
+            self.assertEqual(result, str(original / "journey.kml"))
+            self.assertTrue(Path(result).is_file())
+            self.assertEqual(list(other.iterdir()), [])
+
+    def test_cancellation_during_sync_and_collision_at_geographic_link(self):
+        from threading import Event
+        from kim_process import ProcessCancelled, ProcessError, inspection_context
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "journey.kml"
+            stop = Event()
+            sync = os.fsync
+            link = os.link
+
+            def cancel(fd):
+                stop.set()
+                return sync(fd)
+
+            def collide(stage, name, **kwargs):
+                target.write_bytes(b"contender")
+                return link(stage, name, **kwargs)
+
+            with patch.object(Observation, "is_current", return_value=True):
+                plan = plan_geographic_export(
+                    [self.observation()], GeographicPrivacy(coordinates="exact"), target,
+                )
+                with inspection_context(cancelled=stop.is_set), patch.object(os, "fsync", cancel):
+                    with self.assertRaises(ProcessCancelled):
+                        write_geographic_export(plan)
+                self.assertEqual(list(root.iterdir()), [])
+                with patch.object(os, "link", collide):
+                    with self.assertRaisesRegex(ProcessError, "collision"):
+                        write_geographic_export(plan)
+
+            self.assertEqual(target.read_bytes(), b"contender")
+            self.assertEqual(list(root.iterdir()), [target])
 
     def test_late_collision_preserves_existing_file(self):
         with TemporaryDirectory() as directory:

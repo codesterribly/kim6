@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from kim_metadata_reader import MetadataEntry, MetadataRecord, _source_identity
 from kim_statistics import (
@@ -443,6 +444,128 @@ class StatisticsReportTests(unittest.TestCase):
                 write_statistics_report(html_path, document)
 
             self.assertEqual(html_path.read_bytes(), original)
+
+    def test_report_destination_alias_retarget_during_sync_blocks_publication(self):
+        from kim_statistics import write_statistics_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            approved = root / "approved"
+            other = root / "other"
+            approved.mkdir()
+            other.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(approved, target_is_directory=True)
+            sync = os.fsync
+
+            def retarget(fd):
+                if os.path.samestat(os.fstat(fd), approved.stat()):
+                    alias.unlink()
+                    alias.symlink_to(other, target_is_directory=True)
+                return sync(fd)
+
+            with patch.object(os, "fsync", retarget):
+                with self.assertRaisesRegex(ValueError, "Destination directory changed"):
+                    write_statistics_report(alias / "report.json", {"images": 0})
+
+            self.assertEqual(alias.resolve(), other)
+            self.assertEqual(list(approved.iterdir()), [])
+            self.assertEqual(list(other.iterdir()), [])
+
+    def test_report_requires_exact_approved_name_and_parent_at_worker_start(self):
+        from kim_destination import physical_target_key
+        from kim_statistics import write_statistics_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            approved = root / "approved"
+            other = root / "other"
+            approved.mkdir()
+            other.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(approved, target_is_directory=True)
+            report = alias / "report.json"
+            target_key = physical_target_key(report)
+
+            with self.assertRaisesRegex(ValueError, "filename changed"):
+                write_statistics_report(
+                    report.with_name("new-name.json"), {}, approved_target=target_key,
+                )
+            alias.unlink()
+            alias.symlink_to(other, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "Destination directory changed"):
+                write_statistics_report(report, {}, approved_target=target_key)
+
+            self.assertEqual(list(approved.iterdir()), [])
+            self.assertEqual(list(other.iterdir()), [])
+
+    def test_statistics_confirmation_cannot_authorize_a_retargeted_alias(self):
+        from types import SimpleNamespace
+
+        from kim_statistics import chronological_statistics, geographic_statistics
+        from kim_statistics_dialog import QFileDialog, QMessageBox, StatisticsWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            approved = root / "approved"
+            other = root / "other"
+            approved.mkdir()
+            other.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(approved, target_is_directory=True)
+            target = alias / "report.json"
+            window = SimpleNamespace(
+                worker=None, statistics=summarize([]),
+                geography=geographic_statistics([]), chronology=chronological_statistics([]),
+                excluded=(), gpx=None, report_saved=None,
+                start_analysis=lambda work, ready: work(),
+            )
+
+            def confirm(*args):
+                alias.unlink()
+                alias.symlink_to(other, target_is_directory=True)
+                return QMessageBox.Yes
+
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "JSON")), \
+                 patch.object(QMessageBox, "question", side_effect=confirm):
+                with self.assertRaisesRegex(ValueError, "Destination directory changed"):
+                    StatisticsWindow.export_report(window)
+
+            self.assertEqual(list(approved.iterdir()), [])
+            self.assertEqual(list(other.iterdir()), [])
+
+    def test_report_cancellation_during_sync_and_collision_at_link(self):
+        from threading import Event
+        from kim_process import ProcessCancelled, ProcessError, inspection_context
+        from kim_statistics import write_statistics_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "report.json"
+            stop = Event()
+            sync = os.fsync
+            link = os.link
+
+            def cancel(fd):
+                stop.set()
+                return sync(fd)
+
+            with inspection_context(cancelled=stop.is_set), patch.object(os, "fsync", cancel):
+                with self.assertRaises(ProcessCancelled):
+                    write_statistics_report(target, {"images": 0})
+
+            self.assertEqual(list(root.iterdir()), [])
+
+            def collide(stage, name, **kwargs):
+                target.write_bytes(b"contender")
+                return link(stage, name, **kwargs)
+
+            with patch.object(os, "link", collide):
+                with self.assertRaisesRegex(ProcessError, "collision"):
+                    write_statistics_report(target, {"images": 0})
+
+            self.assertEqual(target.read_bytes(), b"contender")
+            self.assertEqual(list(root.iterdir()), [target])
 
     def test_report_never_overwrites_symlink_target(self):
         from kim_statistics import (

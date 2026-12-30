@@ -1,14 +1,22 @@
-"""Shared, read-only metadata source preference and selection helpers."""
+"""Shared metadata preference transactions and source selection helpers."""
 from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import MutableMapping
-from dataclasses import dataclass, is_dataclass
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, is_dataclass
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 import sys
+import tempfile
+from threading import RLock
 from typing import Any
+
+from kim_translation import tr
+
 
 def _metadata_settings():
     """Open the existing settings store only when requested."""
@@ -32,6 +40,117 @@ SOURCE_PRIORITY_DEFAULT = (
 )
 SOURCE_SETTING_KEY = "metadata/readingPriority"
 SYNC_SETTING_KEY = "metadata/syncIptcXmpDefault"
+
+
+class MetadataPreferenceConflict(ValueError):
+    """A preference in the draft changed since it was read."""
+
+
+_memory_preferences_lock = RLock()
+_USE_DISPLAYED_OVERVIEW = object()
+
+
+def _sync_preference_store(store):
+    store.sync()
+    if hasattr(store, "status"):
+        from PySide6.QtCore import QSettings
+
+        if store.status() != QSettings.NoError:
+            raise OSError(tr("QSettings reported a metadata storage failure."))
+
+
+@contextmanager
+def metadata_preference_transaction(store):
+    """Serialize checked operations on one file-backed MetadataTools store."""
+    if not hasattr(store, "fileName"):
+        # Retain support for the injected in-memory settings adapter.
+        with _memory_preferences_lock:
+            _sync_preference_store(store)
+            yield None
+        return
+
+    from kim_settings_file import settings_lock
+
+    path = Path(store.fileName()).resolve()
+    try:
+        lock = settings_lock(path)
+    except (OSError, ValueError) as error:
+        raise OSError(tr(
+            "A metadata storage failure prevented locking {path}. {error}"
+        ).format(path=path, error=error)) from error
+    try:
+        _sync_preference_store(store)
+        yield path
+    finally:
+        lock.unlock()
+
+
+def _publish_preferences(store, values, path):
+    """Write and verify the delta while the caller holds the metadata lock."""
+    if not values:
+        return
+
+    if path is None:
+        _write_preferences(store, values)
+        return
+
+    from PySide6.QtCore import QSettings
+    from kim_settings_file import settings_file_identity
+
+    original = settings_file_identity(path)
+    if not store.isWritable():
+        raise OSError(tr("QSettings reported a metadata storage failure."))
+
+    # A failed QSettings.sync can leave changes queued against its filename.
+    # Give the writer a private filename so no later sync can replay them.
+    with tempfile.TemporaryDirectory(prefix=".metadata-", dir=path.parent) as folder:
+        staged = Path(folder) / path.name
+        if original is not None:
+            shutil.copyfile(path, staged)
+        else:
+            staged.touch(mode=0o600)
+
+        writer = QSettings(str(staged), store.format())
+        failure = None
+        try:
+            _sync_preference_store(writer)
+            _write_preferences(writer, values)
+        except OSError as error:
+            failure = str(error)
+        del writer
+        if failure is not None:
+            raise OSError(failure)
+
+        if original is not None:
+            os.chmod(staged, stat.S_IMODE(original[5]))
+            modified = staged.stat()
+            if modified.st_mtime_ns // 1_000_000 <= original[3] // 1_000_000:
+                # Qt's file cache compares size and millisecond timestamps.
+                os.utime(staged, ns=(modified.st_atime_ns, original[3] + 1_000_000))
+        with staged.open("rb") as stream:
+            os.fsync(stream.fileno())
+
+        if (Path(store.fileName()).resolve() != path
+                or settings_file_identity(path) != original):
+            raise MetadataPreferenceConflict(tr(
+                "The metadata preference file changed during publication. Reopen the preferences."
+            ))
+        os.replace(staged, path)
+
+    _sync_preference_store(store)
+    _verify_preferences(store, values)
+
+
+def _write_preferences(store, values):
+    for key, value in values.items():
+        store.setValue(key, value)
+    _sync_preference_store(store)
+    _verify_preferences(store, values)
+
+
+def _verify_preferences(store, values):
+    if any(store.value(key, type=type(value)) != value for key, value in values.items()):
+        raise OSError(tr("Saved metadata preferences could not be verified."))
 
 
 def overview_source(entry, record):
@@ -104,18 +223,32 @@ class OverviewPreferences:
         self.reload()
 
     def reload(self):
-        try:
-            self.settings.sync()
-            raw = self.settings.value(self.KEY, '')
-            decoded = json.loads(raw) if raw else None
-            if decoded is not None and (not isinstance(decoded, list) or any(not isinstance(value, dict) for value in decoded)):
-                raise ValueError('Invalid overview configuration.')
-            fields = [OverviewField(**dict(value, aliases=tuple(value.get('aliases', ())))) for value in decoded] if decoded is not None else list(OVERVIEW_DEFAULTS)
-            self.validate(fields)
-            self.fields = fields
-        except (ValueError, TypeError, KeyError):
-            self.fields = list(PINNED_DEFAULTS)
+        self.settings.sync()
+        self.stored_fields = self.settings.value(self.KEY, '')
+        self.fields = self._decode(self.stored_fields)
         return self
+
+    @classmethod
+    def _decode(cls, raw):
+        try:
+            decoded = json.loads(raw) if raw else None
+            if decoded is None:
+                return list(OVERVIEW_DEFAULTS)
+            if not isinstance(decoded, list):
+                raise ValueError('Invalid overview configuration.')
+            fields = [
+                OverviewField(**dict(value, aliases=tuple(value.get('aliases', ()))))
+                for value in decoded
+            ]
+            cls.validate(fields)
+            return fields
+        except (AttributeError, ValueError, TypeError, KeyError):
+            return list(PINNED_DEFAULTS)
+
+    @classmethod
+    def encode(cls, fields):
+        cls.validate(fields)
+        return json.dumps([asdict(field) for field in fields], ensure_ascii=False)
 
     @staticmethod
     def validate(fields):
@@ -195,13 +328,37 @@ class OverviewPreferences:
             *gps.selectors,
         )))
 
-    def save(self, fields):
-        from dataclasses import asdict
+    def save(self, fields, *, expected=_USE_DISPLAYED_OVERVIEW):
         fields = list(fields)
-        self.validate(fields)
-        self.settings.setValue(self.KEY, json.dumps([asdict(field) for field in fields], ensure_ascii=False))
-        self.settings.sync()
-        self.fields = fields
+        encoded = self.encode(fields)
+        baseline = self.stored_fields if expected is _USE_DISPLAYED_OVERVIEW else expected
+        with metadata_preference_transaction(self.settings) as path:
+            values = self.checked_delta(self.settings, baseline, encoded)
+            _publish_preferences(self.settings, values, path)
+            self.stored_fields = encoded
+            self.fields = fields
+
+    @classmethod
+    def checked_delta(cls, store, expected, encoded):
+        current = store.value(cls.KEY, '')
+        if current == encoded:
+            return {}
+        if current != expected:
+            raise MetadataPreferenceConflict(tr(
+                "Metadata overview fields changed. Reopen the preferences before saving."
+            ))
+        return {cls.KEY: encoded}
+
+    def _update_fields(self, update):
+        with metadata_preference_transaction(self.settings) as path:
+            raw = self.settings.value(self.KEY, '')
+            fields = self._decode(raw)
+            updated = update(fields)
+            if updated != fields:
+                raw = self.encode(updated)
+                _publish_preferences(self.settings, {self.KEY: raw}, path)
+            self.stored_fields = raw
+            self.fields = updated
 
     @staticmethod
     def _entry_field(entry, record):
@@ -213,10 +370,25 @@ class OverviewPreferences:
         return any(field.key == key for field in self.fields)
 
     def toggle_entry(self, entry, record):
-        self.reload()
         field = self._entry_field(entry, record)
-        existing = next((item for item in self.fields if item.key == field.key), None)
-        self.save([item for item in self.fields if item.key != field.key] if existing else [*self.fields, field])
+
+        def toggle(fields):
+            remaining = [item for item in fields if item.key != field.key]
+            return [*fields, field] if remaining == fields else remaining
+
+        self._update_fields(toggle)
+        return self.is_pinned(entry, record)
+
+    def save_section_expanded(self, section, expanded):
+        key = f"overview/expanded/{section}"
+        with metadata_preference_transaction(self.settings) as path:
+            if self.settings.value(key, True, type=bool) != expanded:
+                _publish_preferences(self.settings, {key: expanded}, path)
+
+    def remove_field(self, field):
+        self._update_fields(
+            lambda fields: [item for item in fields if item.key != field.key]
+        )
 
     def select_record(self, record):
         from kim_metadata_reader import MetadataRecord, _select_fields
@@ -251,20 +423,49 @@ class MetadataSourcePreferences:
         self.settings = settings
         self.reload()
 
+    def _read(self):
+        store = self.settings
+        return (
+            _valid_priority(store.value(SOURCE_SETTING_KEY, SOURCE_PRIORITY_DEFAULT)),
+            bool(store.value(SYNC_SETTING_KEY, False, type=bool)),
+        )
+
     def reload(self):
-        self.priority = _valid_priority(
-            self.settings.value(SOURCE_SETTING_KEY, SOURCE_PRIORITY_DEFAULT))
-        self.sync_default = bool(self.settings.value(SYNC_SETTING_KEY, False, type=bool))
+        self.settings.sync()
+        self.priority, self.sync_default = self._read()
         return self
 
-    def save(self, priority=None, sync_default=None):
-        if priority is not None:
-            self.priority = _valid_priority(priority)
-            self.settings.setValue(SOURCE_SETTING_KEY, list(self.priority))
-        if sync_default is not None:
-            self.sync_default = bool(sync_default)
-            self.settings.setValue(SYNC_SETTING_KEY, self.sync_default)
-        self.settings.sync()
+    def save(self, priority=None, sync_default=None, *, expected=None, overview=None):
+        """Commit edited source fields and an optional checked Overview replacement.
+
+        Expected is the source snapshot displayed when the draft opened.
+        Overview is the pair of originally stored and newly encoded field lists.
+        """
+        baseline = self.snapshot() if expected is None else expected
+        proposed = (
+            baseline[0] if priority is None else _valid_priority(priority),
+            baseline[1] if sync_default is None else bool(sync_default),
+        )
+        with metadata_preference_transaction(self.settings) as path:
+            current = self._read()
+            values = {}
+            for key, before, after, saved in zip(
+                (SOURCE_SETTING_KEY, SYNC_SETTING_KEY), baseline, proposed, current
+            ):
+                if before == after or after == saved:
+                    continue
+                if before != saved:
+                    raise MetadataPreferenceConflict(tr(
+                        "Metadata reading preferences changed. "
+                        "Reopen the preferences before saving."
+                    ))
+                values[key] = list(after) if key == SOURCE_SETTING_KEY else after
+
+            if overview is not None:
+                values.update(OverviewPreferences.checked_delta(self.settings, *overview))
+
+            _publish_preferences(self.settings, values, path)
+            self.priority, self.sync_default = self._read()
         return self
 
     def snapshot(self) -> tuple[tuple[str, ...], bool]:

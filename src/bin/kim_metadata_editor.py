@@ -857,7 +857,8 @@ class MetadataSettingsDialog(QDialog):
     """Isolated Settings → Metadata surface for future main-settings integration."""
     def __init__(self, preferences, parent=None):
         super().__init__(parent)
-        self.preferences = preferences
+        self.preferences = preferences.reload()
+        self.baseline = self.preferences.snapshot()
         self.setWindowTitle(tr("Metadata settings"))
         self.resize(500, 430)
         layout = QVBoxLayout(self)
@@ -903,7 +904,11 @@ class MetadataSettingsDialog(QDialog):
 
     def _save(self):
         priority = [self.sources.item(index).text() for index in range(self.sources.count())]
-        self.preferences.save(priority, self.sync_default.isChecked())
+        try:
+            self.preferences.save(priority, self.sync_default.isChecked(), expected=self.baseline)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, tr("Cannot save metadata preferences"), str(error))
+            return
         self.accept()
 
 
@@ -2584,19 +2589,17 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         entry = entry if isinstance(entry, MetadataEntry) else getattr(self, '_inspected_entry', None)
         if entry is not None and self._inspection_record is not None:
             try:
-                self.overview_preferences.reload()
-                pinned = self.overview_preferences.is_pinned(entry, self._inspection_record)
-                self.overview_preferences.toggle_entry(entry, self._inspection_record)
+                pinned = self.overview_preferences.toggle_entry(entry, self._inspection_record)
                 self._inspect_entry(self.all_table.currentIndex())
                 self.all_table.viewport().update()
                 self._update_overview()
                 self._refresh_editor_pins()
                 self._pump_load()
                 self.statusBar().showMessage(
-                    tr('Removed from Browser overview') if pinned else tr('Added to Browser overview'),
+                    tr('Added to Browser overview') if pinned else tr('Removed from Browser overview'),
                     3500,
                 )
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, tr('Cannot change overview fields'), str(exc))
 
     def _editor_tab_changed(self, index):
@@ -3336,14 +3339,11 @@ class MetadataEditor(QMainWindow, ListThumbnails):
                 return
 
     def _unpin_editor_field(self, field):
-        self.overview_preferences.reload()
-        remaining = [
-            current for current in self.overview_preferences.fields
-            if current.key != field.key
-        ]
-        if len(remaining) == len(self.overview_preferences.fields):
+        try:
+            self.overview_preferences.remove_field(field)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr('Cannot change overview fields'), str(exc))
             return
-        self.overview_preferences.save(remaining)
         self._refresh_editor_pins()
         self._refresh_pending()
         self._update_overview()
@@ -3860,8 +3860,14 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             QDialogButtonBox.RestoreDefaults
         ).clicked.connect(tab.restore_defaults)
 
+        baseline = tab.snapshot()
+
         def save_sources():
-            self.preferences.save(priority=tab.snapshot()[0])
+            try:
+                self.preferences.save(priority=tab.snapshot()[0], expected=baseline)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(dialog, tr("Cannot save metadata preferences"), str(error))
+                return
             dialog.accept()
 
         buttons.accepted.connect(save_sources)

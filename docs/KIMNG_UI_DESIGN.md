@@ -331,8 +331,11 @@ Configuration does not repeat the destination in a separate
 output-path display. Review Changes additionally identifies the
 exact planned folder or ZIP archive in a read-only field.
 
-The destination presentation was accepted on December 28, 2026.
-Logical alias presentation remains a separate qualification item.
+Icon Generator presents the logical alias in Review and keeps the
+approved canonical destination for publication. Completion uses the
+alias while it still resolves to the published output and otherwise
+shows the canonical output. Native logical-alias picker qualification
+remains outstanding.
 
 ## UI09: Names and collision presentation
 

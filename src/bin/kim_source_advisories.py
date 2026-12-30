@@ -9,16 +9,14 @@ from pathlib import Path
 import stat
 import tempfile
 
+from kim_process import source_token
 from kim_psd_source import header, PSDError, WARNING
 
 ACKNOWLEDGMENTS = 'approved-advisories.json'
 
 
 def source_identity(path):
-    info = os.stat(path, follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError('Source is not an independent regular file')
-    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    return list(source_token(os.stat(path, follow_symlinks=False)))
 
 
 def _jpeg_auxiliary_warning(source):

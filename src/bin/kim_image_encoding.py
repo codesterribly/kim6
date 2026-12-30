@@ -3182,11 +3182,16 @@ _OBSERVATION_PROJECTIONS = {
     "%m %w %h\n": (0, 1, 2),
     "%m %w %h": (0, 1, 2),
     "%w|%h|%[orientation]\n": (1, 2, 4),
+    "%w|%h|%z|%[colorspace]\n": (1, 2, 5, 6),
     "%w|%h\n": (1, 2),
     "%w %h": (1, 2),
     "%z|%[channels]|%[colorspace]\n": (5, 7, 6),
     "%z|%[channels]\n": (5, 7),
     "%z|%[channels]": (5, 7),
+    "%[orientation]\n": (4,),
+    "%[orientation]": (4,),
+    "%[colorspace]|%z\n": (6, 5),
+    "%[colorspace]|%z": (6, 5),
     "%[colorspace]\n": (6,),
     "%[colorspace]": (6,),
 }
@@ -3427,7 +3432,6 @@ def inspect_image_descriptor(
         or operand != "-"
         or limits
         or env is not None
-        or not regard_warnings
     ):
         trace_started = trace_clock()
         if full_decode:
@@ -3449,6 +3453,15 @@ def inspect_image_descriptor(
 
         if observed is not None:
             _IMAGE_OBSERVATIONS.move_to_end(expected)
+
+    if observed is None and not regard_warnings:
+        # Never populate the shared cache from a weaker regard_warnings=False
+        # invocation; only reuse an already-verified clean observation on hit.
+        trace_count("image.header.uncached")
+        try:
+            return _decode_image_descriptor(fd, **options)
+        finally:
+            trace_interval("image.inspect.header_only", trace_started, detail=False)
 
     trace_count("cache.header.miss" if observed is None else "cache.header.hit")
     if observed is None:
@@ -8411,6 +8424,29 @@ def verify_image_approval_against_request(plan, expected_request):
         classified_plan_inventory(
             plan, "resize", "create", expected_config, expected_norm
         )
+        active_sources = [logical_absolute(e["source"]) for e in plan["entries"]]
+        if "reviewed_targets" in expected_request:
+            reviewed_targets = expected_request.get("reviewed_targets")
+            if (
+                not isinstance(reviewed_targets, dict)
+                or set(reviewed_targets) != set(active_sources)
+            ):
+                raise ValueError("Incomplete independent Resize target map.")
+            selected_keys = {
+                physical_target_key(source)
+                for source in expected_norm
+            }
+            seen_target_keys = set()
+            for entry in plan["entries"]:
+                source = logical_absolute(entry["source"])
+                if entry["target"] != reviewed_targets[source]:
+                    raise ValueError("Reviewed Resize filename changed.")
+                target_key = physical_target_key(entry["target"])
+                if target_key in selected_keys:
+                    raise ValueError("Resize output aliases a selected source.")
+                if target_key in seen_target_keys:
+                    raise ValueError("Duplicate approved Resize target.")
+                seen_target_keys.add(target_key)
         verify_plan(plan)
         return _make_validated_approval("resize", plan, expected_request)
 
@@ -8463,28 +8499,27 @@ def verify_image_approval_against_request(plan, expected_request):
             raise ValueError("Approved AVIF/HEIC settings differ from request.")
         if conversion_jxl_settings(plan_config) != conversion_jxl_settings(expected_config):
             raise ValueError("Approved JPEG XL settings differ from request.")
-        if "reviewed_targets" in expected_request:
-            reviewed_targets = expected_request.get("reviewed_targets")
-            if (
-                not isinstance(reviewed_targets, dict)
-                or set(reviewed_targets) != set(active_sources)
-            ):
-                raise ValueError("Incomplete independent conversion target map.")
-            selected_keys = {
-                physical_target_key(source)
-                for source in expected_norm
-            }
-            seen_target_keys = set()
-            for entry in entries:
-                source = logical_absolute(entry["source"])
-                if entry["target"] != reviewed_targets[source]:
-                    raise ValueError("Reviewed conversion filename changed.")
-                target_key = physical_target_key(entry["target"])
-                if target_key in selected_keys:
-                    raise ValueError("Conversion output aliases a selected source.")
-                if target_key in seen_target_keys:
-                    raise ValueError("Duplicate approved conversion target.")
-                seen_target_keys.add(target_key)
+        reviewed_targets = expected_request.get("reviewed_targets")
+        if (
+            not isinstance(reviewed_targets, dict)
+            or set(reviewed_targets) != set(active_sources)
+        ):
+            raise ValueError("Incomplete independent conversion target map.")
+        selected_keys = {
+            physical_target_key(source)
+            for source in expected_norm
+        }
+        seen_target_keys = set()
+        for entry in entries:
+            source = logical_absolute(entry["source"])
+            if entry["target"] != reviewed_targets[source]:
+                raise ValueError("Reviewed conversion filename changed.")
+            target_key = physical_target_key(entry["target"])
+            if target_key in selected_keys:
+                raise ValueError("Conversion output aliases a selected source.")
+            if target_key in seen_target_keys:
+                raise ValueError("Duplicate approved conversion target.")
+            seen_target_keys.add(target_key)
 
         categories = admit_conversion_plan(plan)
         verify_plan(plan)

@@ -11,6 +11,151 @@ sys.path.insert(0, str(ROOT / "src/bin"))
 
 from kim_desktop_exec import DIRECT_MODULES, exec_argument
 
+DISPATCH_BEGIN = "# BEGIN GENERATED ACTION DISPATCH"
+DISPATCH_END = "# END GENERATED ACTION DISPATCH"
+
+# Built-in dispatcher routes handled directly by kim_all's fixed shell wrapper.
+BUILTIN_DISPATCH_ROUTES = frozenset({
+    "about",
+    "actions",
+    "capabilities",
+    "config",
+    "doctor",
+    "help",
+    "inspect",
+    "license",
+    "manual",
+    "plan",
+    "settings",
+    "trace",
+    "version",
+})
+
+# Argument-passing conventions for Python entry points declared in
+# kim_cli._ACTION_SPECS. Every non-builtin route ID and entry point comes
+# exclusively from _ACTION_SPECS.
+_PASS_CMD_MODULES = frozenset({
+    "kim_composition.py",
+    "kim_date_dialog.py",
+    "kim_image_ops_dialog.py",
+    "kim_metadata_workflow.py",
+})
+_PY_NO_BYTECODE_ACTIONS = frozenset({
+    "icons",
+    "live-photo",
+    "metadata-compare",
+    "metadata-edit",
+    "metadata-view",
+})
+_ACTION_FIXED_ARGS = {
+    "checkextensions": "--extensions",
+    "inspectintegrity": "--integrity",
+    "metadata-compare": "compare",
+    "metadata-edit": "editor",
+    "metadata-view": "browser",
+}
+
+
+def _load_action_specs():
+    """Return authoritative {id: entry_point} mapping from kim_cli._ACTION_SPECS."""
+    import kim_cli
+
+    specs = {}
+    for spec in kim_cli._ACTION_SPECS:
+        action_id, entry_point = spec[0], spec[4]
+        if action_id in specs:
+            raise ValueError(f"Duplicate action spec ID: {action_id}")
+        specs[action_id] = entry_point
+    return specs
+
+
+def render_dispatch_cases():
+    """Render pure-Bash case arms from kim_cli._ACTION_SPECS (zero runtime overhead)."""
+    specs = _load_action_specs()
+    grouped = {}
+    standalone = []
+
+    for action_id in sorted(specs):
+        if action_id in BUILTIN_DISPATCH_ROUTES:
+            continue
+        entry_point = specs[action_id]
+        if not entry_point.endswith(".py"):
+            raise ValueError(
+                f"Non-Python action {action_id!r} ({entry_point!r}) must be in BUILTIN_DISPATCH_ROUTES"
+            )
+        if action_id == "icons":
+            standalone.append((
+                action_id,
+                f'    icons)\n'
+                f'      if [ "${{1:-}}" = -- ]; then shift; fi\n'
+                f'      exec python3 -B "$DISPATCHER_DIR/{entry_point}" -- "$@"\n'
+                f'      ;;',
+            ))
+            continue
+        py_flags = "-B " if action_id in _PY_NO_BYTECODE_ACTIONS else ""
+        if action_id in _ACTION_FIXED_ARGS:
+            arg = _ACTION_FIXED_ARGS[action_id]
+            grouped.setdefault(
+                (entry_point, py_flags, arg), []
+            ).append(action_id)
+        elif entry_point in _PASS_CMD_MODULES:
+            grouped.setdefault(
+                (entry_point, py_flags, '"$cmd"'), []
+            ).append(action_id)
+        elif action_id.startswith("location-") and entry_point == "kim_location_dialog.py":
+            grouped.setdefault(
+                (entry_point, py_flags, '"${cmd#location-}"'), []
+            ).append(action_id)
+        else:
+            grouped.setdefault(
+                (entry_point, py_flags, ""), []
+            ).append(action_id)
+
+    lines = [
+        f"    {DISPATCH_BEGIN}",
+        "    # Generated from kim_cli._ACTION_SPECS by tools/render_desktop_menus.py.",
+        "    # Do not edit manually; run --sync-dispatch after changing _ACTION_SPECS.",
+    ]
+    for (entry_point, py_flags, arg), action_ids in sorted(
+        grouped.items(), key=lambda item: item[1][0]
+    ):
+        label = "|".join(action_ids) + ")"
+        arg_part = f" {arg}" if arg else ""
+        lines.append(
+            f'    {label:<18} exec python3 {py_flags}"$DISPATCHER_DIR/{entry_point}"{arg_part} "$@"'
+            f" ;;"
+        )
+    for _, block in standalone:
+        lines.append(block)
+    lines.append(f"    {DISPATCH_END}")
+    return "\n".join(lines)
+
+
+def _replace_dispatch_block(text, generated):
+    if DISPATCH_BEGIN not in text or DISPATCH_END not in text:
+        raise ValueError("Missing generated dispatch markers in src/bin/kim_all")
+    pattern = re.compile(
+        r"^[ \t]*" + re.escape(DISPATCH_BEGIN) + r".*?^[ \t]*" + re.escape(DISPATCH_END) + r"$",
+        re.M | re.S,
+    )
+    updated, count = pattern.subn(lambda _: generated, text)
+    if count != 1:
+        raise ValueError(f"Expected exactly 1 dispatch marker block, found {count}")
+    return updated
+
+
+def validate_dispatch_block(dispatcher_path=None):
+    """Validate that kim_all's generated dispatch block matches kim_cli._ACTION_SPECS."""
+    path = Path(dispatcher_path) if dispatcher_path else (ROOT / "src/bin/kim_all")
+    text = path.read_text(encoding="utf-8")
+    generated = render_dispatch_cases()
+    if _replace_dispatch_block(text, generated) != text:
+        raise ValueError(
+            f"{path}: generated action dispatch block is out of date with kim_cli._ACTION_SPECS; "
+            "run tools/render_desktop_menus.py --sync-dispatch"
+        )
+    return _load_action_specs()
+
 
 
 REQUIRED_FIELDS = {
@@ -26,7 +171,7 @@ REQUIRED_FIELDS = {
 }
 
 
-def render(source, runtime):
+def render(source, runtime, action_specs=None):
     groups = {}
     section = None
 
@@ -173,6 +318,11 @@ def render(source, runtime):
         command = fields["Exec"]
 
         if command.startswith("kim_all "):
+            route = command.removeprefix("kim_all ").split()[0]
+            if action_specs is not None and route not in action_specs:
+                raise ValueError(
+                    f"Unknown kim_all action route: {route}"
+                )
             command = (
                 exec_argument(
                     str(runtime / "bin/kim_all")
@@ -263,11 +413,40 @@ def main():
         description=__doc__
     )
 
-    parser.add_argument("--runtime", required=True)
-    parser.add_argument("--output", required=True)
-    parser.add_argument("names", nargs="+")
+    parser.add_argument("--runtime")
+    parser.add_argument("--output")
+    parser.add_argument("--check-dispatch", action="store_true")
+    parser.add_argument("--sync-dispatch", action="store_true")
+    parser.add_argument("names", nargs="*")
 
     args = parser.parse_args()
+
+    if args.sync_dispatch:
+        dispatcher = ROOT / "src/bin/kim_all"
+        original = dispatcher.read_text(encoding="utf-8")
+        updated = _replace_dispatch_block(original, render_dispatch_cases())
+        if updated != original:
+            dispatcher.write_text(updated, encoding="utf-8", newline="\n")
+        print(f"Synchronized action dispatch in {dispatcher}")
+        if not args.check_dispatch and not args.names:
+            return
+
+    if args.check_dispatch:
+        try:
+            action_specs = validate_dispatch_block()
+        except (OSError, UnicodeError, ValueError) as exc:
+            parser.error(str(exc))
+        print(f"Validated action dispatch for {len(action_specs)} actions")
+        if not args.names:
+            return
+
+    if not args.runtime or not args.output:
+        parser.error("--runtime and --output are required when rendering menus")
+
+    try:
+        action_specs = validate_dispatch_block()
+    except (OSError, UnicodeError, ValueError) as exc:
+        parser.error(str(exc))
 
     runtime = Path(args.runtime)
     output = Path(args.output)
@@ -299,7 +478,7 @@ def main():
 
         try:
             rendered[name] = render(
-                source, runtime
+                source, runtime, action_specs=action_specs
             )
         except (
             OSError, UnicodeError, KeyError, ValueError

@@ -571,7 +571,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                         mcu_height=header.mcu_height,
                         sampling=header.sampling,
                         preservation=preservation,
-                        preservation_class="Ready",
+                        preservation_class=classify_preservation(blocked=False, warnings=(reason,)),
                         warnings=(reason,),
                     )
 
@@ -906,7 +906,7 @@ def plan_lossless_transform(path: str | Path, operation: str, angle: str = "", *
                 mcu_height=header.mcu_height,
                 sampling=header.sampling,
                 preservation=preservation,
-                preservation_class="Ready",
+                preservation_class=classify_preservation(blocked=False, warnings=(reason,)),
                 warnings=(reason,),
             )
 

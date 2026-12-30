@@ -14,9 +14,11 @@ import os
 import xml.etree.ElementTree as ET
 import zipfile
 
+from kim_destination import directory_identity
 from kim_journey import qualified_point
 from kim_location import utc_text
 from kim_process import (
+    _open_directory_chain,
     checkpoint,
     identity,
     private_stage_workspace,
@@ -648,62 +650,48 @@ def write_geographic_export(plan):
     target = Path(plan.target)
     suffix = target.suffix.casefold()
 
-    with private_stage_workspace(target.parent) as workspace:
-        stage = workspace / "geography"
+    directory_fd = _open_directory_chain(target.parent)
+    try:
+        if directory_identity(directory_fd) != plan.parent_identity:
+            raise ValueError("Destination directory changed after review")
 
-        if suffix == ".geojson":
-            stage.write_text(
-                json.dumps(
-                    geojson_document(plan.dataset),
-                    ensure_ascii=False,
-                    allow_nan=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+        pinned = Path(f"/proc/self/fd/{directory_fd}")
+        with private_stage_workspace(pinned) as workspace:
+            stage = workspace / "geography"
 
-        elif suffix == ".kml":
-            stage.write_bytes(kml_document(plan.dataset))
-
-        elif suffix == ".gpx":
-            stage.write_bytes(gpx_document(plan.dataset))
-
-        elif suffix == ".kmz":
-            with zipfile.ZipFile(
-                stage, "w", zipfile.ZIP_DEFLATED
-            ) as archive:
-                archive.writestr(
-                    "doc.kml", kml_document(plan.dataset)
+            if suffix == ".geojson":
+                stage.write_text(
+                    json.dumps(
+                        geojson_document(plan.dataset),
+                        ensure_ascii=False,
+                        allow_nan=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
                 )
 
-        else:
-            raise ValueError("Unsupported geographic export format")
+            elif suffix == ".kml":
+                stage.write_bytes(kml_document(plan.dataset))
 
-        # Revalidate after serialization, immediately before the
-        # shared create-only publication boundary.
-        validate_export_plan(plan)
+            elif suffix == ".gpx":
+                stage.write_bytes(gpx_document(plan.dataset))
 
-        directory_fd = os.open(
-            target.parent,
-            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-        )
+            elif suffix == ".kmz":
+                with zipfile.ZipFile(
+                    stage, "w", zipfile.ZIP_DEFLATED
+                ) as archive:
+                    archive.writestr(
+                        "doc.kml", kml_document(plan.dataset)
+                    )
 
-        try:
-            opened = os.fstat(directory_fd)
-
-            if (
-                opened.st_dev,
-                opened.st_ino,
-            ) != plan.parent_identity:
-                raise ValueError(
-                    "Destination directory changed after review"
-                )
+            else:
+                raise ValueError("Unsupported geographic export format")
 
             publish_completed_file(
-                stage, directory_fd, target.name
+                stage, directory_fd, target.name,
+                revalidate=lambda: validate_export_plan(plan),
             )
-
-        finally:
-            os.close(directory_fd)
+    finally:
+        os.close(directory_fd)
 
     return str(target)

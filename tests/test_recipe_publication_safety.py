@@ -459,6 +459,99 @@ class RecipePublicationSafety(unittest.TestCase):
             (real / Path(rows[0].output).name).is_file()
         )
 
+    def test_alias_retarget_during_directory_sync_blocks_publication(self):
+        first = self.root / 'first'
+        second = self.root / 'second'
+        first.mkdir()
+        second.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(first, target_is_directory=True)
+        self.recipe['destination'] = {'mode': 'directory', 'ask': False, 'path': str(alias)}
+        approved = self.approved()
+        real_sync = os.fsync
+
+        def redirect(fd):
+            if os.path.samestat(os.fstat(fd), first.stat()) and alias.resolve() == first:
+                alias.unlink()
+                alias.symlink_to(second, target_is_directory=True)
+            return real_sync(fd)
+
+        with patch.object(os, 'fsync', redirect):
+            result = core.execute(self.recipe, [self.source], approved_plan=approved)[0]
+
+        self.assertEqual(alias.resolve(), second)
+        self.assertFalse(result['ok'], result)
+        self.assertIn('Destination directory changed', result['error'])
+        self.assertEqual(list(first.iterdir()), [])
+        self.assertEqual(list(second.iterdir()), [])
+
+    def test_source_replacement_during_stage_sync_blocks_publication(self):
+        approved = self.approved()
+        replacement = self.root / 'replacement'
+        replacement.write_bytes(self.before[0])
+        old_inode = self.source.stat().st_ino
+        real_sync = os.fsync
+
+        def replace_source(fd):
+            if not os.path.samestat(os.fstat(fd), self.root.stat()) and replacement.exists():
+                os.replace(replacement, self.source)
+                self.before = (self.source.read_bytes(), self.source.stat().st_mtime_ns)
+            return real_sync(fd)
+
+        with patch.object(os, 'fsync', replace_source):
+            result = core.execute(self.recipe, [self.source], approved_plan=approved)[0]
+
+        self.assertNotEqual(old_inode, self.source.stat().st_ino)
+        self.assertFalse(result['ok'], result)
+        self.assertIn('Source changed', result['error'])
+        self.assertFalse(self.output.exists())
+
+    def test_watermark_replacement_during_stage_sync_blocks_publication(self):
+        from kim_image_ops import OVERLAY_DEFAULTS
+
+        logo = self.root / 'logo.png'
+        subprocess.run(['magick', '-size', '4x4', 'xc:blue', str(logo)],
+                       check=True, capture_output=True)
+        overlay = dict(op='image.overlay', **OVERLAY_DEFAULTS)
+        overlay.update(kind='image', logo=str(logo), size=25)
+        self.recipe['steps'].insert(0, overlay)
+        approved = self.approved()
+        replacement = self.root / 'replacement.png'
+        replacement.write_bytes(self.before[0])
+        real_sync = os.fsync
+
+        def replace_logo(fd):
+            path = Path(os.readlink(f'/proc/self/fd/{fd}'))
+            if path.name == 'output.png' and replacement.exists():
+                replacement.replace(logo)
+            return real_sync(fd)
+
+        with patch.object(os, 'fsync', replace_logo):
+            result = core.execute(self.recipe, [self.source], approved_plan=approved)[0]
+
+        self.assertFalse(replacement.exists())
+        self.assertFalse(result['ok'], result)
+        self.assertIn('Watermark image changed', result['error'])
+        self.assertFalse(self.output.exists())
+
+    def test_unsafe_stage_replacement_during_sync_reports_one_failed_output(self):
+        approved = self.approved()
+        sync = os.fsync
+
+        def replace_stage(fd):
+            stage = Path(os.readlink(f'/proc/self/fd/{fd}'))
+            if stage.name == 'output.png':
+                stage.unlink()
+                stage.symlink_to(self.source)
+            return sync(fd)
+
+        with patch.object(os, 'fsync', replace_stage):
+            result = core.execute(self.recipe, [self.source], approved_plan=approved)[0]
+
+        self.assertFalse(result['ok'], result)
+        self.assertIn('Staged output changed', result['error'])
+        self.assertFalse(self.output.exists())
+
     def test_atomic_link_observes_only_a_complete_synced_stage(self):
         approved = self.approved()
         real_link, real_fsync = os.link, os.fsync

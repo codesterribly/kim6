@@ -91,6 +91,14 @@ class CancellationTests(unittest.TestCase):
                 reviewed = kp.build_plan('convert', 'create', [str(a), str(b)], config,
                                          [str(target_a), str(target_b)])
                 plan = kp.convert_approval_plan(reviewed)
+            else:
+                # Use the same classified approval constructor as Resize Review.
+                plan = kp.classified_approval_plan(
+                    'resize', 'create', config,
+                    [(str(a), str(target_a), 'Ready', ''), (str(b), str(target_b), 'Ready', '')],
+                    {entry['source']: entry['identity'] for entry in (entry_a, entry_b)},
+                    {entry['source']: entry['destination'] for entry in (entry_a, entry_b)},
+                )
             expected_request = {
                 'operation': action,
                 'policy': 'create',

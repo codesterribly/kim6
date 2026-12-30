@@ -45,6 +45,10 @@ def _make_convert_plan(sources: list[Path], out_dir: Path, fmt: str = "webp") ->
         "sources": files,
         "config": config,
         "destination": str(out_dir),
+        "reviewed_targets": {
+            preview.logical_absolute(entry["source"]): entry["target"]
+            for entry in approved["entries"]
+        },
     }
     return approved, expected_request
 

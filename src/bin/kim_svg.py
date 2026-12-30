@@ -19,6 +19,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
+import zlib
 
 
 from kim_process import (
@@ -276,6 +277,7 @@ MAX_DATA_BYTES = 8 * 1024 * 1024
 MAX_DATA_PIXELS = 12_000_000
 MAX_STYLE = 256 * 1024
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+PNG_CHUNKS = {b'IHDR', b'IDAT', b'IEND', b'sRGB', b'gAMA', b'cHRM', b'pHYs'}
 LOCAL = re.compile(r'#[A-Za-z_][A-Za-z0-9_.:-]{0,127}')
 FAST_URL = re.compile(r'url\((#[A-Za-z_][A-Za-z0-9_.:-]{0,127})\)')
 
@@ -779,17 +781,9 @@ def _assert_source(path, fd, stamp):
         raise ValueError('Source changed during image processing')
 
 
-import zlib
-
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QImage, QImageReader
-
-
-PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
-PNG_CHUNKS = {b'IHDR', b'IDAT', b'IEND', b'sRGB', b'gAMA', b'cHRM', b'pHYs'}
-
-
 def decoded_image(data, coder, index=0):
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QImage, QImageReader
     source = QBuffer()
     source.setData(QByteArray(data))
     source.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -840,6 +834,8 @@ def png_image(data, width, height, *, opaque=False):
 
 
 def encode_png(image):
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QImage
     output = QBuffer()
     output.open(QIODevice.OpenModeFlag.WriteOnly)
     image = image.convertToFormat(QImage.Format.Format_RGBA8888)

@@ -1038,7 +1038,7 @@ class InventoryAdmissionWorker(AcknowledgedBatchWorker):
 
         try:
             for input_path in self.paths:
-                if self.isInterruptionRequested():
+                if self.is_cancelled():
                     return
 
                 if (
@@ -1057,7 +1057,7 @@ class InventoryAdmissionWorker(AcknowledgedBatchWorker):
                     # logical duplicates never enter the selection again.
                     known_keys = set()
                     for existing in self.existing_paths:
-                        if self.isInterruptionRequested():
+                        if self.is_cancelled():
                             return
                         try:
                             known_keys.add(source_key(existing))
@@ -1098,7 +1098,7 @@ class InventoryAdmissionWorker(AcknowledgedBatchWorker):
                 self.emit_batch(batch)
 
         except Exception as exc:
-            if not self.isInterruptionRequested():
+            if not self.is_cancelled():
                 self.failed.emit(str(exc))
 
 

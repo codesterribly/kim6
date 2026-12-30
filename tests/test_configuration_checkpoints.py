@@ -52,7 +52,8 @@ class SimplifiedConfigurationCheckpointsTests(unittest.TestCase):
     def test_retention_key_and_automatic_cleanup_removed(self):
         self.assertNotIn("KIM_CHECKPOINT_RETENTION", sd.DEFAULTS)
         self.assertIsNone(sf.validated_setting("KIM_CHECKPOINT_RETENTION", "20"))
-        self.assertNotIn("KIM_CHECKPOINT_RETENTION", kim_cli._CONFIG_SCHEMA)
+        _defaults, schema = kim_cli._config_schema()
+        self.assertNotIn("KIM_CHECKPOINT_RETENTION", schema)
         self.assertFalse(hasattr(sd.ConfigurationCheckpoints, "prune_automatic"))
         self.assertFalse(hasattr(sd, "CHECKPOINT_AUTOMATIC_RETENTION"))
         self.assertFalse(hasattr(sd, "checkpoint_kind_label"))

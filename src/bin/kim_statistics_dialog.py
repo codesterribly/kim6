@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QMenu, QToolButton,
     QLineEdit,
 )
+from kim_destination import physical_target_key
 from kim_dialog_buttons import style_button_box, style_button
 from kim_review_ui import restore_review_geometry, restore_splitter
 
@@ -1988,6 +1989,12 @@ class StatisticsWindow(QMainWindow):
             )
             return
 
+        try:
+            approved_target = physical_target_key(target)
+        except OSError as exc:
+            QMessageBox.warning(self, "Export report", str(exc))
+            return
+
         answer = QMessageBox.question(
             self,
             "Export report",
@@ -2011,7 +2018,7 @@ class StatisticsWindow(QMainWindow):
             document = report_document(
                 statistics, geography, chronology, gpx, excluded
             )
-            return write_statistics_report(target, document)
+            return write_statistics_report(target, document, approved_target=approved_target)
 
         self.start_analysis(export, self.report_saved)
 

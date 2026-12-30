@@ -1457,8 +1457,14 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         style_button_box(buttons)
         buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(tab.restore_defaults)
 
+        baseline = tab.snapshot()
+
         def save_settings():
-            self.metadata_preferences.save(priority=tab.snapshot()[0])
+            try:
+                self.metadata_preferences.save(priority=tab.snapshot()[0], expected=baseline)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(dialog, tr("Cannot save metadata preferences"), str(error))
+                return
             dialog.accept()
 
         buttons.accepted.connect(save_settings)
@@ -1658,7 +1664,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             return
         previous = list(self.overview_preferences.display_fields)
         priority = self.metadata_preferences.priority
-        self.metadata_preferences.settings.sync()
         self.metadata_preferences.reload()
         self.overview_preferences.reload()
         self._refresh_display_profiles()
@@ -3495,7 +3500,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             self._update_pin_button()
             self.table.viewport().update()
             self.grouped_tree.viewport().update()
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             QMessageBox.warning(self, tr('Cannot change overview fields'), str(exc))
 
     def _update_pin_button(self):

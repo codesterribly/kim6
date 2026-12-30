@@ -1708,7 +1708,10 @@ launcher authorization inventory consumed by desktop menu
 rendering, installation and acceptance tooling.
 
 kim_all retains runtime initialization, supported command-line
-routing, installed resource launchers and help.
+routing, installed resource launchers and help. The menu renderer
+generates and checks the Bash Python-launcher routes from
+kim_cli._ACTION_SPECS. Desktop template rendering enforces that
+inventory. Dispatch uses the generated Bash cases directly.
 
 It does not own image processing, metadata processing,
 progress dialogs, publication monitoring or per-image
@@ -3471,7 +3474,9 @@ introduced by Image Statistics.
 ### Publication boundaries
 
 Geographic export supports KML, KMZ, GPX and GeoJSON using existing
-private staging and atomic no-replace publication primitives.
+private staging and atomic no-replace publication primitives. The
+review binds a canonical output and the export checks the saved
+observations again after synchronizing the stage.
 
 Journey reports and Photo Story reuse the existing StoryDocument,
 protected derivative preparation, StoryReviewDialog and verified
@@ -3907,6 +3912,13 @@ discloses these limitations before publication.
 - **Headless planning validation**: `src/bin/kim_plan_validation.py` owns reviewed-plan guards, validation types, and shared classification checks without importing Qt or preview modules, allowing `kim_metadata_execution.py`, `kim_date_execution.py`, and `kim_compress_core.py` to remain headless and registered in `tools/install_inventory.sh`.
 - **Shared identity-bound source observations**: `src/bin/kim_image_encoding.py` caches identity-bound header observations with exact no-newline multiframe record delimiters while keeping forced `full_decode=True`, diagnostics, operand, warning-policy, and environment bypasses intact.
 - **Original and derived-thumbnail cache ownership**: `src/bin/kim_image_cache.py` keys derived thumbnails by logical path, five-field source identity, and requested width/height inside a single shared byte budget, evicting derived thumbnails before decoded originals while keeping original eviction telemetry distinct.
+- **Model-backed Resize Settings inventory**: Resize uses a fixed
+  source-order model, with per-row header updates and a geometry
+  snapshot from the planning worker. It shares bounded thumbnail
+  presentation and scheduling with Compression. The model is
+  presentation-only. Progress repaints coalesce within the event loop
+  while row observations update immediately. Resize Review Changes still builds and approves
+  the independent publication plan.
 - **Model-backed Compression Settings inventory**: `src/bin/kim_action_dialog.py` and `src/bin/kim_preview.py` back the Compression Settings inventory with Qt model roles, native row hiding and sorting, preserved hidden selections, and stale worker-delivery rejection.
 - **Bounded acknowledged worker delivery**: `AcknowledgedBatchWorker` in `src/bin/kim_review_ui.py` delivers ordered batches capped at 16 items with at most one outstanding batch awaiting `acknowledge_batch()` and cancellation checks during wait intervals; `ImageSourceInspector` in `src/bin/kim_create_dialog.py` owns thread cancellation, `finished`, `wait`, and destruction.
 - **Execution tracing milestones and dialog lifetime**: `src/bin/kim_trace.py` and `src/bin/kim_trace_qt.py` record `gui.first_review_actionable` (via `set_review_actionable` / `QEvent.Type.EnabledChange`), `gui.first_preview_ready`, and `QMainWindow` lifetime (flushed on `aboutToQuit`). Point milestones are excluded from work-phase duration totals; `review_timing` separates elapsed time to actionable review from active preparation and dialog dwell; early startup-only failure reports remain preserved.
@@ -3935,21 +3947,53 @@ operations where qualified observations establish that they are
 unnecessary. Independent decoding and output verification remain
 mandatory.
 
-Image Health caches compatible presentation and sorting values and
-prepares filter predicates outside repeated per-cell evaluation.
-Inventory updates must preserve accurate eligibility, status and
-source identity.
+Samsung descriptive SEF transformation plans derive preservation
+classification from their actual disclosure warnings. Full-frame
+re-encoding retains its explicit warning and independent validation.
+
+### Planning and preview boundaries
+
+Metadata execution planning reuses the shared TargetIdentity type.
+Source advisories reuse the protected source-token contract, including
+its hard-link eligibility check.
+
+Preview planning remains in kim_preview.py. Qt preview widgets,
+review presentation and preview worker classes live in
+kim_preview_ui.py, initialized lazily through the existing preview
+entry point. Both modules can be imported without loading Qt.
+
+SVG qualification and Icon Generator planning defer Qt imports
+until rendering requires them. Compatible source observation
+projections reuse previously qualified stronger header observations;
+weaker inspections do not populate the stronger observation cache.
+
+### Image Health and shared inventory workers
+
+Image Health classification and eligibility live in the headless
+`kim_health_policy.py`. The inventory model and proxy in
+`kim_health_model.py` cache presentation values and prepare filter
+predicates outside per-cell evaluation. `kim_health_scan.py` owns scan
+cancellation, protected observations and the bounded result queue.
+The dialog consumes that queue and owns presentation, recheck, exports
+and correction review. Inventory updates preserve eligibility, status
+and source identity. Scan workers and metadata-profile checks use
+the same six-field identity representation expected by Image Health
+row stamps. Path-based identity functions and incompatible stat
+representations must not be substituted.
 
 Acknowledged batch delivery supports explicit cancellation and wakes
 workers waiting for batch acknowledgement. Destination review
 lifecycle handling invalidates failed replanning state and disconnects
-closed consumers.
+closed consumers. Crop keeps Apply disabled after destination validation
+fails and requires successful revalidation before restoring approval.
 
 ### Reviewed publication
 
-Conversion execution independently binds reviewed output targets
-rather than relying solely on a digest carried by the execution plan.
-Changed filenames and destinations require renewed review.
+Resize, Compression and Conversion execution independently bind
+reviewed source-to-output targets, in addition to validating the
+approved target and preservation digests. Changed filenames and
+destinations require renewed review. Review presentation is not
+execution authority.
 
 Shared reviewed derivative publication performs final revalidation
 after blocking staging synchronization and before atomic publication.
@@ -3969,11 +4013,17 @@ updates preserve unrelated stored values. Runtime schema checks and
 headless locale fallback are shared through the existing settings
 services.
 
-Additional metadata snapshot checking reduces stale-write exposure
-but does not establish an atomic checked-write transaction across
-Settings, Metadata Browser and Metadata Editor. Shared metadata
-preference transactions and CLI effective-configuration consistency
-remain outstanding.
+The CLI derives reported defaults and validation from the headless
+settings service and rejects unsupported or ambiguous saved schemas.
+Settings, Metadata Browser and Metadata Editor use the same locked
+field-level write transaction for shared metadata preferences,
+including Overview. A private QSettings file contains staged edits
+until publication so a failed synchronization cannot queue live
+updates. General and metadata writes remain separate commit points.
+Checkpoint capture coordinates compatible writers, and Settings
+reports a partial save when only one store publishes. The Privacy field
+catalog, filter and picker live in `kim_settings_privacy.py`. The
+Settings dialog owns unsaved drafts, validation and saving.
 
 ### Acceptance qualification
 
@@ -3983,6 +4033,13 @@ Rotate Apply and Cancel checks exercise reviewed execution and
 publication outcomes.
 
 Automated qualification does not replace native Dolphin acceptance.
-Remaining interactive publication coverage, historical publication
-test maintenance and direct publication caller qualification are
-tracked in the development backlog.
+Remaining interactive publication coverage and historical test
+maintenance are tracked in the development backlog. Native acceptance
+covers the current Resize, Compression, Conversion, Crop, Rotation,
+Image Health, Settings and Icon Generator changes. The Image Health
+regression suite also exercises complete real-image scanning and
+model population, rather than relying solely on isolated helper tests. Recipe, PDF Pages and Extract, geographic
+exports, Statistics, and paired Live Photo all revalidate their
+applicable approval checks after stage and destination synchronization
+at the completed-file publisher. Live Photo publishes each resource
+separately and reports any retained first result.

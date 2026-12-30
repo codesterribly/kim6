@@ -19,9 +19,6 @@ import stat
 import tempfile
 import zipfile
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
-
 from kim_image_encoding import (
     FormatRegistry, canonical_file_type, find_srgb_profile,
     inspect_still_image_header, magick_input,
@@ -113,6 +110,7 @@ class Plan:
     warnings: tuple[str, ...]
     blocked: tuple[str, ...]
     capabilities: tuple[str, ...]
+    logical_destination: Path | None = None
 
     @property
     def inventory(self):
@@ -447,6 +445,12 @@ def _destination(source, destination, publication):
     return parent / absolute.name
 
 
+def _logical_destination(source, destination, publication):
+    suffix = '.zip' if publication == 'zip' else ''
+    raw = Path(destination) if destination is not None else source.with_name(source.stem + '_icons' + suffix)
+    return raw.absolute()
+
+
 def _runtime(source, outputs, settings):
     kinds = {output.kind for output in outputs}
     needed = {'Qt PNG', 'atomic no-replace publication'}
@@ -469,6 +473,7 @@ def _runtime(source, outputs, settings):
         needed.add('Qt ICO')
     if 'icns' in kinds:
         needed.add('Qt ICNS')
+    from PySide6.QtGui import QImageReader
     available = {bytes(fmt).decode('ascii', 'replace').upper()
                  for fmt in QImageReader.supportedImageFormats()}
     for requirement in ('PNG', 'ICO', 'ICNS'):
@@ -538,6 +543,7 @@ def plan(source, settings=Settings(), destination=None, *, publication='folder',
     outputs = _outputs(settings)
     path = _source_path(source)
     target = _destination(path, destination, publication)
+    logical = _logical_destination(path, destination, publication)
     binding = directory_binding(target.parent)
     if None in binding:
         raise ValueError('The destination parent must already exist')
@@ -556,7 +562,11 @@ def plan(source, settings=Settings(), destination=None, *, publication='folder',
             behavior = 'These sizes require raster enlargement: ' if settings.allow_enlarge else (
                 'Enlargement is disabled and these canvases may have extra background: ')
             warnings.append(behavior + ', '.join(sorted(sizes)))
-    return Plan(source, settings, target, publication, binding, outputs, tuple(warnings), blocked, capabilities)
+    return Plan(
+        source, settings, target, publication, binding, outputs,
+        tuple(warnings), blocked, capabilities,
+        logical_destination=logical,
+    )
 
 
 def svg_export_reason(source, settings):
@@ -634,8 +644,8 @@ def _prepare_raster(source, fd, path):
 
 def _native_icon_raster(source, fd, *, edge=None):
     """Decode ordinary icon artwork without a photographic pipeline."""
-    from PySide6.QtCore import QByteArray, QFile, QIODevice, QSize
-    from PySide6.QtGui import QColorSpace, QImageReader
+    from PySide6.QtCore import QByteArray, QFile, QIODevice, QSize, Qt
+    from PySide6.QtGui import QColorSpace, QImage, QImageReader
 
     if source.kind not in ('jpeg', 'png', 'webp', 'bmp'):
         return None
@@ -725,6 +735,8 @@ def _prepare_icon_asset(source, fd, settings, fallback_path):
 
 
 def _render(source, asset, settings, render):
+    from PySide6.QtCore import QRect, QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
     (left, top, w, h), (px, py, sw, sh) = _placement(source, render, settings.allow_enlarge)
 
     x, y = px - left, py - top
@@ -817,6 +829,7 @@ def _render_vectors(source, renders, *, received=None):
         if received is not None:
             received(r, data)
 
+    from PySide6.QtGui import QColor
     jobs = []
     for r in unique:
         bounds, placement = _placement(source, r, True)
@@ -1077,6 +1090,8 @@ def preview_source(reviewed, edge=512):
 
             # Compose into a fresh canvas rather than retaining
             # source text or photographic metadata.
+            from PySide6.QtCore import QRectF, Qt
+            from PySide6.QtGui import QImage, QPainter
             canvas = QImage(
                 width, height,
                 QImage.Format.Format_ARGB32_Premultiplied,

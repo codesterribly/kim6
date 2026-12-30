@@ -1774,7 +1774,7 @@ def preview(recipe, sources, chosen=None, start_index=1,
     return rows
 
 
-def publish(stage, directory_fd, name):
+def publish(stage, directory_fd, name, *, revalidate=None):
     """Publish a completed Recipe output without replacing a target."""
     from kim_process import publish_completed_file
 
@@ -1785,6 +1785,7 @@ def publish(stage, directory_fd, name):
         directory_fd,
         name,
         error_type=RecipeError,
+        revalidate=revalidate,
     )
 
 
@@ -2080,22 +2081,34 @@ def execute(recipe, sources, chosen=None, progress=None, start_index=1,
                             raise RecipeError('Missing or invalid staged output')
                         media_handler.verify(output, state)
 
-                        current_directory = destination_for(
-                            recipe, source_path, chosen, state=state
-                        )
-                        if current_directory != directory:
-                            raise RecipeError(
-                                'Approved destination changed during execution; review again'
+                        def revalidate():
+                            current_directory = destination_for(
+                                recipe, source_path, chosen, state=state
                             )
+                            if current_directory != directory:
+                                raise RecipeError(
+                                    'Approved destination changed during execution; review again'
+                                )
+                            current = source_path.lstat()
+                            if (
+                                not stat.S_ISREG(current.st_mode)
+                                or current.st_nlink != 1
+                                or source_token(current) != item.identity
+                            ):
+                                raise RecipeError('Source changed during execution; review again')
+                            if state.get('overlays'):
+                                from kim_image_ops import reference_identity
+
+                                for overlay in state['overlays']:
+                                    if overlay['identity'] is not None:
+                                        logo = overlay['step']['logo']
+                                        if reference_identity(logo) != overlay['identity']:
+                                            raise RecipeError('Watermark image changed since planning: ' + logo)
+                            verify_directory_binding(directory, binding)
 
                         with publication_lock:
-                            verify_directory_binding(directory, binding)
-                            current = os.stat(source_path, follow_symlinks=False)
-                            if not stat.S_ISREG(current.st_mode) or source_token(current) != item.identity:
-                                raise RecipeError('Source changed during execution; review again')
                             job_stage('Writing / publishing output')
-                            checkpoint()
-                            publish(output, fd, Path(item.output).name)
+                            publish(output, fd, Path(item.output).name, revalidate=revalidate)
                             # Publication has succeeded. A later durability or cleanup
                             # failure is an advisory, never a false unpublished result.
                             result = {'source': str(source), 'output': item.output, 'ok': True,

@@ -738,6 +738,7 @@ class DestinationReviewLifecycle:
     Planning and approval remain with the consuming action.
     Callbacks return False on synchronous planning failure.
     None also supports asynchronous planning owned by the action.
+    Set debounce_ms=None when the consumer submits on editingFinished.
     """
 
     def __init__(
@@ -761,10 +762,12 @@ class DestinationReviewLifecycle:
         self.dirty = False
         self.closed = False
         self._last_failed = False
+        self.debounce = debounce_ms is not None
 
         self.timer = QTimer(parent)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(debounce_ms)
+        if self.debounce:
+            self.timer.setInterval(debounce_ms)
         self.timer.timeout.connect(self.submit)
 
         controls.edited.connect(self.edited)
@@ -789,7 +792,8 @@ class DestinationReviewLifecycle:
 
         self.dirty = True
         self.invalidate()
-        self.timer.start()
+        if self.debounce:
+            self.timer.start()
 
     def submit(self, *_):
         self.timer.stop()

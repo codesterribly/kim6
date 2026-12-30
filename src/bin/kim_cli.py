@@ -18,7 +18,17 @@ from kim_diagnostics import (
     inspect_manifest_files,
     read_manifest,
 )
-from kim_settings_file import PROCESSING_DEFAULTS, config_path, read_settings
+from kim_settings_file import (
+    PROCESSING_DEFAULTS,
+    SETTINGS_SCHEMA_KEY,
+    SETTINGS_SCHEMA_VERSION,
+    config_path,
+    default_settings,
+    output_policy_from_values,
+    read_settings,
+    settings_schema,
+    validated_setting,
+)
 
 
 SCHEMA_VERSION = 1
@@ -84,31 +94,46 @@ _ACTION_SPECS: tuple[tuple, ...] = (
 )
 
 # Authoritative schema metadata for CLI-09 config reporting.
-_CONFIG_SCHEMA: dict[str, tuple[str, str, str]] = {
-    "KIM_POLICY": ("create", "enum", "Default output policy: create or overwrite."),
-    "KIM_POLICY_LOCKED": ("no", "bool", "Prevent output policy overrides."),
-    "KIM_DESTINATION_MODE": ("source", "enum", "Default derivative destination mode ('source' or 'preferred')."),
-    "KIM_DESTINATION_FOLDER": ("", "path", "Preferred default output directory when mode is 'preferred'."),
-    "KIM_DESTINATION_SUBFOLDER_MODE": ("none", "enum", "Optional output subfolder mode."),
-    "KIM_DESTINATION_SUBFOLDER_NAME": ("", "string", "Optional output subfolder name."),
-    "KIM_FILENAME_COLLISION_POLICY": ("number", "enum", "Collision handling policy ('number', 'skip', or 'block')."),
-    "KIM_NAME_AFFIX_POSITION": ("suffix", "enum", "Derivative filename affix position ('prefix' or 'suffix')."),
-    "KIM_COPYRIGHT_CREATOR": ("", "string", "Default creator/artist for copyright action."),
-    "KIM_COPYRIGHT_NOTICE": ("", "string", "Default copyright notice template (supports {YEAR})."),
-    "KIM_COPYRIGHT_USAGE_RIGHTS": ("", "string", "Default usage-rights statement."),
-    "KIM_LOCATION_UNITS": ("metric", "enum", "Display units for location tools."),
-    "KIM_LOCATION_ONLINE_MAPS": ("no", "bool", "Whether online map tile fetching is enabled."),
-    "KIM_COMPLETION_NOTIFY": ("no", "bool", "Show desktop notification on batch completion."),
-    "KIM_COMPLETION_OPEN_OUTPUT": ("no", "bool", "Open output location after batch completion."),
-    "KIM_COMPLETION_SOUND": ("no", "bool", "Play completion sound."),
-    "KIM_WEB_COLOR_MODE": ("srgb", "enum", "Color mode for Web Export."),
-    "KIM_WEB_QUALITY_JPEG": ("", "int", "Web Export JPEG quality preset."),
-    "KIM_WEB_QUALITY_WEBP": ("", "int", "Web Export WebP quality preset."),
-    "KIM_WEB_QUALITY_AVIF": ("", "int", "Web Export AVIF quality preset."),
-    "KIM_SETTINGS_SCHEMA": ("", "int", "Persisted Settings schema version."),
+# Built lazily so lightweight CLI commands (--version, actions, doctor) do not
+# import kim_destination / kim_metadata_profiles at module load time.
+_PROCESSING_TYPES: dict[str, str] = {
+    "KIM_PROCESSING_JPEG_SCAN": "enum",
+    "KIM_PROCESSING_JPEG_OPTIMIZE": "bool",
+    "KIM_PROCESSING_JP2_MODE": "enum",
+    "KIM_PROCESSING_JP2_QUALITY": "int",
+    "KIM_PROCESSING_RESIZE_FILTER": "enum",
+    "KIM_PROCESSING_BACKGROUND": "color",
 }
-for _k, _v in PROCESSING_DEFAULTS.items():
-    _CONFIG_SCHEMA.setdefault(_k, (_v, "string", "Shared processing preference."))
+
+
+def _config_schema() -> tuple[dict[str, str], dict[str, tuple[str, str, str]]]:
+    runtime_defaults = default_settings()
+    schema: dict[str, tuple[str, str, str]] = {
+        "KIM_POLICY": (runtime_defaults["KIM_POLICY"], "enum", "Default output policy: create or overwrite."),
+        "KIM_POLICY_LOCKED": (runtime_defaults["KIM_POLICY_LOCKED"], "bool", "Prevent output policy overrides."),
+        "KIM_DESTINATION_MODE": (runtime_defaults["KIM_DESTINATION_MODE"], "enum", "Default derivative destination mode ('source' or 'preferred')."),
+        "KIM_DESTINATION_FOLDER": (runtime_defaults["KIM_DESTINATION_FOLDER"], "path", "Preferred default output directory when mode is 'preferred'."),
+        "KIM_DESTINATION_SUBFOLDER_MODE": (runtime_defaults["KIM_DESTINATION_SUBFOLDER_MODE"], "enum", "Optional output subfolder mode."),
+        "KIM_DESTINATION_SUBFOLDER_NAME": (runtime_defaults["KIM_DESTINATION_SUBFOLDER_NAME"], "string", "Optional output subfolder name."),
+        "KIM_FILENAME_COLLISION_POLICY": (runtime_defaults["KIM_FILENAME_COLLISION_POLICY"], "enum", "Collision handling policy ('number', 'skip', or 'block')."),
+        "KIM_NAME_AFFIX_POSITION": (runtime_defaults["KIM_NAME_AFFIX_POSITION"], "enum", "Derivative filename affix position ('prefix' or 'suffix')."),
+        "KIM_COPYRIGHT_CREATOR": ("", "string", "Default creator/artist for copyright action."),
+        "KIM_COPYRIGHT_NOTICE": ("", "string", "Default copyright notice template (supports {YEAR})."),
+        "KIM_COPYRIGHT_USAGE_RIGHTS": ("", "string", "Default usage-rights statement."),
+        "KIM_LOCATION_UNITS": (runtime_defaults["KIM_LOCATION_UNITS"], "enum", "Display units for location tools."),
+        "KIM_LOCATION_ONLINE_MAPS": (runtime_defaults["KIM_LOCATION_ONLINE_MAPS"], "bool", "Whether online map tile fetching is enabled."),
+        "KIM_COMPLETION_NOTIFY": (runtime_defaults["KIM_COMPLETION_NOTIFY"], "enum", "Show desktop notification on batch completion ('always', 'inactive', or 'never')."),
+        "KIM_COMPLETION_OPEN_OUTPUT": (runtime_defaults["KIM_COMPLETION_OPEN_OUTPUT"], "bool", "Open output location after batch completion."),
+        "KIM_COMPLETION_SOUND": (runtime_defaults["KIM_COMPLETION_SOUND"], "bool", "Play completion sound."),
+        "KIM_WEB_COLOR_MODE": ("srgb", "enum", "Color mode for Web Export."),
+        "KIM_WEB_QUALITY_JPEG": (runtime_defaults["KIM_WEB_QUALITY_JPEG"], "int", "Web Export JPEG quality preset (1-100)."),
+        "KIM_WEB_QUALITY_WEBP": (runtime_defaults["KIM_WEB_QUALITY_WEBP"], "int", "Web Export WebP quality preset (1-100)."),
+        "KIM_WEB_QUALITY_AVIF": (runtime_defaults["KIM_WEB_QUALITY_AVIF"], "int", "Web Export AVIF quality preset (1-100)."),
+        SETTINGS_SCHEMA_KEY: (SETTINGS_SCHEMA_VERSION, "int", "Persisted Settings schema version."),
+    }
+    for key, value in PROCESSING_DEFAULTS.items():
+        schema.setdefault(key, (value, _PROCESSING_TYPES.get(key, "string"), "Shared processing preference."))
+    return runtime_defaults, schema
 
 
 def _runtime_root() -> Path:
@@ -286,13 +311,22 @@ def build_doctor_report() -> tuple[dict, int]:
 def _read_persisted_settings() -> tuple[dict[str, str], str | None]:
     path = _settings_path()
     try:
-        return dict(read_settings(path)), None
+        entries = read_settings(path)
+        settings_schema(entries)
+        return dict(entries), None
     except (OSError, UnicodeError, ValueError) as exc:
         return {}, str(exc)
 
 
-def _effective_config_entry(key: str, persisted: dict[str, str]) -> dict:
-    default, kind, description = _CONFIG_SCHEMA[key]
+def _effective_config_entry(
+    key: str,
+    persisted: dict[str, str],
+    runtime_defaults: dict[str, str] | None = None,
+    schema: dict[str, tuple[str, str, str]] | None = None,
+) -> dict:
+    if runtime_defaults is None or schema is None:
+        runtime_defaults, schema = _config_schema()
+    default, kind, description = schema[key]
     in_settings = key in persisted
     in_env = key in os.environ
     sensitive = _is_sensitive_key(key)
@@ -307,28 +341,38 @@ def _effective_config_entry(key: str, persisted: dict[str, str]) -> dict:
         source = "default"
         raw_value = default
 
-    if key in ("KIM_POLICY", "KIM_POLICY_LOCKED"):
-        from kim_settings_file import output_policy_from_values
-
+    if key == "KIM_POLICY":
         policy, locked = output_policy_from_values(persisted)
-        if key == "KIM_POLICY":
-            raw_value = policy
-            if locked:
-                source = "settings" if in_settings else "default"
-        else:
-            raw_value = "yes" if locked else "no"
+        if locked:
             source = "settings" if in_settings else "default"
-
-    valid = True
-    if kind == "bool" and raw_value not in ("", "yes", "no", "true", "false", "1", "0"):
-        valid = False
-    elif kind == "int" and raw_value != "":
-        try:
-            int(raw_value)
-        except ValueError:
+            raw_value = persisted.get(key, default)
+        valid = validated_setting(key, raw_value) is not None
+        effective_value = policy
+    elif key == "KIM_POLICY_LOCKED":
+        source = "settings" if in_settings else "default"
+        raw_value = persisted.get(key, default)
+        valid = validated_setting(key, raw_value) is not None
+        _, locked = output_policy_from_values(persisted)
+        effective_value = "yes" if locked else "no"
+    elif key == SETTINGS_SCHEMA_KEY:
+        valid = raw_value == SETTINGS_SCHEMA_VERSION
+        effective_value = raw_value
+    elif key in runtime_defaults:
+        normalized = validated_setting(key, raw_value)
+        valid = normalized is not None
+        effective_value = normalized if normalized is not None else raw_value
+    else:
+        valid = True
+        if kind == "bool" and raw_value not in ("", "yes", "no"):
             valid = False
+        elif kind == "int" and raw_value != "":
+            try:
+                int(raw_value)
+            except ValueError:
+                valid = False
+        effective_value = raw_value
 
-    display_value = "<redacted>" if (sensitive and raw_value) else raw_value
+    display_value = "<redacted>" if (sensitive and effective_value) else effective_value
     return {
         "key": key,
         "value": display_value,
@@ -348,9 +392,10 @@ def build_config_report(args: list[str]) -> tuple[dict, int]:
     sub = args[0] if args else "show"
 
     if sub == "show":
+        runtime_defaults, schema = _config_schema()
         entries = [
-            _effective_config_entry(key, persisted)
-            for key in sorted(_CONFIG_SCHEMA)
+            _effective_config_entry(key, persisted, runtime_defaults, schema)
+            for key in sorted(schema)
         ]
         payload = {
             "schema_version": SCHEMA_VERSION,

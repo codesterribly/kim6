@@ -31,89 +31,49 @@ does not authorize implementation, commits or pushes.
 
 - **Performance**: Investigate new measured cross-stage redundancies only.
   Preserve necessary source and output verification.
-- **PY-BATCH-01**: Expand concurrency only for independently safe
-  representations with measured benefit.
-- **KDE-001**: Investigate large-selection invocation latency if it
-  remains reproducible.
+- **KDE-001**: Measure native Dolphin menu construction, KIO argument
+  expansion and Wayland first paint for disposable large selections.
+  Keep dispatch and inspection timings separate.
 
 ### Outstanding regression maintenance
 
-- Repair the historical Album two-by-two landscape layout test and
-  Print preset interactive test timeout. Qualify remaining publication
-  tests using bounded, exception-safe dialog drivers.
-- Extend interactive acceptance automation beyond Rotate Apply/Cancel
-  to remaining derivative and Creation workflows, including destination
-  recovery, source changes and late collisions.
-
-### Measured performance investigation candidates
-
-- Rotation: investigate six full-decode observations for three
-  JPEG sources. Preserve independent full source/output verification
-  and lossless-transform safety; avoid competing EXIF parsers.
+- Repair the historical Album two-by-two landscape layout and
+  Print preset interactive test timeouts.
+- Diagnose the remaining historical Recipe runner and legacy
+  Resize test-driver failures, and PAM conversion cancellation
+  regression in the test suite.
+- Extend bounded interactive acceptance automation beyond Rotate
+  Apply/Cancel and Image Health scanning to remaining derivative
+  and Creation workflows.
+- Complete native execution tracing qualification across
+  representative workflows.
 
 ## 3. Shared architecture and infrastructure
 
-### REVIEW-01 / ARCH-08: Shared review lifecycle
-- Consolidate remaining demonstrated destination and review duplication.
-
-- Share warning grouping, incremental eligibility counts and navigation.
-- Preserve specialized previews, validation and exact approved publication.
-
-### PLAN-01 / ARCH-07 / ARCH-05D: Planning contracts
-- Clarify existing plan, entry, identity and validation contracts.
-- Add precise types where useful without changing runtime behavior.
-- Remove GUI dependencies from foundational helpers where justified.
-- Qualify independent exact approved-target binding across remaining
-  derivative consumers.
-- Audit direct completed-file publication callers, particularly Recipe,
-  for final source and destination revalidation before publication.
-
-### ACTION-01: Action definitions
-- Reconcile remaining CLI and desktop action inventories where
-  duplicated definitions can diverge.
-- Preserve desktop IDs, ordering, icons, translations and dispatch arguments.
+### REVIEW-01: Shared review lifecycle
+- Consolidate remaining demonstrated review duplication, including
+  warning grouping, incremental eligibility counts and navigation.
+- Preserve specialized previews, operation-specific validation
+  and exact approved publication.
 
 ### ARCH-05A / ARCH-09: Configuration ownership
-- Reconcile remaining QSettings ownership and multi-store checkpoint
-  orchestration with the shared headless configuration services.
-- Implement shared checked metadata preference writes with field-level
-  deltas and coordinated conflict detection across Settings, Browser
-  and Editor, including Overview preferences.
-- Reconcile CLI effective configuration reporting with actual runtime
-  defaults, schema validation and environment precedence.
-- Reconcile execution tracing coverage in Reset All and selective
-  configuration backup/restore after approval of the product policy.
-- Preserve defaults, validation, locking, atomic writes, unknown keys,
-  environment overrides, backup/restore and concurrent-change detection.
+- Reconcile remaining multi-store checkpoint orchestration.
+- Decide execution tracing inclusion in Reset All and selective
+  configuration backup and restore before implementation.
+- Preserve existing checked-write, locking and conflict detection
+  contracts.
 
-### Directory presentation
+### Remaining module boundaries
+- Assess independent Image Health export and correction-review
+  orchestration where separation demonstrably reduces coupling.
+- Assess Settings checkpoint-controller and page-construction
+  boundaries without duplicating persistence contracts.
 
-- Qualify logical directory alias presentation in Icon Generator.
-  Retain canonical destination binding and publication safety.
-
-### Module boundaries
-- Split oversized modules along established responsibilities where this
-  reduces coupling.
-- Remove superseded implementations. Avoid arbitrary file-size targets.
-
-### Performance and execution candidates
-- **PY-OBS-01**: Eliminate remaining measured cross-stage source
-  inspection duplication beyond qualified header observations. Reuse
-  only compatible identity-bound observations with appropriate scope
-  and invalidation.
-- **PY-CACHE-01**: Extend qualified geometry and preview observation
-  reuse where repeated work remains measurable. Preserve memory bounds,
-  cancellation and independent output verification.
-- **PY-WORKER-01**: Consolidate remaining compatible worker scheduling
-  implementations beyond Creation (`ImageSourceInspector`), including
-  bounded admission, result delivery, cancellation and stale-result
-  rejection.
-- **CREATE-06 / GUI01**: Measure and correct remaining large-inventory
-  responsiveness problems beyond the model-backed Compression Settings
-  inventory. Avoid repeated allocation, full-table rescans and
-  unbounded GUI work.
-
-Use existing execution tracing. Preserve required verification.
+### Remaining native qualification
+- Qualify Icon Generator logical directory aliases in native
+  destination pickers.
+- Investigate additional inventory or processing bottlenecks only
+  where measured evidence establishes a need.
 
 ## 4. UI and accessibility
 

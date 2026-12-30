@@ -118,20 +118,31 @@ def publish_live_photo_pair(
                 verify_live_photo_plan(plan)
                 for destination in (first, second):
                     checkpoint()
-                    if published:
-                        previous = first.observe()
-                        if previous.state != "present" or not previous.destination_bound:
-                            raise ValueError("The first Live Photo output changed before the second link.")
-                        source = first.staged.output.resource
-                        if tuple(identity(source.path)) != source.identity:
-                            raise ValueError("Live Photo source changed before the second link.")
-                        verify_live_photo_output(second.staged.output)
-
                     staged = destination.staged
-                    if tuple(identity(staged.path)) != staged.identity:
-                        raise ValueError("Staged Live Photo resource changed before publication.")
+
+                    def revalidate():
+                        if published:
+                            previous = first.observe()
+                            if previous.state != "present" or not previous.destination_bound:
+                                raise ValueError("The first Live Photo output changed before the second link.")
+                            source = first.staged.output.resource
+                            if tuple(identity(source.path)) != source.identity:
+                                raise ValueError("Live Photo source changed before the second link.")
+                            verify_live_photo_output(staged.output)
+                            required = (staged,)
+                        else:
+                            verify_live_photo_plan(plan)
+                            required = (first.staged, second.staged)
+
+                        for resource in required:
+                            if tuple(identity(resource.path)) != resource.identity:
+                                raise ValueError("Staged Live Photo resource changed before publication.")
+
                     try:
-                        publish_completed_file(staged.path, destination.fd, destination.name)
+                        publish_completed_file(
+                            staged.path, destination.fd, destination.name,
+                            revalidate=revalidate,
+                        )
                     except (Exception, KeyboardInterrupt):
                         # An interruption may arrive just after the link.
                         if destination.observe().state in ("present", "changed"):

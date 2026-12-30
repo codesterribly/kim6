@@ -439,6 +439,7 @@ class Destination(DestinationControls):
             str(Path.home()),
             'KIMng - Choose a destination folder',
             editable=False,
+            preserve_alias=True,
         )
         self.planned = QLineEdit()
         self.planned.setReadOnly(True)
@@ -459,6 +460,11 @@ class Destination(DestinationControls):
             )
             self.output_label.setText(label)
             self.planned.setAccessibleName(label)
-        value = str(plan.destination) if plan else ''
+        display = (
+            plan.logical_destination
+            if plan.logical_destination is not None
+            else plan.destination
+        ) if plan else ''
+        value = str(display)
         self.planned.setText(value)
         self.planned.setToolTip(value)

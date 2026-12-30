@@ -850,7 +850,14 @@ class PreservationClassificationAndBindingTests(unittest.TestCase):
             plan['entries'][0]['preservation_class'] = 'Partial'
 
             approved = preview.convert_approval_plan(plan)
-            req = dict(operation='convert', policy='create', sources=[str(src)], config=copy.deepcopy(config), destination='')
+            req = dict(
+                operation='convert',
+                policy='create',
+                sources=[str(src)],
+                config=copy.deepcopy(config),
+                destination='',
+                reviewed_targets={str(src): str(out)},
+            )
 
             # Baseline passes and ValidatedImageApproval stays immutable post-freeze
             tok = enc.verify_image_approval_against_request(approved, req)

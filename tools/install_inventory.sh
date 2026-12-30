@@ -43,6 +43,9 @@ while IFS='|' read -r source destination mode; do
   runtime_modes+=("$mode")
 done <<'KIMNG_RUNTIME_FILES'
 src/bin/kim_all|bin/kim_all|0755
+src/bin/kim_health_model.py|bin/kim_health_model.py|0644
+src/bin/kim_health_policy.py|bin/kim_health_policy.py|0644
+src/bin/kim_health_scan.py|bin/kim_health_scan.py|0644
 src/bin/kim_image_encoding.py|bin/kim_image_encoding.py|0644
 src/bin/kim_image_encoding.tsv|bin/kim_image_encoding.tsv|0644
 src/bin/kim_image_ops.py|bin/kim_image_ops.py|0644
@@ -60,8 +63,10 @@ src/bin/kim_file_copy.py|bin/kim_file_copy.py|0644
 src/bin/kim_filename_execution.py|bin/kim_filename_execution.py|0644
 src/bin/kim_rename.py|bin/kim_rename.py|0644
 src/bin/kim_preview.py|bin/kim_preview.py|0644
+src/bin/kim_preview_ui.py|bin/kim_preview_ui.py|0644
 src/bin/kim_plan_validation.py|bin/kim_plan_validation.py|0644
 src/bin/kim_filename.py|bin/kim_filename.py|0644
+src/bin/kim_settings_privacy.py|bin/kim_settings_privacy.py|0644
 src/bin/kim_ui.py|bin/kim_ui.py|0644
 src/bin/kim_translation.py|bin/kim_translation.py|0644
 src/bin/kim_date_tools.py|bin/kim_date_tools.py|0644

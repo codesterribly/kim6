@@ -187,6 +187,52 @@ class LivePhotoPublicationTests(unittest.TestCase):
         self.assertFalse(self.movie_target.exists())
         self.assertEqual(list(unrelated.iterdir()), [])
 
+    def test_movie_alias_retarget_during_first_destination_sync_blocks_both_links(self):
+        alias = self.root / "movie-alias"
+        alias.symlink_to(self.movie_dir, target_is_directory=True)
+        unrelated = self.root / "elsewhere"
+        unrelated.mkdir()
+        movie_output = replace(
+            self.plan.outputs[1], target=str(alias / self.movie_target.name),
+        )
+        plan = replace(self.plan, outputs=(self.plan.outputs[0], movie_output))
+        sync = os.fsync
+
+        def retarget(fd):
+            if os.path.samestat(os.fstat(fd), self.still_dir.stat()):
+                alias.unlink()
+                alias.symlink_to(unrelated, target_is_directory=True)
+            return sync(fd)
+
+        with patch.object(os, "fsync", retarget):
+            with self.assertRaisesRegex(ValueError, "Destination changed"):
+                publish_live_photo_pair(plan, publication_authorized=True)
+
+        self.assertEqual(alias.resolve(), unrelated)
+        self.assertFalse(self.still_target.exists())
+        self.assertFalse(self.movie_target.exists())
+        self.assertEqual(list(unrelated.iterdir()), [])
+
+    def test_replaced_movie_source_during_second_destination_sync_leaves_still_only(self):
+        replacement = self.root / "replacement.mov"
+        replacement.write_bytes(b"external replacement")
+        sync = os.fsync
+
+        def replace_on_sync(fd):
+            if self.still_target.exists() and os.path.samestat(os.fstat(fd), self.movie_dir.stat()):
+                replacement.replace(self.movie)
+                self.before = (self.before[0], source_snapshot(self.movie))
+            return sync(fd)
+
+        with patch.object(os, "fsync", replace_on_sync):
+            result = publish_live_photo_pair(self.plan, publication_authorized=True)
+
+        self.assertFalse(replacement.exists())
+        self.assertEqual(result.status, "partial")
+        self.assertIn("Source changed", result.error)
+        self.assertEqual(result.retained, (str(self.still_target),))
+        self.assertFalse(self.movie_target.exists())
+
     def test_late_directory_sync_failure_keeps_both_outputs_with_warning(self):
         fsync = os.fsync
         movie_directory = self.movie_dir.stat()

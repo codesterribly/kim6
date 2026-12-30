@@ -1067,11 +1067,16 @@ def report_document(statistics, geography, chronology, gpx=None, excluded=()):
     }
 
 
-def write_statistics_report(target, document):
-    """Publish a complete HTML or JSON report without replacing any file."""
+def write_statistics_report(target, document, *, approved_target=None):
+    """Publish a completed observation report at the selected create-only target.
+
+    A caller that confirms the destination before calling the writer supplies
+    the approved physical target key. Direct callers bind it on entry.
+    """
     import html
     import json
 
+    from kim_destination import directory_identity, physical_target_key
     from kim_process import (
         private_stage_workspace,
         publish_completed_file,
@@ -1085,6 +1090,11 @@ def write_statistics_report(target, document):
 
     if os.path.lexists(target):
         raise FileExistsError("A file already exists at the selected destination.")
+
+    if approved_target is None:
+        approved_target = physical_target_key(target)
+    elif target.name != approved_target[2]:
+        raise ValueError("Report filename changed after approval.")
 
     def display(value):
         if value is None:
@@ -1116,7 +1126,14 @@ def write_statistics_report(target, document):
         os.O_RDONLY | os.O_DIRECTORY,
     )
 
+    def revalidate():
+        if physical_target_key(target) != approved_target:
+            raise ValueError("Destination directory changed before report publication.")
+
     try:
+        if (*directory_identity(directory_fd), target.name) != approved_target:
+            raise ValueError("Destination directory changed before report publication.")
+
         pinned = Path(f"/proc/{os.getpid()}/fd/{directory_fd}")
 
         with private_stage_workspace(pinned) as workspace:
@@ -1273,6 +1290,7 @@ GPX distances are estimates between recorded track points.</p>
                 stage,
                 directory_fd,
                 target.name,
+                revalidate=revalidate,
             )
 
     finally:

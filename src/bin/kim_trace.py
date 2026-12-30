@@ -115,6 +115,7 @@ _APPLICATIONS = frozenset({
     'kim_photo_story_preview',
     'kim_png_metadata',
     'kim_preview',
+    'kim_preview_ui',
     'kim_process',
     'kim_psd_source',
     'kim_recipe_author_ui',
