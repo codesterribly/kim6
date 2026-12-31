@@ -33,19 +33,28 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-- Qualify remaining legacy interactive publication drivers with bounded
-  cancellation and teardown.
-- Extend bounded interactive acceptance beyond the covered core paths,
+- Resolve remaining Affix, Rename and derived policy-context regression
+  failures. Qualify their interactive drivers with bounded cancellation
+  and teardown.
+- Verify remaining historical fault-injection hooks against the current
+  Python execution boundaries and assert that the intended faults occur.
+- Complete automated assertions of displayed interactive date-preview
+  values.
+- Extend bounded interactive acceptance where coverage remains incomplete,
   including destination recovery, source changes and late collisions.
 
 ## 3. UI and accessibility
 
 - Shared review: Qualify remaining status presentation, warning
-  accessibility, keyboard navigation and responsive geometry gaps.
+  accessibility and keyboard navigation gaps.
+- Resolve outstanding Metadata Review responsive-layout assertions and
+  the intermittent completion-dialog geometry assertion using measured
+  layout contracts.
 - Accessibility: Qualify accessible names, focus order, scaling,
   keyboard-only operation and screen-reader descriptions.
-- Geographic publishing: Complete outstanding cross-publication visual
-  qualification where applicable.
+- Geographic publishing: Complete browser-rendered qualification of
+  published geographic reports, including navigation, map rendering and
+  offline behavior where promised.
 
 ## 4. Future functionality
 
