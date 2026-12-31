@@ -4,7 +4,7 @@ This directory holds the gettext template (`kimng.pot`), locale list (`LINGUAS`)
 
 ## Current status
 
-All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_CN`, `ja`, `it`, `ko`) are **untranslated templates** (`0 translated, 222 untranslated`). They do **not** yet provide localized UI text; KIMng falls back to English at runtime until human-reviewed translations are added.
+All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_CN`, `ja`, `it`, `ko`) are **untranslated templates** (`0 translated` per catalog; `es.po` has `606 fuzzy`, the other seven have `606 untranslated` against the previous template snapshot). They do **not** yet provide localized UI text; KIMng falls back to English at runtime until human-reviewed translations are added.
 
 ## Maintenance workflow
 
@@ -29,5 +29,5 @@ All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_C
 
 ## Remaining dependencies
 
-- `uninstall.sh` removes owned runtime files and empty directories; compiled `locale/<locale>/LC_MESSAGES/kimng.mo` files are not yet listed in `tools/install_inventory.sh` (they are compiled at install time rather than committed to Git). Removing them automatically during uninstall requires updating `uninstall.sh` or recording generated locale paths in `.kimng-manifest`.
+- `uninstall.sh` already removes recorded `locale/<locale>/LC_MESSAGES/kimng.mo` files matching `^locale/[A-Za-z0-9_@.-]+/LC_MESSAGES/kimng\.mo$` and prunes empty parent directories.
 - Desktop menu `.desktop.in` localization still requires `intltool-merge` / translated strings when human translations are supplied.

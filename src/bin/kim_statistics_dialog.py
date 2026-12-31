@@ -2241,9 +2241,9 @@ class StatisticsWindow(QMainWindow):
 
 
 def main(argv=None):
-    from kim_selection import qualify_arguments
+    from kim_selection import expand_selection_arguments, qualify_arguments
 
-    args = list(sys.argv[1:] if argv is None else argv)
+    args = expand_selection_arguments(sys.argv[1:] if argv is None else argv)
 
     if args[:1] == ["--"]:
         args = args[1:]

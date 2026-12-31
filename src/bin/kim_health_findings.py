@@ -678,7 +678,7 @@ def write_health_html_report(
 def summarize_health_collection(records, *, group_by="directory"):
     """Aggregate existing observations without accessing source images."""
     from collections import Counter
-    from pathlib import Path
+    import os
 
     if group_by not in (
         "directory", "format", "make", "model",
@@ -690,7 +690,8 @@ def summarize_health_collection(records, *, group_by="directory"):
 
     for record in records:
         if group_by == "directory":
-            name = str(Path(record["path"]).parent)
+            raw_path = record["path"]
+            name = os.path.dirname(raw_path) or "."
 
         elif group_by == "format":
             name = record.get("format") or tr("Unknown")

@@ -483,7 +483,14 @@ def run_convert_controller(argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return run_convert_controller(sys.argv[1:] if argv is None else argv)
+    from kim_selection import expand_selection_arguments
+
+    try:
+        expanded = expand_selection_arguments(sys.argv[1:] if argv is None else argv)
+    except (OSError, ValueError) as exc:
+        show_action_error("KIMng - Convert", str(exc))
+        return 1
+    return run_convert_controller(expanded)
 
 
 if __name__ == "__main__":

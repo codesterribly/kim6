@@ -462,7 +462,12 @@ def execute_review(plan: dict, reviewed_entries: list[dict], *, original_update_
 
 
 def main(argv=None):
-    args = parse_arguments(list(sys.argv[1:] if argv is None else argv))
+    from kim_selection import expand_selection_arguments
+
+    raw_argv = expand_selection_arguments(
+        sys.argv[1:] if argv is None else argv
+    )
+    args = parse_arguments(raw_argv)
     if args is None:
         return 0
 

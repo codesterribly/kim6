@@ -4862,11 +4862,11 @@ class MetadataEditor(QMainWindow, ListThumbnails):
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+    from kim_selection import expand_selection_arguments, qualify_arguments
+
+    argv = expand_selection_arguments(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--"]:
         argv = argv[1:]
-
-    from kim_selection import qualify_arguments
 
     try:
         qualified = qualify_arguments(

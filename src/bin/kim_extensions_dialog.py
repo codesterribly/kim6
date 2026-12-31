@@ -864,6 +864,9 @@ def run_selection(inputs, *, integrity=True):
             self.search.setPlaceholderText(
                 tr("Search filenames or paths…")
             )
+            self.search.setAccessibleName(
+                tr("Search image inventory")
+            )
             self.search.setClearButtonEnabled(True)
             filters.addWidget(self.search, 1)
 
@@ -4837,15 +4840,18 @@ def run_selection(inputs, *, integrity=True):
         app.setQuitOnLastWindowClosed(previous)
 
 
-def main():
+def main(argv=None):
     os.environ.pop("KIM_PSD_CACHE", None)
 
     from kim_diagnostics import require_action_dependencies
-    from kim_selection import qualify_arguments
+    from kim_selection import expand_selection_arguments, qualify_arguments
 
     require_action_dependencies(("exiftool",))
 
-    arguments = iter(sys.argv[1:])
+    expanded = expand_selection_arguments(
+        sys.argv[1:] if argv is None else argv
+    )
+    arguments = iter(expanded)
     inputs = []
     integrity = True
 

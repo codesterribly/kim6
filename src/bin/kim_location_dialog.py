@@ -3537,7 +3537,8 @@ def main():
             else ("magick", "exiftool")
         )
 
-        from kim_selection import qualify_arguments
+        from kim_selection import expand_selection_arguments, qualify_arguments
+        arguments = expand_selection_arguments(arguments)
         qualified = qualify_arguments(
             'location-' + kind, arguments
         )

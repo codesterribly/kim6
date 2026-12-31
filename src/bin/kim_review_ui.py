@@ -597,7 +597,7 @@ class DestinationControls(QWidget):
         self.entry = QLineEdit()
         if not editable:
             style_read_only_field(self.entry)
-        self.entry.setAccessibleName('Shared destination directory')
+        self.entry.setAccessibleName('Destination directory')
         self.feedback.setBuddy(self.entry)
         if editable:
             path_row.addWidget(self.entry, 1)

@@ -42,11 +42,19 @@ APPLICATIONS = {
 
 
 def main(argv=None):
+    from kim_selection import expand_selection_arguments
+
     arguments = list(
         sys.argv[1:] if argv is None else argv
     )
 
     os.environ.pop("KIM_PSD_CACHE", None)
+
+    try:
+        arguments = expand_selection_arguments(arguments)
+    except (OSError, ValueError) as exc:
+        report_startup_failure("KIMng", str(exc))
+        return 1
 
     if not arguments or arguments[0] not in APPLICATIONS:
         report_startup_failure(

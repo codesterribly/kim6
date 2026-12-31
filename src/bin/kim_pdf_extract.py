@@ -940,19 +940,12 @@ class ExtractDialog(QDialog):
 
     def invalidate_review_destination(self):
         if self.stack.currentIndex() == 1:
+            self.signature = None
             self.primary.setEnabled(False)
 
     def restore_review_destination(self):
         if self.stack.currentIndex() != 1:
             return False
-
-        if (
-            self.signature is not None
-            and self.settings_signature() == self.signature
-            and bool(self.plan)
-        ):
-            self.primary.setEnabled(True)
-            return True
 
         self.populate_review()
         return None
@@ -960,9 +953,6 @@ class ExtractDialog(QDialog):
     def submit_review_destination(self, directory):
         if self.stack.currentIndex() != 1:
             return False
-
-        if directory.strip() == self.destination.text().strip():
-            return self.restore_review_destination()
 
         self.settings_destination_controls.set_current(directory)
         self.populate_review()

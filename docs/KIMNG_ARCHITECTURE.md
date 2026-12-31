@@ -4193,6 +4193,41 @@ and operation-specific eligibility remain independently owned.
 models, percentage-bar presentation, collection launching and progress
 rate calculations.
 
+Large cross-tool selections between Image Statistics, Image Health,
+Image Journey and compatible selected-image tools use the shared
+zero-Qt transport in `kim_selection.py` (`prepare_selection_arguments`,
+`expand_selection_arguments`, `write_selection_file`,
+`read_selection_file`, `remove_selection_file`). When direct `argv`
+operands would exceed safe process argument limits, `launch_collection_application`
+passes exact ordered paths through a private (`0700`/`0600`)
+NUL-delimited `KIMNGSEL1` file (`--selection-file`), validated without
+following symlinks and removed upon consumption or launch failure, with
+stale abandoned transport cleanup. Target Python entry points expand
+`--selection-file` into literal operands after `--` before applying
+existing source qualification. Statistics-to-Journey launches continue to reuse the in-process
+`JourneyWindow` path with existing observations.
+
+`Observation` in `kim_statistics.py` binds source and sidecar
+identities (`_source_identity`), observed adjacent XMP sidecar paths
+and metadata source priority (`priority`). `Observation.is_current()`
+and `partition_reusable_observations()` validate identity, added,
+modified or removed XMP sidecars (indexed once per unique parent
+directory), error-free status and priority compatibility off the GUI
+thread using `lstat` and directory reads without opening image files.
+Image Journey reuses only valid observations and re-inspects stale or
+missing subsets.
+
+Observation reuse boundaries are intentionally strict:
+- Metadata-only `Observation` records from Statistics/Journey MUST NOT
+  satisfy Image Health structural integrity or decoding checks.
+- Persistent `HealthCache` records (`kim_health_cache.py`,
+  `SCHEMA_VERSION = 2`) retain only structural/decoding observations
+  bound to `source_token`, `validator_fingerprint` and check selection,
+  and still require live protected `open_inspection_fd` source admission
+  plus live sidecar checks when `"sidecars"` is requested.
+- Health cache records are not reused for Statistics/Journey scalar
+  metadata fields.
+
 Inventory sorting uses source-model row permutations rather than
 repeated Python comparison callbacks through the Qt proxy model.
 Persistent indexes and image identities are remapped when rows move.

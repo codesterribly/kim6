@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-30 02:59+0000\n"
+"POT-Creation-Date: 2026-12-30 18:38+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -16,7 +16,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/bin/kim_settings_dialog.py:4828
+#: src/bin/kim_settings_dialog.py:3932
 #, python-brace-format
 msgid ""
 "\n"
@@ -27,6 +27,12 @@ msgid ""
 "Configuration: {configuration}\n"
 "Map cache: {cache}"
 msgstr ""
+
+#: src/bin/kim_review_ui.py:2795 src/bin/kim_review_ui.py:2825
+msgid "    … and {count:,} more"
+msgid_plural "    … and {count:,} more"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bin/kim_metadata_editor.py:1004
 #, python-brace-format
@@ -54,7 +60,7 @@ msgstr[1] ""
 msgid " failed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4388
+#: src/bin/kim_extensions_dialog.py:4399
 msgid " options"
 msgstr ""
 
@@ -100,6 +106,11 @@ msgstr ""
 msgid " · Read-only inspection"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:2310
+#, python-brace-format
+msgid " · Remaining: approximately {eta}"
+msgstr ""
+
 #: src/bin/kim_metadata_editor.py:938
 msgid " · read only"
 msgstr ""
@@ -114,7 +125,7 @@ msgstr ""
 msgid " · {language}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2507
+#: src/bin/kim_extensions_dialog.py:2297
 #, python-brace-format
 msgid " · {seconds:.1f} s · {rate:.1f} files/s"
 msgstr ""
@@ -135,13 +146,13 @@ msgstr ""
 msgid "(cleared)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:240 src/bin/kim_settings_dialog.py:7654
+#: src/bin/kim_metadata_editor.py:240 src/bin/kim_settings_dialog.py:6537
 msgid "(empty)"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:641 src/bin/kim_metadata_editor.py:651
 #: src/bin/kim_metadata_editor.py:699 src/bin/kim_metadata_editor.py:707
-#: src/bin/kim_settings_dialog.py:7815 src/bin/kim_settings_dialog.py:7821
+#: src/bin/kim_settings_dialog.py:6698 src/bin/kim_settings_dialog.py:6704
 msgid "(not present)"
 msgstr ""
 
@@ -158,10 +169,17 @@ msgstr ""
 msgid "({count} excluded)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2420
+#: src/bin/kim_settings_dialog.py:1561
 #, python-brace-format
 msgid "({count} unavailable)"
 msgstr ""
+
+#: src/bin/kim_video_process.py:368
+#, python-brace-format
+msgid "({total} stream total)."
+msgid_plural "({total} streams total)."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bin/kim_metadata_editor.py:4380
 #, python-brace-format
@@ -169,10 +187,6 @@ msgid ", {count} other representation"
 msgid_plural ", {count} other representations"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/bin/kim_extensions_dialog.py:2903
-msgid "1 inspected image"
-msgstr ""
 
 #: src/kim_video_av1.desktop.in:18 src/kim_video_h264.desktop.in:18
 #: src/kim_video_h265.desktop.in:18
@@ -193,7 +207,7 @@ msgstr ""
 msgid "180°"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5978
+#: src/bin/kim_settings_dialog.py:5082
 msgid "1–32 characters: letters, numbers, _ and -"
 msgstr ""
 
@@ -249,22 +263,22 @@ msgstr ""
 msgid "A metadata storage failure prevented locking {path}. {error}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4185
+#: src/bin/kim_extensions_dialog.py:4208
 msgid "A partial report may remain."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1338
+#: src/bin/kim_settings_dialog.py:479
 #, python-brace-format
 msgid ""
 "A profile named \"{name}\" already exists.\n"
 "Import this profile with another name:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1596
+#: src/bin/kim_settings_dialog.py:737
 msgid "A profile with this name already exists."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4092
+#: src/bin/kim_extensions_dialog.py:4160
 msgid "A report already exists at this location. Choose a different filename to keep the existing report."
 msgstr ""
 
@@ -284,7 +298,7 @@ msgstr ""
 msgid "AVIF lossy quality:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5361
+#: src/bin/kim_settings_dialog.py:4465
 msgid "AVIF quality:"
 msgstr ""
 
@@ -300,7 +314,7 @@ msgstr ""
 msgid "AVIF · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6403 src/bin/kim_settings_dialog.py:6785
+#: src/bin/kim_settings_dialog.py:5667 src/bin/kim_settings_pages.py:155
 msgid "About"
 msgstr ""
 
@@ -316,7 +330,7 @@ msgstr ""
 msgid "Above image"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:676
+#: src/bin/kim_health_correction.py:214
 msgid "Action"
 msgstr ""
 
@@ -341,7 +355,7 @@ msgstr ""
 msgid "Add field"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1261
+#: src/bin/kim_settings_dialog.py:402
 msgid "Add field collection…"
 msgstr ""
 
@@ -349,7 +363,7 @@ msgstr ""
 msgid "Add fields"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1256
+#: src/bin/kim_settings_dialog.py:397
 msgid "Add fields…"
 msgstr ""
 
@@ -361,11 +375,11 @@ msgstr ""
 msgid "Add keywords"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1737
+#: src/bin/kim_settings_dialog.py:878
 msgid "Add metadata field collection"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6607 src/bin/kim_settings_privacy.py:500
+#: src/bin/kim_settings_dialog.py:5489 src/bin/kim_settings_privacy.py:500
 msgid "Add metadata fields"
 msgstr ""
 
@@ -401,8 +415,8 @@ msgstr ""
 msgid "Advanced: enter a qualified tag"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1094 src/bin/kim_extensions_dialog.py:2440
-#: src/bin/kim_extensions_dialog.py:3213 src/bin/kim_health_model.py:60
+#: src/bin/kim_extensions_dialog.py:704 src/bin/kim_extensions_dialog.py:2205
+#: src/bin/kim_extensions_dialog.py:3283 src/bin/kim_health_model.py:60
 msgid "Advisories"
 msgstr ""
 
@@ -410,16 +424,16 @@ msgstr ""
 msgid "Advisory"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3311
+#: src/bin/kim_extensions_dialog.py:3381
 msgid "Affected images: {count:,}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:360 src/bin/kim_settings_dialog.py:5714
-#: src/bin/kim_settings_dialog.py:5836 src/bin/kim_settings_dialog.py:6741
+#: src/bin/kim_settings_checkpoints.py:237 src/bin/kim_settings_dialog.py:4818
+#: src/bin/kim_settings_dialog.py:4940 src/bin/kim_settings_dialog.py:5623
 msgid "After Report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2932 src/bin/kim_settings_dialog.py:5710
+#: src/bin/kim_settings_dialog.py:2036 src/bin/kim_settings_dialog.py:4814
 msgid "After Report and notifications"
 msgstr ""
 
@@ -431,15 +445,19 @@ msgstr ""
 msgid "All groups"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2422
+#: src/bin/kim_extensions_dialog.py:2692
+msgid "All inspected images"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2187
 msgid "All results"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2519
+#: src/bin/kim_extensions_dialog.py:2323
 msgid "All selected checks passed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3210
+#: src/bin/kim_extensions_dialog.py:3280
 msgid "All severities"
 msgstr ""
 
@@ -469,7 +487,7 @@ msgstr ""
 msgid "Allow new {source} target"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5724 src/bin/kim_settings_dialog.py:5796
+#: src/bin/kim_settings_dialog.py:4828 src/bin/kim_settings_dialog.py:4900
 msgid "Always"
 msgstr ""
 
@@ -489,7 +507,7 @@ msgstr ""
 msgid "Animation detected. Timing declarations could not be qualified."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1698
+#: src/bin/kim_extensions_dialog.py:1463
 msgid "Animation inspection"
 msgstr ""
 
@@ -505,11 +523,11 @@ msgstr ""
 msgid "Appearance"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5869
+#: src/bin/kim_settings_dialog.py:4973
 msgid "Append a sequence number"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3294
+#: src/bin/kim_settings_dialog.py:2398
 msgid "Applies to metadata edit plans. Metadata writing is not yet enabled in the Editor."
 msgstr ""
 
@@ -517,19 +535,19 @@ msgstr ""
 msgid "Apply changes"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8502
+#: src/bin/kim_settings_dialog.py:7362
 msgid "Apply changes and close Settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8510
+#: src/bin/kim_settings_dialog.py:7370
 msgid "Apply changes without closing Settings (Ctrl+S)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8508
+#: src/bin/kim_settings_dialog.py:7368
 msgid "Apply settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8295
+#: src/bin/kim_settings_dialog.py:7154
 msgid "Apply your changes before closing Settings?"
 msgstr ""
 
@@ -581,23 +599,23 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5477
+#: src/bin/kim_settings_dialog.py:4581
 msgid "Automatic (ImageMagick default)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5388
+#: src/bin/kim_settings_dialog.py:4492
 msgid "Automatic (encoder default)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7603
+#: src/bin/kim_settings_dialog.py:6486
 msgid "Automatic map loading"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5398
+#: src/bin/kim_settings_dialog.py:4502
 msgid "Automatic uses the encoder default. Baseline uses conventional JPEG encoding. Progressive allows an image to appear at low detail and become sharper as it loads."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5733 src/bin/kim_settings_dialog.py:6545
+#: src/bin/kim_settings_dialog.py:4837 src/bin/kim_settings_dialog.py:5427
 msgid "Automatically open After Report"
 msgstr ""
 
@@ -622,15 +640,15 @@ msgstr ""
 msgid "Background"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5555
+#: src/bin/kim_settings_dialog.py:4659
 msgid "Background color:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5522
+#: src/bin/kim_settings_dialog.py:4626
 msgid "Background used when an output cannot retain transparency."
 msgstr ""
 
-#: src/bin/kim_compress_core.py:1013 src/bin/kim_settings_dialog.py:5389
+#: src/bin/kim_compress_core.py:1013 src/bin/kim_settings_dialog.py:4493
 msgid "Baseline"
 msgstr ""
 
@@ -654,15 +672,15 @@ msgid "Below image"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:1274 src/bin/kim_metadata_editor.py:1288
-#: src/bin/kim_settings_dialog.py:5080
+#: src/bin/kim_settings_dialog.py:4184
 msgid "Beside each source"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5479
+#: src/bin/kim_settings_dialog.py:4583
 msgid "Bicubic"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1538
+#: src/bin/kim_settings_dialog.py:679
 msgid "Blank"
 msgstr ""
 
@@ -671,7 +689,7 @@ msgstr ""
 msgid "Blocked"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1597
+#: src/bin/kim_dates_unified.py:1587
 msgid "Blocked images and reasons"
 msgstr ""
 
@@ -698,19 +716,19 @@ msgstr ""
 msgid "Browser is read-only. No storage targets or metadata changes are proposed. Use the Editor to prepare changes and review their targets."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6353
+#: src/bin/kim_settings_pages.py:105
 msgid "Build ID:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6345
+#: src/bin/kim_settings_pages.py:97
 msgid "Build information"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1425
+#: src/bin/kim_settings_dialog.py:566
 msgid "Built-in metadata profile"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4038
+#: src/bin/kim_extensions_dialog.py:4106
 msgid "CSV report (*.csv);;JSON report (*.json);;HTML report (*.html)"
 msgstr ""
 
@@ -746,12 +764,8 @@ msgstr ""
 msgid "Camera capture information"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2756 src/bin/kim_metadata_browser.py:1157
+#: src/bin/kim_metadata_browser.py:1157
 msgid "Camera manufacturer"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2757
-msgid "Camera model"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:2329 src/bin/kim_metadata_editor.py:2335
@@ -778,7 +792,7 @@ msgstr ""
 msgid "Cancel loading"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8524
+#: src/bin/kim_settings_dialog.py:7384
 msgid "Cancel settings"
 msgstr ""
 
@@ -786,7 +800,7 @@ msgstr ""
 msgid "Cancelled files:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2528 src/bin/kim_extensions_dialog.py:3969
+#: src/bin/kim_extensions_dialog.py:2332 src/bin/kim_extensions_dialog.py:4039
 msgid "Cancelling inspection…"
 msgstr ""
 
@@ -810,11 +824,11 @@ msgid ""
 "{problems}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6178
+#: src/bin/kim_settings_dialog.py:5282
 msgid "Cannot open performance report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6145
+#: src/bin/kim_settings_dialog.py:5249
 msgid "Cannot open trace directory"
 msgstr ""
 
@@ -831,7 +845,7 @@ msgstr ""
 msgid "Cannot save overview preferences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:463
+#: src/bin/kim_settings_checkpoints.py:341
 #, python-brace-format
 msgid "Cannot secure checkpoint directory: {candidate}"
 msgstr ""
@@ -865,7 +879,7 @@ msgstr ""
 msgid "Capture date"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2987
+#: src/bin/kim_settings_dialog.py:2091
 msgid "Captured categories"
 msgstr ""
 
@@ -881,7 +895,7 @@ msgstr ""
 msgid "Cell spacing"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3041
+#: src/bin/kim_extensions_dialog.py:3118
 msgid "Change"
 msgstr ""
 
@@ -893,11 +907,11 @@ msgstr ""
 msgid "Change GPS location"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:707
+#: src/bin/kim_health_correction.py:245
 msgid "Change destination"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6410
+#: src/bin/kim_settings_pages.py:162
 msgid "Changes documented for this KIMng development build."
 msgstr ""
 
@@ -914,7 +928,7 @@ msgstr ""
 msgid "Check Motion Photos"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1807
+#: src/bin/kim_extensions_dialog.py:1572
 msgid "Check against a metadata profile"
 msgstr ""
 
@@ -974,7 +988,7 @@ msgstr ""
 msgid "Check sidecars"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8248
+#: src/bin/kim_settings_dialog.py:7114
 msgid "Check storage permissions, available disk space and competing Settings instances."
 msgstr ""
 
@@ -992,7 +1006,7 @@ msgid_plural "Check {count:,} selected images for integrity and metadata problem
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_extensions_dialog.py:1865
+#: src/bin/kim_extensions_dialog.py:1630
 msgid "Check:"
 msgstr ""
 
@@ -1000,11 +1014,11 @@ msgstr ""
 msgid "Checking GPS location…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4660
+#: src/bin/kim_settings_dialog.py:3764
 msgid "Checking cache usage…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2530
+#: src/bin/kim_extensions_dialog.py:2334
 msgid "Checking image health…"
 msgstr ""
 
@@ -1012,94 +1026,94 @@ msgstr ""
 msgid "Checking the still and MOV association…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1913
+#: src/bin/kim_settings_dialog.py:1054
 msgid "Checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2879 src/bin/kim_settings_dialog.py:2884
+#: src/bin/kim_settings_dialog.py:1983 src/bin/kim_settings_dialog.py:1988
 msgid "Checkpoint changed before deletion."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2806
+#: src/bin/kim_settings_dialog.py:1910
 msgid "Checkpoint changed before publication."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2767
+#: src/bin/kim_settings_dialog.py:1871
 msgid "Checkpoint changed before renaming."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:933
+#: src/bin/kim_settings_checkpoints.py:847
 msgid "Checkpoint changed while being read."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2636
+#: src/bin/kim_settings_dialog.py:1740
 msgid "Checkpoint created from selected saved preferences."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2485
+#: src/bin/kim_settings_dialog.py:1626
 msgid "Checkpoint description"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3049
+#: src/bin/kim_settings_dialog.py:2153
 msgid "Checkpoint details"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:449
+#: src/bin/kim_settings_checkpoints.py:327
 #, python-brace-format
 msgid "Checkpoint directory changed during inspection: {candidate}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:477
+#: src/bin/kim_settings_checkpoints.py:355
 #, python-brace-format
 msgid "Checkpoint directory changed during permission correction: {candidate}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:419
+#: src/bin/kim_settings_checkpoints.py:297
 #, python-brace-format
 msgid "Checkpoint directory is not owned by the current user: {candidate}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:493
+#: src/bin/kim_settings_checkpoints.py:371
 #, python-brace-format
 msgid "Checkpoint directory must be private to its owner: {root}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:918
+#: src/bin/kim_settings_checkpoints.py:832
 msgid "Checkpoint exceeds its size limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2449
+#: src/bin/kim_settings_dialog.py:1590
 #, python-brace-format
 msgid "Checkpoint history unavailable: {error}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2690
+#: src/bin/kim_settings_dialog.py:1794
 msgid "Checkpoint imported. Active preferences are unchanged."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:412
+#: src/bin/kim_settings_checkpoints.py:290
 #, python-brace-format
 msgid "Checkpoint path is not an ordinary directory: {candidate}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:668
+#: src/bin/kim_settings_checkpoints.py:546
 msgid "Checkpoint preference inventory is incompatible with this KIMng version."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2980
+#: src/bin/kim_settings_dialog.py:2084
 #, python-brace-format
 msgid "Checkpoint schema: {schema}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:623
+#: src/bin/kim_settings_checkpoints.py:501
 msgid "Checkpoint timestamp must use UTC."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2522
+#: src/bin/kim_settings_dialog.py:1663
 msgid "Checkpoints contain saved preferences only. Unapplied changes, recipes, images and caches are not included."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3030
+#: src/bin/kim_settings_dialog.py:2134
 msgid "Checksums detect corruption; they do not authenticate the origin of a checkpoint."
 msgstr ""
 
@@ -1107,7 +1121,7 @@ msgstr ""
 msgid "Chinese"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4083
+#: src/bin/kim_extensions_dialog.py:4151
 msgid "Choose CSV, JSON or HTML."
 msgstr ""
 
@@ -1123,7 +1137,7 @@ msgstr ""
 msgid "Choose a metadata source with a single value"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7387 src/bin/kim_settings_file.py:774
+#: src/bin/kim_settings_dialog.py:6269 src/bin/kim_settings_file.py:790
 msgid "Choose a preferred destination folder."
 msgstr ""
 
@@ -1139,7 +1153,7 @@ msgstr ""
 msgid "Choose a stored value or type an intended replacement."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7369
+#: src/bin/kim_settings_dialog.py:6251
 msgid "Choose an absolute destination folder."
 msgstr ""
 
@@ -1147,11 +1161,11 @@ msgstr ""
 msgid "Choose an exact representation in All fields to inspect its coordinates. Editing is unavailable for this ambiguous field."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1023
+#: src/bin/kim_extensions_dialog.py:633
 msgid "Choose checks…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5539
+#: src/bin/kim_settings_dialog.py:4643
 msgid "Choose color…"
 msgstr ""
 
@@ -1163,7 +1177,7 @@ msgstr ""
 msgid "Choose grouped or flat metadata inspection"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5711
+#: src/bin/kim_settings_dialog.py:4815
 msgid "Choose how KIMng reports the results of completed operations."
 msgstr ""
 
@@ -1180,12 +1194,12 @@ msgid "Choose one or more images to inspect"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:1371 src/bin/kim_video_workflow_ui.py:985
-#: src/bin/kim_video_workflow_ui.py:1432
+#: src/bin/kim_video_workflow_ui.py:1453
 msgid "Choose output directory"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5108 src/bin/kim_settings_dialog.py:5109
-#: src/bin/kim_settings_dialog.py:5141
+#: src/bin/kim_settings_dialog.py:4212 src/bin/kim_settings_dialog.py:4213
+#: src/bin/kim_settings_dialog.py:4245
 msgid "Choose preferred destination folder"
 msgstr ""
 
@@ -1193,7 +1207,7 @@ msgstr ""
 msgid "Choose the Live Photo output directory"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5090
+#: src/bin/kim_settings_dialog.py:4194
 msgid "Choose the initial destination for derivative images."
 msgstr ""
 
@@ -1205,11 +1219,11 @@ msgstr ""
 msgid "Choose transformation destination"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5546 src/bin/kim_settings_dialog.py:5586
+#: src/bin/kim_settings_dialog.py:4650 src/bin/kim_settings_dialog.py:4690
 msgid "Choose transparency background color"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5738
+#: src/bin/kim_settings_dialog.py:4842
 msgid "Choose when the detailed processing results window opens automatically."
 msgstr ""
 
@@ -1217,7 +1231,7 @@ msgstr ""
 msgid "Choose where to store this field in Sources & targets before reviewing."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5210
+#: src/bin/kim_settings_dialog.py:4314
 msgid "Choose whether future derivative plans use a subfolder within the selected destination."
 msgstr ""
 
@@ -1225,7 +1239,7 @@ msgstr ""
 msgid "Choose which dates inside the image to update. This doesn't change the file's modification date unless you also select that operation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2469
+#: src/bin/kim_settings_dialog.py:1610
 msgid "Choose which saved preferences to include."
 msgstr ""
 
@@ -1241,11 +1255,11 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4635 src/bin/kim_settings_dialog.py:6624
+#: src/bin/kim_settings_dialog.py:3739 src/bin/kim_settings_dialog.py:5506
 msgid "Clear Image Health cache"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4572
+#: src/bin/kim_settings_dialog.py:3676
 msgid "Clear Image Health cache…"
 msgstr ""
 
@@ -1253,15 +1267,19 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6189 src/bin/kim_settings_dialog.py:6618
+#: src/bin/kim_extensions_dialog.py:874
+msgid "Clear collection filter"
+msgstr ""
+
+#: src/bin/kim_settings_dialog.py:5293 src/bin/kim_settings_dialog.py:5500
 msgid "Clear completed reports"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4751 src/bin/kim_settings_dialog.py:6622
+#: src/bin/kim_settings_dialog.py:3855 src/bin/kim_settings_dialog.py:5504
 msgid "Clear map cache"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4362
+#: src/bin/kim_settings_dialog.py:3466
 msgid "Clear map cache…"
 msgstr ""
 
@@ -1269,11 +1287,11 @@ msgstr ""
 msgid "Clear metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6197
+#: src/bin/kim_settings_dialog.py:5301
 msgid "Clear performance reports"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5114 src/bin/kim_settings_dialog.py:5115
+#: src/bin/kim_settings_dialog.py:4218 src/bin/kim_settings_dialog.py:4219
 msgid "Clear preferred destination folder"
 msgstr ""
 
@@ -1281,8 +1299,8 @@ msgstr ""
 msgid "Clear removes applicable values from every eligible image in this batch."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1629 src/bin/kim_metadata_editor.py:2231
-#: src/bin/kim_settings_dialog.py:2510
+#: src/bin/kim_extensions_dialog.py:1394 src/bin/kim_metadata_editor.py:2231
+#: src/bin/kim_settings_dialog.py:1651
 msgid "Clear selection"
 msgstr ""
 
@@ -1291,11 +1309,11 @@ msgstr ""
 msgid "Clear {field} for {name}? This creates a pending proposal for review."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4478
+#: src/bin/kim_settings_dialog.py:3582
 msgid "Clearing cached map tiles frees disk space. Images, metadata and location preferences are unaffected. Maps may need to download tiles again."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4659
+#: src/bin/kim_settings_dialog.py:3763
 msgid "Clearing saved inspection results…"
 msgstr ""
 
@@ -1303,11 +1321,11 @@ msgstr ""
 msgid "Clear…"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1582
+#: src/bin/kim_video_workflow_ui.py:1603
 msgid "Close"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8527
+#: src/bin/kim_settings_dialog.py:7387
 msgid "Close Settings and discard pending changes. Previously applied changes are retained. Unsaved changes require confirmation."
 msgstr ""
 
@@ -1315,24 +1333,28 @@ msgstr ""
 msgid "Collapse all"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6107
+#: src/bin/kim_settings_dialog.py:5211
 msgid "Collect subprocess timings, execution stages, worker activity, cache statistics and resource usage. Reports exclude image filenames, command arguments and private metadata. Changes apply to newly opened KIMng operations."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4393
+#: src/bin/kim_settings_dialog.py:3497
 msgid "Collecting system information…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1189
+#: src/bin/kim_extensions_dialog.py:929
 msgid "Collection analysis"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1185
-msgid "Collection summary and report comparison"
+#: src/bin/kim_extensions_dialog.py:2615
+msgid "Collection analysis will appear after inspection."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3104
-msgid "Collection summary…"
+#: src/bin/kim_extensions_dialog.py:2665
+msgid "Collection finding"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2720
+msgid "Collection summary and most frequent findings. Select a row to investigate affected images."
 msgstr ""
 
 #: src/bin/kim_ui.py:29
@@ -1383,15 +1405,15 @@ msgstr ""
 msgid "Compare images"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4367 src/bin/kim_extensions_dialog.py:4607
+#: src/bin/kim_extensions_dialog.py:4376 src/bin/kim_extensions_dialog.py:4621
 msgid "Compare metadata"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3108
+#: src/bin/kim_extensions_dialog.py:3181
 msgid "Compare previous report…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2996
+#: src/bin/kim_extensions_dialog.py:3073
 msgid "Compare reports"
 msgstr ""
 
@@ -1408,15 +1430,15 @@ msgstr ""
 msgid "Comparison loading canceled."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3026
+#: src/bin/kim_extensions_dialog.py:3103
 msgid "Comparison uses recorded inspection observations. An image absent from the current selection is not necessarily missing from disk. Unreported findings do not establish successful repair."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2985
+#: src/bin/kim_settings_dialog.py:2089
 msgid "Compatibility: Supported"
 msgstr ""
 
-#: src/bin/kim_health_model.py:105
+#: src/bin/kim_health_findings.py:703 src/bin/kim_health_model.py:105
 msgid "Complete"
 msgstr ""
 
@@ -1445,7 +1467,7 @@ msgstr ""
 msgid "Complete decoding passed for {count} image frame(s)."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1705
+#: src/bin/kim_extensions_dialog.py:1470
 msgid "Complete inspection"
 msgstr ""
 
@@ -1461,7 +1483,7 @@ msgstr ""
 msgid "Completely decode supported JPEG, PNG, WebP, GIF and TIFF image data. This check may take longer."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7605
+#: src/bin/kim_settings_dialog.py:6488
 msgid "Completion sound"
 msgstr ""
 
@@ -1501,70 +1523,70 @@ msgstr ""
 msgid "Compression quality must be 1-100."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1859 src/bin/kim_settings_dialog.py:6089
-#: src/bin/kim_settings_dialog.py:6728
+#: src/bin/kim_settings_dialog.py:1000 src/bin/kim_settings_dialog.py:5193
+#: src/bin/kim_settings_dialog.py:5610
 msgid "Configuration Backup/Restore"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7889
+#: src/bin/kim_settings_dialog.py:6772
 msgid "Configuration Backup/Restore differences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2491
+#: src/bin/kim_settings_dialog.py:1632
 msgid "Configuration categories"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8534
+#: src/bin/kim_settings_dialog.py:7394
 msgid "Configuration change status"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1013
+#: src/bin/kim_settings_dialog.py:195
 msgid "Configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:558
+#: src/bin/kim_settings_checkpoints.py:436
 msgid "Configuration checkpoint checksum mismatch."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:822
+#: src/bin/kim_settings_checkpoints.py:736
 msgid "Configuration checkpoint exceeds its size limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2724
+#: src/bin/kim_settings_dialog.py:1828
 msgid "Configuration checkpoint exported."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1910
+#: src/bin/kim_settings_dialog.py:1051
 msgid "Configuration checkpoint history"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1992
+#: src/bin/kim_settings_dialog.py:1133
 msgid "Configuration checkpoint status"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2475
+#: src/bin/kim_settings_dialog.py:1616
 #, python-brace-format
 msgid "Configuration checkpoint {date}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7843
+#: src/bin/kim_settings_dialog.py:6726
 msgid "Configuration is unchanged"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8043
+#: src/bin/kim_settings_dialog.py:6926
 msgid "Configuration ready to restore"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2981
+#: src/bin/kim_settings_dialog.py:2085
 #, python-brace-format
 msgid "Configuration schema: {schema}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1169
+#: src/bin/kim_extensions_dialog.py:909
 msgid "Configure columns"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5344
+#: src/bin/kim_settings_dialog.py:4448
 msgid "Configure default settings for image processing."
 msgstr ""
 
@@ -1573,23 +1595,23 @@ msgstr ""
 msgid "Configure fields…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5044
+#: src/bin/kim_settings_dialog.py:4148
 msgid "Configure general output behavior for KIMng."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5295
+#: src/bin/kim_settings_dialog.py:4399
 msgid "Configure geographic measurements and online map behavior."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3152
+#: src/bin/kim_settings_dialog.py:2256
 msgid "Configure how KIMng reads and handles image metadata."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1171
+#: src/bin/kim_extensions_dialog.py:911
 msgid "Configure inventory columns"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6046
+#: src/bin/kim_settings_dialog.py:5150
 msgid "Configure metadata reading, synchronization and reusable profiles."
 msgstr ""
 
@@ -1629,7 +1651,7 @@ msgstr ""
 msgid "Contact sheet output filename"
 msgstr ""
 
-#: src/bin/kim_video_contactsheet.py:1551
+#: src/bin/kim_video_contactsheet.py:1565
 msgid "Contact sheet preview is unavailable"
 msgstr ""
 
@@ -1637,7 +1659,7 @@ msgstr ""
 msgid "Contact sheet settings"
 msgstr ""
 
-#: src/bin/kim_video_contactsheet.py:1599
+#: src/bin/kim_video_contactsheet.py:1613
 msgid "Contact sheet settings unavailable"
 msgstr ""
 
@@ -1653,7 +1675,7 @@ msgstr ""
 msgid "Content format could not be qualified"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6385
+#: src/bin/kim_settings_pages.py:137
 msgid "Contributors and acknowledgments"
 msgstr ""
 
@@ -1709,7 +1731,7 @@ msgstr ""
 msgid "Convert to WebP"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4368
+#: src/bin/kim_extensions_dialog.py:4379
 msgid "Copy"
 msgstr ""
 
@@ -1721,7 +1743,7 @@ msgstr ""
 msgid "Copy Live Photo pair…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1539
+#: src/bin/kim_settings_dialog.py:680
 msgid "Copy another profile"
 msgstr ""
 
@@ -1729,19 +1751,19 @@ msgstr ""
 msgid "Copy diagnostics"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3264
+#: src/bin/kim_extensions_dialog.py:3334
 msgid "Copy finding"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4484
+#: src/bin/kim_extensions_dialog.py:4498
 msgid "Copy findings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4352
+#: src/bin/kim_settings_dialog.py:3456
 msgid "Copy formatted plaintext system information."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1559
+#: src/bin/kim_settings_dialog.py:700
 msgid "Copy from:"
 msgstr ""
 
@@ -1750,20 +1772,20 @@ msgstr ""
 msgid "Copy raw value"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4849
+#: src/bin/kim_settings_dialog.py:3953
 msgid "Copy report"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4565
+#: src/bin/kim_extensions_dialog.py:4579
 msgid "Copy selected filenames"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4569
+#: src/bin/kim_extensions_dialog.py:4583
 msgid "Copy selected full paths"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3058 src/bin/kim_settings_dialog.py:4349
-#: src/bin/kim_settings_dialog.py:6620
+#: src/bin/kim_settings_dialog.py:2162 src/bin/kim_settings_dialog.py:3453
+#: src/bin/kim_settings_dialog.py:5502
 msgid "Copy to Clipboard"
 msgstr ""
 
@@ -1788,15 +1810,15 @@ msgstr ""
 msgid "Correct"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3823
+#: src/bin/kim_extensions_dialog.py:3893
 msgid "Correction excluded from review."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3831
+#: src/bin/kim_extensions_dialog.py:3901
 msgid "Correction: fix extension. The original will be kept."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4370
+#: src/bin/kim_extensions_dialog.py:4381
 msgid "Corrections"
 msgstr ""
 
@@ -1830,10 +1852,6 @@ msgstr ""
 msgid "Could not start the Image Health inspector."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4328
-msgid "Could not start the metadata application."
-msgstr ""
-
 #: src/bin/kim_live_photo_dialog.py:134
 msgid "Could not verify the published file"
 msgstr ""
@@ -1842,15 +1860,11 @@ msgstr ""
 msgid "Country"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2817
-msgid "Counts represent affected images, not individual diagnostics. Categories may overlap. Processing time sums per-image worker times; parallel processing means it may exceed elapsed time."
-msgstr ""
-
 #: src/bin/kim_health_model.py:61
 msgid "Coverage"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:793
+#: src/bin/kim_health_correction.py:331
 msgid "Create 1 correctly named image copy."
 msgstr ""
 
@@ -1894,7 +1908,7 @@ msgstr ""
 msgid "Create an icon set…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1860
+#: src/bin/kim_settings_dialog.py:1001
 msgid "Create and restore configuration checkpoints."
 msgstr ""
 
@@ -1902,7 +1916,7 @@ msgstr ""
 msgid "Create animated GIF from video…"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1570
+#: src/bin/kim_dates_unified.py:1560
 msgid "Create copies: original images will not be modified."
 msgstr ""
 
@@ -1914,15 +1928,15 @@ msgstr ""
 msgid "Create new files (originals untouched)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1490
+#: src/bin/kim_settings_dialog.py:631
 msgid "Create or restore a profile."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1575
+#: src/bin/kim_settings_dialog.py:716
 msgid "Create profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1211
+#: src/bin/kim_settings_dialog.py:352
 msgid "Create reusable collections of metadata fields and values."
 msgstr ""
 
@@ -1938,19 +1952,19 @@ msgstr ""
 msgid "Create video contact sheet…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:795
+#: src/bin/kim_health_correction.py:333
 msgid "Create {count:,} correctly named image copies."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5311
+#: src/bin/kim_settings_dialog.py:4415
 msgid "Create-only workflows remain protected regardless of this setting. Review Changes and explicit overwrite confirmation remain required."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1914
+#: src/bin/kim_settings_dialog.py:1055
 msgid "Created"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2979
+#: src/bin/kim_settings_dialog.py:2083
 #, python-brace-format
 msgid "Created: {time}"
 msgstr ""
@@ -1985,8 +1999,8 @@ msgstr ""
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:673 src/bin/kim_metadata_editor.py:1155
-#: src/bin/kim_settings_dialog.py:7884
+#: src/bin/kim_health_correction.py:211 src/bin/kim_metadata_editor.py:1155
+#: src/bin/kim_settings_dialog.py:6767
 msgid "Current"
 msgstr ""
 
@@ -2048,7 +2062,7 @@ msgstr ""
 msgid "Custom per-image captions"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1398
+#: src/bin/kim_settings_dialog.py:539
 msgid "Custom profiles exported. Pending Settings were not saved."
 msgstr ""
 
@@ -2056,11 +2070,11 @@ msgstr ""
 msgid "Custom rotation"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2003
+#: src/bin/kim_extensions_dialog.py:1768
 msgid "Custom selection"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5845
+#: src/bin/kim_settings_dialog.py:4949
 msgid "Customize the labels KIMng adds to filenames automatically. Filenames you choose yourself are not changed."
 msgstr ""
 
@@ -2068,11 +2082,11 @@ msgstr ""
 msgid "Damaged"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1096 src/bin/kim_extensions_dialog.py:2442
+#: src/bin/kim_extensions_dialog.py:706 src/bin/kim_extensions_dialog.py:2207
 msgid "Damaged or empty"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4541
+#: src/bin/kim_extensions_dialog.py:4555
 msgid "Damaged or empty images"
 msgstr ""
 
@@ -2126,54 +2140,54 @@ msgstr ""
 msgid "Default Overview"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5087 src/bin/kim_settings_dialog.py:6540
-#: src/bin/kim_settings_dialog.py:7595
+#: src/bin/kim_settings_dialog.py:4191 src/bin/kim_settings_dialog.py:5422
+#: src/bin/kim_settings_dialog.py:6478
 msgid "Default destination"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5078
+#: src/bin/kim_settings_dialog.py:4182
 msgid "Default destination:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6538
+#: src/bin/kim_settings_dialog.py:5420
 msgid "Default output policy"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5064
+#: src/bin/kim_settings_dialog.py:4168
 msgid "Default output policy:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1747 src/bin/kim_settings_dialog.py:1224
+#: src/bin/kim_extensions_dialog.py:1512 src/bin/kim_settings_dialog.py:365
 msgid "Delete"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1680
+#: src/bin/kim_settings_dialog.py:821
 #, python-brace-format
 msgid "Delete \"{name}\"?"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6199
+#: src/bin/kim_settings_dialog.py:5303
 msgid "Delete all completed KIMng performance reports? Incomplete reports and unrelated files will remain untouched."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2852
+#: src/bin/kim_settings_dialog.py:1956
 msgid "Delete configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2099
+#: src/bin/kim_extensions_dialog.py:1864
 msgid "Delete inspection profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1679
+#: src/bin/kim_settings_dialog.py:820
 msgid "Delete metadata profile"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2100
+#: src/bin/kim_extensions_dialog.py:1865
 #, python-brace-format
 msgid "Delete the saved profile named {name}?"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1974
+#: src/bin/kim_settings_dialog.py:1115
 msgid "Delete…"
 msgstr ""
 
@@ -2187,38 +2201,38 @@ msgstr ""
 msgid "Description (EXIF IFD0)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2488 src/bin/kim_settings_dialog.py:2746
+#: src/bin/kim_settings_dialog.py:1629 src/bin/kim_settings_dialog.py:1850
 msgid "Description:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5805
+#: src/bin/kim_settings_dialog.py:4909
 msgid "Desktop completion notifications"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5779 src/bin/kim_settings_dialog.py:6548
-#: src/bin/kim_settings_dialog.py:7604
+#: src/bin/kim_settings_dialog.py:4883 src/bin/kim_settings_dialog.py:5430
+#: src/bin/kim_settings_dialog.py:6487
 msgid "Desktop notifications"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:123 src/bin/kim_settings_dialog.py:6542
+#: src/bin/kim_settings_dialog.py:143 src/bin/kim_settings_dialog.py:5424
 msgid "Destination subfolder"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5198
+#: src/bin/kim_settings_dialog.py:4302
 msgid "Destination subfolder:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5191
+#: src/bin/kim_settings_dialog.py:4295
 msgid "Destination subfolders"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3042 src/bin/kim_metadata_browser.py:1074
+#: src/bin/kim_extensions_dialog.py:3119 src/bin/kim_metadata_browser.py:1074
 #: src/bin/kim_metadata_editor.py:2550 src/bin/kim_video_workflow_ui.py:269
-#: src/bin/kim_video_workflow_ui.py:1349
+#: src/bin/kim_video_workflow_ui.py:1370
 msgid "Details"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1175 src/bin/kim_settings_dialog.py:1959
+#: src/bin/kim_metadata_browser.py:1175 src/bin/kim_settings_dialog.py:1100
 msgid "Details…"
 msgstr ""
 
@@ -2226,8 +2240,12 @@ msgstr ""
 msgid "Detect empty files and inspect image headers and supported JPEG, PNG and WebP container structures."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4411
+#: src/bin/kim_settings_dialog.py:3515
 msgid "Diagnostic collection failed."
+msgstr ""
+
+#: src/bin/kim_settings_checkpoints.py:240
+msgid "Diagnostics"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1095
@@ -2248,10 +2266,6 @@ msgstr ""
 
 #: src/bin/kim_metadata_editor.py:4005
 msgid "Dimensions unavailable"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2754
-msgid "Directory"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:734
@@ -2283,7 +2297,7 @@ msgstr ""
 msgid "Discard this unwritten GPS proposal? Other metadata drafts will be kept."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2492
+#: src/bin/kim_extensions_dialog.py:2271
 msgid "Discovering selected images…"
 msgstr ""
 
@@ -2300,7 +2314,7 @@ msgstr ""
 msgid "Drop a loaded image here"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:945
+#: src/bin/kim_settings_checkpoints.py:859
 msgid "Duplicate checkpoint field."
 msgstr ""
 
@@ -2360,7 +2374,7 @@ msgstr ""
 msgid "Edit a field on Edit metadata to review its storage target here."
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1359
+#: src/bin/kim_video_workflow_ui.py:1380
 msgid "Edit filename…"
 msgstr ""
 
@@ -2376,11 +2390,11 @@ msgstr ""
 msgid "Edit metadata…"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1525
+#: src/bin/kim_video_workflow_ui.py:1546
 msgid "Edit output filename"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1855 src/bin/kim_metadata_browser.py:895
+#: src/bin/kim_extensions_dialog.py:1620 src/bin/kim_metadata_browser.py:895
 #: src/bin/kim_metadata_editor.py:1951
 msgid "Edit profile…"
 msgstr ""
@@ -2393,7 +2407,7 @@ msgstr ""
 msgid "Edit this source"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1266
+#: src/bin/kim_settings_dialog.py:407
 msgid "Edit value…"
 msgstr ""
 
@@ -2445,7 +2459,7 @@ msgstr ""
 msgid "Embedded metadata"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:955
+#: src/bin/kim_health_inspection.py:984
 msgid "Embedded property declarations could not be inspected."
 msgstr ""
 
@@ -2461,8 +2475,8 @@ msgstr ""
 msgid "Empty tag inventory."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6097 src/bin/kim_settings_dialog.py:6102
-#: src/bin/kim_settings_dialog.py:6615 src/bin/kim_settings_dialog.py:7598
+#: src/bin/kim_settings_dialog.py:5201 src/bin/kim_settings_dialog.py:5206
+#: src/bin/kim_settings_dialog.py:5497 src/bin/kim_settings_dialog.py:6481
 msgid "Enable execution tracing"
 msgstr ""
 
@@ -2499,23 +2513,23 @@ msgstr ""
 msgid "Enlarge preview frame {index}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1555
+#: src/bin/kim_settings_dialog.py:696
 msgid "Enter a profile name"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7372
+#: src/bin/kim_settings_dialog.py:6254
 msgid "Enter a single folder name of 1 to 64 characters, without directory separators."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5223
+#: src/bin/kim_settings_dialog.py:4327
 msgid "Enter a single folder name, not a directory path."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5254
+#: src/bin/kim_settings_dialog.py:4358
 msgid "Enter a valid subfolder name."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7376
+#: src/bin/kim_settings_dialog.py:6258
 msgid "Enter a valid value for this preference."
 msgstr ""
 
@@ -2527,15 +2541,15 @@ msgstr ""
 msgid "Entire video"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6124
+#: src/bin/kim_settings_dialog.py:5228
 msgid "Environment override: tracing disabled for this process."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6122
+#: src/bin/kim_settings_dialog.py:5226
 msgid "Environment override: tracing enabled for this process."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6654 src/bin/kim_settings_dialog.py:6713
+#: src/bin/kim_settings_dialog.py:5536 src/bin/kim_settings_dialog.py:5595
 msgid "Environment overrides"
 msgstr ""
 
@@ -2543,7 +2557,7 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3211
+#: src/bin/kim_extensions_dialog.py:3281
 msgid "Errors"
 msgstr ""
 
@@ -2564,11 +2578,11 @@ msgstr ""
 msgid "Exact {tag} editing is currently qualified for JPEG images"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5885
+#: src/bin/kim_settings_dialog.py:4989
 msgid "Example: image_resized_2.jpg"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5267
+#: src/bin/kim_settings_dialog.py:4371
 #, python-brace-format
 msgid "Example: {path}"
 msgstr ""
@@ -2577,11 +2591,11 @@ msgstr ""
 msgid "Exclude blocked images from this operation"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4529
+#: src/bin/kim_extensions_dialog.py:4543
 msgid "Exclude selected corrections"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1613
+#: src/bin/kim_dates_unified.py:1603
 #, python-brace-format
 msgid "Exclude {count} blocked image from this operation"
 msgid_plural "Exclude {count} blocked images from this operation"
@@ -2593,7 +2607,7 @@ msgstr[1] ""
 msgid "Excluded {excluded}; opening {eligible} in Metadata Editor."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2990
+#: src/bin/kim_settings_dialog.py:2094
 msgid "Excludes recipes, images, caches and unrelated application configuration."
 msgstr ""
 
@@ -2615,7 +2629,7 @@ msgstr ""
 msgid "ExifTool group: {group}"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1018
+#: src/bin/kim_health_inspection.py:1047
 msgid "ExifTool reported no metadata validation issues."
 msgstr ""
 
@@ -2636,7 +2650,7 @@ msgstr ""
 msgid "Expand all"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5761 src/bin/kim_settings_dialog.py:7611
+#: src/bin/kim_settings_dialog.py:4865 src/bin/kim_settings_dialog.py:6494
 msgid "Expand execution details automatically"
 msgstr ""
 
@@ -2644,7 +2658,7 @@ msgstr ""
 msgid "Expand the image to inspect its field details."
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1067
+#: src/bin/kim_health_inspection.py:1096
 msgid "Expected suffix: ."
 msgstr ""
 
@@ -2656,41 +2670,41 @@ msgstr ""
 msgid "Explicitly empty"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2699 src/bin/kim_settings_dialog.py:6722
+#: src/bin/kim_settings_dialog.py:1803 src/bin/kim_settings_dialog.py:5604
 msgid "Export configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1066
+#: src/bin/kim_settings_checkpoints.py:950
 msgid "Export exceeds its size limit."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4054
+#: src/bin/kim_extensions_dialog.py:4122
 msgid "Export image health report"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1158
+#: src/bin/kim_extensions_dialog.py:898
 msgid "Export inspection report"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1156
+#: src/bin/kim_extensions_dialog.py:896
 msgid "Export inspection report…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1373 src/bin/kim_settings_dialog.py:1379
+#: src/bin/kim_settings_dialog.py:514 src/bin/kim_settings_dialog.py:520
 msgid "Export metadata profiles"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1283
+#: src/bin/kim_settings_dialog.py:424
 msgid "Export profiles…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4047 src/bin/kim_extensions_dialog.py:4082
-#: src/bin/kim_extensions_dialog.py:4091 src/bin/kim_extensions_dialog.py:4102
-#: src/bin/kim_extensions_dialog.py:4189 src/bin/kim_extensions_dialog.py:4195
+#: src/bin/kim_extensions_dialog.py:4115 src/bin/kim_extensions_dialog.py:4150
+#: src/bin/kim_extensions_dialog.py:4159 src/bin/kim_extensions_dialog.py:4170
+#: src/bin/kim_extensions_dialog.py:4212 src/bin/kim_extensions_dialog.py:4218
 msgid "Export report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1969
+#: src/bin/kim_settings_dialog.py:1110
 msgid "Export…"
 msgstr ""
 
@@ -2735,11 +2749,11 @@ msgstr ""
 msgid "Failed check"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1097 src/bin/kim_extensions_dialog.py:2443
+#: src/bin/kim_extensions_dialog.py:707 src/bin/kim_extensions_dialog.py:2208
 msgid "Failed checks"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8199
+#: src/bin/kim_settings_dialog.py:7065
 #, python-brace-format
 msgid "Failed during: {stage}."
 msgstr ""
@@ -2772,11 +2786,11 @@ msgstr ""
 msgid "Field already included"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1738
+#: src/bin/kim_settings_dialog.py:879
 msgid "Field collection:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1761
+#: src/bin/kim_extensions_dialog.py:1526
 msgid "File and image"
 msgstr ""
 
@@ -2788,7 +2802,7 @@ msgstr ""
 msgid "File information"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2789 src/bin/kim_health_model.py:55
+#: src/bin/kim_health_model.py:55
 msgid "File size"
 msgstr ""
 
@@ -2797,15 +2811,15 @@ msgstr ""
 msgid "Filename"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:125 src/bin/kim_settings_dialog.py:6544
+#: src/bin/kim_settings_dialog.py:145 src/bin/kim_settings_dialog.py:5426
 msgid "Filename collision handling"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5860
+#: src/bin/kim_settings_dialog.py:4964
 msgid "Filename collisions"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1498
+#: src/bin/kim_video_workflow_ui.py:1519
 msgid "Filename conflict"
 msgstr ""
 
@@ -2813,21 +2827,21 @@ msgstr ""
 msgid "Filename extension"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1069
+#: src/bin/kim_health_inspection.py:1098
 msgid "Filename extension matches detected format."
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1526
+#: src/bin/kim_video_workflow_ui.py:1547
 #, python-brace-format
 msgid "Filename for {name}:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6576 src/bin/kim_settings_dialog.py:6637
-#: src/bin/kim_settings_dialog.py:7601
+#: src/bin/kim_settings_dialog.py:5458 src/bin/kim_settings_dialog.py:5519
+#: src/bin/kim_settings_dialog.py:6484
 msgid "Filename label position"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1485
+#: src/bin/kim_video_workflow_ui.py:1506
 msgid "Filename unavailable."
 msgstr ""
 
@@ -2835,7 +2849,7 @@ msgstr ""
 msgid "Filename:"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1581
+#: src/bin/kim_dates_unified.py:1571
 msgid "Filenames and destinations come from the current KIMng preview plan, including collision handling."
 msgstr ""
 
@@ -2856,6 +2870,11 @@ msgstr ""
 msgid "Fill with center crop"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:3026
+#, python-brace-format
+msgid "Filtered by: {group}"
+msgstr ""
+
 #: src/bin/kim_video_workflow_ui.py:120
 msgid "Find a video by filename"
 msgstr ""
@@ -2864,12 +2883,12 @@ msgstr ""
 msgid "Find a video…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3231
+#: src/bin/kim_extensions_dialog.py:2726 src/bin/kim_extensions_dialog.py:3301
 msgid "Finding"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1370 src/bin/kim_extensions_dialog.py:3551
-#: src/bin/kim_extensions_dialog.py:3558 src/bin/kim_extensions_dialog.py:3569
+#: src/bin/kim_extensions_dialog.py:1110 src/bin/kim_extensions_dialog.py:3621
+#: src/bin/kim_extensions_dialog.py:3628 src/bin/kim_extensions_dialog.py:3639
 msgid "Findings"
 msgstr ""
 
@@ -2877,7 +2896,7 @@ msgstr ""
 msgid "Fit without cropping"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:766 src/bin/kim_extensions_dialog.py:774
+#: src/bin/kim_health_correction.py:304 src/bin/kim_health_correction.py:312
 msgid "Fix extension"
 msgstr ""
 
@@ -2913,7 +2932,7 @@ msgstr ""
 msgid "Font size"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6331
+#: src/bin/kim_settings_pages.py:83
 msgid "For KDE Plasma 6 and Dolphin"
 msgstr ""
 
@@ -2925,11 +2944,7 @@ msgstr ""
 msgid "Format"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2884
-msgid "Format and structure"
-msgstr ""
-
-#: src/bin/kim_settings_dialog.py:5382
+#: src/bin/kim_settings_dialog.py:4486
 msgid "Format-specific defaults"
 msgstr ""
 
@@ -2945,11 +2960,11 @@ msgstr ""
 msgid "Frames"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3851
+#: src/bin/kim_extensions_dialog.py:3921
 msgid "Frames observed: "
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6381
+#: src/bin/kim_settings_pages.py:133
 msgid "Free and open-source software."
 msgstr ""
 
@@ -3015,32 +3030,32 @@ msgstr ""
 msgid "GPS proposal mismatch"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:359 src/bin/kim_settings_dialog.py:2925
-#: src/bin/kim_settings_dialog.py:5043 src/bin/kim_settings_dialog.py:6735
+#: src/bin/kim_settings_checkpoints.py:236 src/bin/kim_settings_dialog.py:2029
+#: src/bin/kim_settings_dialog.py:4147 src/bin/kim_settings_dialog.py:5617
 msgid "General"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8137
+#: src/bin/kim_settings_checkpoints.py:1009
 msgid "General preferences changed after this dialog was opened. Close and reopen Settings to load the current configuration."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8178
+#: src/bin/kim_settings_checkpoints.py:1054
 msgid "General preferences changed before publication."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2615
+#: src/bin/kim_settings_checkpoints.py:707
 msgid "General preferences changed during checkpoint creation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8155
+#: src/bin/kim_settings_checkpoints.py:1023
 msgid "General preferences changed during preparation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8213 src/bin/kim_settings_dialog.py:8225
+#: src/bin/kim_settings_dialog.py:7079 src/bin/kim_settings_dialog.py:7091
 msgid "General preferences were not published."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8233
+#: src/bin/kim_settings_dialog.py:7099
 msgid "General preferences were published, but their final verification failed."
 msgstr ""
 
@@ -3048,11 +3063,12 @@ msgstr ""
 msgid "German"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6351
+#: src/bin/kim_settings_pages.py:103
 msgid "Git revision:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2783
+#: src/bin/kim_extensions_dialog.py:831 src/bin/kim_extensions_dialog.py:2355
+#: src/bin/kim_extensions_dialog.py:2611 src/bin/kim_extensions_dialog.py:2809
 #: src/bin/kim_metadata_inspection_ui.py:348
 #: src/bin/kim_settings_privacy.py:337
 msgid "Group"
@@ -3063,11 +3079,7 @@ msgctxt "Tag column"
 msgid "Group"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2751
-msgid "Group by:"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:1417
+#: src/bin/kim_extensions_dialog.py:1157
 msgid "Group recurring diagnostics across inspected images"
 msgstr ""
 
@@ -3075,7 +3087,7 @@ msgstr ""
 msgid "Grouped"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1409
+#: src/bin/kim_extensions_dialog.py:1149
 msgid "Grouped findings…"
 msgstr ""
 
@@ -3127,11 +3139,11 @@ msgctxt "Tag column"
 msgid "Identifier"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5867
+#: src/bin/kim_settings_dialog.py:4971
 msgid "If a planned filename already exists:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3040 src/bin/kim_metadata_editor.py:1450
+#: src/bin/kim_extensions_dialog.py:3117 src/bin/kim_metadata_editor.py:1450
 msgid "Image"
 msgstr ""
 
@@ -3139,24 +3151,32 @@ msgstr ""
 msgid "Image Capture Date"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4516 src/bin/kim_settings_dialog.py:4613
+#: src/bin/kim_settings_dialog.py:3620 src/bin/kim_settings_dialog.py:3717
 msgid "Image Health cache"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4712
+#: src/bin/kim_settings_dialog.py:3816
 #, python-brace-format
 msgid "Image Health cache could not be safely inspected or cleared. {reason}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4706
+#: src/bin/kim_settings_dialog.py:3810
 msgid "Image Health cache is in use. Close active inspections and refresh."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4554
+#: src/bin/kim_settings_dialog.py:3658
 msgid "Image Health cache usage has not been checked."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3918
+#: src/bin/kim_extensions_dialog.py:4378 src/bin/kim_extensions_dialog.py:4630
+msgid "Image Journey…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4377 src/bin/kim_extensions_dialog.py:4626
+msgid "Image Statistics…"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3988
 msgid "Image changed since inspection"
 msgstr ""
 
@@ -3164,7 +3184,7 @@ msgstr ""
 msgid "Image changed while decoding its preview."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:663
+#: src/bin/kim_health_correction.py:201
 msgid "Image content will remain unchanged. Original files will be kept."
 msgstr ""
 
@@ -3172,11 +3192,11 @@ msgstr ""
 msgid "Image decoding"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1684
+#: src/bin/kim_extensions_dialog.py:1449
 msgid "Image delivery"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1287
+#: src/bin/kim_extensions_dialog.py:1027
 msgid "Image details"
 msgstr ""
 
@@ -3192,11 +3212,11 @@ msgstr ""
 msgid "Image eligibility"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2755 src/bin/kim_video_contactsheet.py:1243
+#: src/bin/kim_video_contactsheet.py:1243
 msgid "Image format"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1071
+#: src/bin/kim_health_inspection.py:1100
 msgid "Image format could not be established."
 msgstr ""
 
@@ -3204,15 +3224,19 @@ msgstr ""
 msgid "Image headers checked; complete structural validation was not established."
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:759
+msgid "Image health categories"
+msgstr ""
+
 #: src/kim_locationgps.desktop.in:33
 msgid "Image journey map…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6613
+#: src/bin/kim_settings_dialog.py:5495
 msgid "Image location units"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5302
+#: src/bin/kim_settings_dialog.py:4406
 msgid "Image location units:"
 msgstr ""
 
@@ -3220,7 +3244,7 @@ msgstr ""
 msgid "Image metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5957
+#: src/bin/kim_settings_dialog.py:5061
 msgid "Image operations"
 msgstr ""
 
@@ -3233,13 +3257,13 @@ msgstr ""
 msgid "Image preview"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:361 src/bin/kim_settings_dialog.py:2942
-#: src/bin/kim_settings_dialog.py:5343 src/bin/kim_settings_dialog.py:5837
-#: src/bin/kim_settings_dialog.py:6749
+#: src/bin/kim_settings_checkpoints.py:238 src/bin/kim_settings_dialog.py:2046
+#: src/bin/kim_settings_dialog.py:4447 src/bin/kim_settings_dialog.py:4941
+#: src/bin/kim_settings_dialog.py:5631
 msgid "Image processing"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6338
+#: src/bin/kim_settings_pages.py:90
 msgid "Image processing, conversion, organization, metadata and reusable workflows integrated directly into Dolphin."
 msgstr ""
 
@@ -3263,7 +3287,7 @@ msgstr ""
 msgid "Image title"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6328
+#: src/bin/kim_settings_pages.py:80
 msgid "Image tools, right where you need them."
 msgstr ""
 
@@ -3272,8 +3296,8 @@ msgstr ""
 msgid "Image: {image}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2784 src/bin/kim_extensions_dialog.py:3232
-#: src/bin/kim_metadata_editor.py:2219
+#: src/bin/kim_extensions_dialog.py:2666 src/bin/kim_extensions_dialog.py:2729
+#: src/bin/kim_extensions_dialog.py:3302 src/bin/kim_metadata_editor.py:2219
 msgid "Images"
 msgstr ""
 
@@ -3281,35 +3305,35 @@ msgstr ""
 msgid "Images and XMP sidecars (*)"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4540
+#: src/bin/kim_extensions_dialog.py:4554
 msgid "Images with failed checks"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4543
+#: src/bin/kim_extensions_dialog.py:4557
 msgid "Images with limited coverage"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4539
+#: src/bin/kim_extensions_dialog.py:4553
 msgid "Images with warnings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2642 src/bin/kim_settings_dialog.py:6721
+#: src/bin/kim_settings_dialog.py:1746 src/bin/kim_settings_dialog.py:5603
 msgid "Import configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1312
+#: src/bin/kim_settings_dialog.py:453
 msgid "Import metadata profiles"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1282
+#: src/bin/kim_settings_dialog.py:423
 msgid "Import profiles…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1884
+#: src/bin/kim_settings_dialog.py:1025
 msgid "Import…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4812
+#: src/bin/kim_settings_dialog.py:3916
 msgid "Include absolute installation and configuration paths"
 msgstr ""
 
@@ -3317,7 +3341,7 @@ msgstr ""
 msgid "Include camera and lens"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5753
+#: src/bin/kim_settings_dialog.py:4857
 msgid "Include destination-opening controls in the After Report. Folders are not opened automatically."
 msgstr ""
 
@@ -3325,15 +3349,15 @@ msgstr ""
 msgid "Include image capture date"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3182
+#: src/bin/kim_extensions_dialog.py:3252
 msgid "Include limited diagnostic coverage"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4525
+#: src/bin/kim_extensions_dialog.py:4539
 msgid "Include selected corrections"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2998
+#: src/bin/kim_settings_dialog.py:2102
 #, python-brace-format
 msgid "Included: {name}"
 msgstr ""
@@ -3346,7 +3370,7 @@ msgstr ""
 msgid "Incomplete coordinate pair"
 msgstr ""
 
-#: src/bin/kim_settings_file.py:755
+#: src/bin/kim_settings_file.py:771
 msgid "Incomplete or unexpected Settings inventory."
 msgstr ""
 
@@ -3363,11 +3387,11 @@ msgstr ""
 msgid "Infinite looping."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4336
+#: src/bin/kim_settings_dialog.py:3440
 msgid "Information has not been collected."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5487
+#: src/bin/kim_settings_dialog.py:4591
 msgid "Initial resampling algorithm for new resize operations."
 msgstr ""
 
@@ -3402,7 +3426,7 @@ msgstr ""
 msgid "Inspect supported embedded EXIF JPEG thumbnail references."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1045
+#: src/bin/kim_extensions_dialog.py:655
 msgid "Inspect the selected images again using fresh observations."
 msgstr ""
 
@@ -3429,19 +3453,20 @@ msgstr ""
 msgid "Inspecting metadata: {completed} of {total}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1343 src/bin/kim_extensions_dialog.py:3230
+#: src/bin/kim_extensions_dialog.py:1083 src/bin/kim_extensions_dialog.py:2727
+#: src/bin/kim_extensions_dialog.py:3300
 msgid "Inspection"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2686
+#: src/bin/kim_extensions_dialog.py:2508
 msgid "Inspection cancelled. Completed results are retained. Corrections are unavailable."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2523
+#: src/bin/kim_extensions_dialog.py:2327
 msgid "Inspection complete"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1604
+#: src/bin/kim_dates_unified.py:1594
 msgid "Inspection failed"
 msgstr ""
 
@@ -3449,15 +3474,15 @@ msgstr ""
 msgid "Inspection failure"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2535
+#: src/bin/kim_extensions_dialog.py:2339
 msgid "Inspection incomplete"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2067
+#: src/bin/kim_extensions_dialog.py:1832
 msgid "Inspection profile"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1081
+#: src/bin/kim_extensions_dialog.py:691
 msgid "Inspection progress"
 msgstr ""
 
@@ -3469,37 +3494,37 @@ msgstr ""
 msgid "Inspection unavailable."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1002
+#: src/bin/kim_extensions_dialog.py:612
 msgid "Inspection:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6481
+#: src/bin/kim_settings_pages.py:233
 msgid "Installed HTML User Guide cannot be read."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6479
+#: src/bin/kim_settings_pages.py:231
 msgid "Installed HTML User Guide not found."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6456
+#: src/bin/kim_settings_pages.py:208
 #, python-brace-format
 msgid "Installed license could not be read: {error}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6461
+#: src/bin/kim_settings_pages.py:213
 msgid "Installed license not found."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6433
+#: src/bin/kim_settings_pages.py:185
 msgid "Installed release notes are unavailable."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6428
+#: src/bin/kim_settings_pages.py:180
 #, python-brace-format
 msgid "Installed release notes could not be read: {error}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2984
+#: src/bin/kim_settings_dialog.py:2088
 msgid "Integrity: Checksum verified"
 msgstr ""
 
@@ -3511,19 +3536,19 @@ msgstr ""
 msgid "Invalid ICC header or profile size."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:773
+#: src/bin/kim_settings_checkpoints.py:651
 msgid "Invalid checkpoint category selection."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:887
+#: src/bin/kim_settings_checkpoints.py:801
 msgid "Invalid checkpoint file type or size."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:544
+#: src/bin/kim_settings_checkpoints.py:422
 msgid "Invalid checkpoint payload."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:678
+#: src/bin/kim_settings_checkpoints.py:556
 #, python-brace-format
 msgid "Invalid checkpoint preference: {key}"
 msgstr ""
@@ -3533,23 +3558,24 @@ msgstr ""
 msgid "Invalid color: {key}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:525
+#: src/bin/kim_settings_checkpoints.py:403
 msgid "Invalid configuration checkpoint description."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:537
+#: src/bin/kim_settings_checkpoints.py:415
 msgid "Invalid configuration checkpoint structure."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:606 src/bin/kim_settings_dialog.py:615
+#: src/bin/kim_settings_checkpoints.py:484
+#: src/bin/kim_settings_checkpoints.py:493
 msgid "Invalid configuration checkpoint timestamp."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:599
+#: src/bin/kim_settings_checkpoints.py:477
 msgid "Invalid configuration checkpoint type."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:636
+#: src/bin/kim_settings_checkpoints.py:514
 msgid "Invalid configuration existence marker."
 msgstr ""
 
@@ -3563,7 +3589,7 @@ msgstr ""
 msgid "Invalid destination"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5154
+#: src/bin/kim_settings_dialog.py:4258
 msgid "Invalid destination folder"
 msgstr ""
 
@@ -3571,7 +3597,7 @@ msgstr ""
 msgid "Invalid embedded thumbnail orientation declaration."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:643
+#: src/bin/kim_settings_checkpoints.py:521
 msgid "Invalid general preference inventory."
 msgstr ""
 
@@ -3579,35 +3605,35 @@ msgstr ""
 msgid "Invalid image dimensions."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6015
+#: src/bin/kim_settings_dialog.py:5119
 msgid "Invalid label: use 1–32 letters, digits, _ or -"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:254
+#: src/bin/kim_settings_checkpoints.py:130
 msgid "Invalid metadata overview aliases."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:217
+#: src/bin/kim_settings_checkpoints.py:93
 msgid "Invalid metadata overview field inventory."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:266
+#: src/bin/kim_settings_checkpoints.py:142
 msgid "Invalid metadata overview field value."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:234
+#: src/bin/kim_settings_checkpoints.py:110
 msgid "Invalid metadata overview field."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:694
+#: src/bin/kim_settings_checkpoints.py:572
 msgid "Invalid metadata preference inventory."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:711
+#: src/bin/kim_settings_checkpoints.py:589
 msgid "Invalid metadata reading preferences."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2095
+#: src/bin/kim_settings_dialog.py:1236
 msgid "Invalid or incompatible checkpoint"
 msgstr ""
 
@@ -3615,11 +3641,11 @@ msgstr ""
 msgid "Invalid or protected metadata field"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1471 src/bin/kim_video_workflow_ui.py:1484
+#: src/bin/kim_video_workflow_ui.py:1492 src/bin/kim_video_workflow_ui.py:1505
 msgid "Invalid output filename"
 msgstr ""
 
-#: src/bin/kim_settings_file.py:761
+#: src/bin/kim_settings_file.py:777
 #, python-brace-format
 msgid "Invalid preference: {key}"
 msgstr ""
@@ -3632,11 +3658,11 @@ msgstr ""
 msgid "Invalid sampling range"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8110
+#: src/bin/kim_settings_dialog.py:6993
 msgid "Invalid settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2357
+#: src/bin/kim_settings_dialog.py:1498
 msgid "Invalid, incompatible or unreadable checkpoint"
 msgstr ""
 
@@ -3644,19 +3670,19 @@ msgstr ""
 msgid "Italian"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:115
+#: src/bin/kim_settings_dialog.py:135
 msgid "JPEG 2000 encoding mode"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5427
+#: src/bin/kim_settings_dialog.py:4531
 msgid "JPEG 2000 encoding mode:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:116
+#: src/bin/kim_settings_dialog.py:136
 msgid "JPEG 2000 lossy quality"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5450
+#: src/bin/kim_settings_dialog.py:4554
 msgid "JPEG 2000 lossy quality:"
 msgstr ""
 
@@ -3716,11 +3742,11 @@ msgstr ""
 msgid "JPEG embedded previews"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:113
+#: src/bin/kim_settings_dialog.py:133
 msgid "JPEG encoding mode"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:1019 src/bin/kim_settings_dialog.py:5386
+#: src/bin/kim_compress_core.py:1019 src/bin/kim_settings_dialog.py:4490
 msgid "JPEG encoding mode:"
 msgstr ""
 
@@ -3732,7 +3758,7 @@ msgstr ""
 msgid "JPEG quality"
 msgstr ""
 
-#: src/bin/kim_compress_core.py:1018 src/bin/kim_settings_dialog.py:5359
+#: src/bin/kim_compress_core.py:1018 src/bin/kim_settings_dialog.py:4463
 msgid "JPEG quality:"
 msgstr ""
 
@@ -3748,7 +3774,7 @@ msgstr ""
 msgid "JPEG · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2967
+#: src/bin/kim_extensions_dialog.py:3044
 msgid "JSON report (*.json)"
 msgstr ""
 
@@ -3768,15 +3794,15 @@ msgstr ""
 msgid "KIMng - Batch edit images"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:964
+#: src/bin/kim_extensions_dialog.py:574
 msgid "KIMng - Check image health"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3039
+#: src/bin/kim_settings_dialog.py:2143
 msgid "KIMng - Checkpoint details"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1609
+#: src/bin/kim_extensions_dialog.py:1374
 msgid "KIMng - Choose image health checks"
 msgstr ""
 
@@ -3812,15 +3838,11 @@ msgstr ""
 msgid "KIMng - Crop/Resize/Rotate"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1780
+#: src/bin/kim_settings_dialog.py:921
 msgid "KIMng - Edit metadata value"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2745
-msgid "KIMng - Image Health - Collection summary"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:3003
+#: src/bin/kim_extensions_dialog.py:3080
 msgid "KIMng - Image Health - Report comparison"
 msgstr ""
 
@@ -3840,7 +3862,7 @@ msgstr ""
 msgid "KIMng - Metadata/Organize"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1530
+#: src/bin/kim_settings_dialog.py:671
 msgid "KIMng - New metadata profile"
 msgstr ""
 
@@ -3852,15 +3874,15 @@ msgstr ""
 msgid "KIMng - Reduce GPS accuracy"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7853
+#: src/bin/kim_settings_dialog.py:6736
 msgid "KIMng - Review configuration changes"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2461
+#: src/bin/kim_settings_dialog.py:1602
 msgid "KIMng - Save configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4959
+#: src/bin/kim_settings_dialog.py:4063
 msgid "KIMng - Settings"
 msgstr ""
 
@@ -3868,7 +3890,7 @@ msgstr ""
 msgid "KIMng - Settings/About"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4797
+#: src/bin/kim_settings_dialog.py:3901
 msgid "KIMng - Support report"
 msgstr ""
 
@@ -3889,7 +3911,7 @@ msgstr ""
 msgid "KIMng - Web Export"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1210
+#: src/bin/kim_video_workflow_ui.py:1219
 #, python-brace-format
 msgid "KIMng - {action} - Review Changes"
 msgstr ""
@@ -3915,11 +3937,11 @@ msgstr ""
 msgid "KIMng Metadata Editor requires PySide6. Install the KIMng Qt runtime and try again."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2703
+#: src/bin/kim_settings_dialog.py:1807
 msgid "KIMng configuration checkpoints (*.json)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2644
+#: src/bin/kim_settings_dialog.py:1748
 msgid "KIMng configuration checkpoints (*.json);;All files (*)"
 msgstr ""
 
@@ -3927,11 +3949,11 @@ msgstr ""
 msgid "KIMng identifies formats from file content, not filename extensions. Search or filter the results to find specific images. Review Changes includes every extension mismatch, regardless of the current filter. Corrected copies keep the original image content. Original files are not overwritten. Unknown formats are not necessarily corrupt."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1380
+#: src/bin/kim_settings_dialog.py:521
 msgid "KIMng metadata profiles (*.json)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1313
+#: src/bin/kim_settings_dialog.py:454
 msgid "KIMng metadata profiles (*.json);;All files (*)"
 msgstr ""
 
@@ -3939,7 +3961,7 @@ msgstr ""
 msgid "KIMng saves new files without replacing existing ones. If a filename is taken, it adds a number. The final name is checked again when saving."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6369
+#: src/bin/kim_settings_pages.py:121
 msgid "KIMng source code and project updates"
 msgstr ""
 
@@ -3955,7 +3977,7 @@ msgstr ""
 msgid "KIMng – Compress"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3172
+#: src/bin/kim_extensions_dialog.py:3242
 msgid "KIMng – Image Health – Grouped findings"
 msgstr ""
 
@@ -3986,11 +4008,11 @@ msgstr ""
 msgid "Korean"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5856
+#: src/bin/kim_settings_dialog.py:4960
 msgid "Label position:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5478
+#: src/bin/kim_settings_dialog.py:4582
 msgid "Lanczos"
 msgstr ""
 
@@ -4042,11 +4064,11 @@ msgstr ""
 msgid "Lens serial number"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6464 src/bin/kim_settings_dialog.py:6797
+#: src/bin/kim_settings_dialog.py:5679 src/bin/kim_settings_pages.py:216
 msgid "License"
 msgstr ""
 
-#: src/bin/kim_health_model.py:104
+#: src/bin/kim_health_findings.py:704 src/bin/kim_health_model.py:104
 msgid "Limited"
 msgstr ""
 
@@ -4055,12 +4077,16 @@ msgstr ""
 msgid "Limited checks"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2788 src/bin/kim_extensions_dialog.py:3214
+#: src/bin/kim_extensions_dialog.py:3284
 msgid "Limited coverage"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2445
+#: src/bin/kim_extensions_dialog.py:2210
 msgid "Limited diagnostic coverage"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2791
+msgid "Limited individual checks may occur on images with warnings or advisories. This differs from the overall Not fully checked status."
 msgstr ""
 
 #: src/bin/kim_live_photo_dialog.py:194
@@ -4075,7 +4101,7 @@ msgstr ""
 msgid "Live Photo publication was incomplete."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5325
+#: src/bin/kim_settings_dialog.py:4429
 msgid "Load OpenStreetMap tiles automatically when displaying maps."
 msgstr ""
 
@@ -4095,7 +4121,7 @@ msgstr ""
 msgid "Load comparison"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5321
+#: src/bin/kim_settings_dialog.py:4425
 msgid "Load maps automatically"
 msgstr ""
 
@@ -4103,11 +4129,11 @@ msgstr ""
 msgid "Load profile values into the fields below, then review the proposed changes."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7956
+#: src/bin/kim_settings_dialog.py:6839
 msgid "Load selected configuration preferences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7952
+#: src/bin/kim_settings_dialog.py:6835
 msgid "Load selected preferences"
 msgstr ""
 
@@ -4163,7 +4189,7 @@ msgstr ""
 msgid "Loading pinned value…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3908 src/bin/kim_extensions_dialog.py:3959
+#: src/bin/kim_extensions_dialog.py:3978 src/bin/kim_extensions_dialog.py:4029
 #: src/bin/kim_metadata_browser.py:1926 src/bin/kim_metadata_browser.py:2937
 #: src/bin/kim_metadata_browser.py:3026 src/bin/kim_metadata_editor.py:3992
 msgid "Loading preview…"
@@ -4183,13 +4209,13 @@ msgstr ""
 msgid "Location"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:364 src/bin/kim_settings_dialog.py:2963
-#: src/bin/kim_settings_dialog.py:5294 src/bin/kim_settings_dialog.py:6079
-#: src/bin/kim_settings_dialog.py:6771
+#: src/bin/kim_settings_checkpoints.py:242 src/bin/kim_settings_dialog.py:2067
+#: src/bin/kim_settings_dialog.py:4398 src/bin/kim_settings_dialog.py:5183
+#: src/bin/kim_settings_dialog.py:5653
 msgid "Location and maps"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7602
+#: src/bin/kim_settings_dialog.py:6485
 msgid "Location units"
 msgstr ""
 
@@ -4197,8 +4223,8 @@ msgstr ""
 msgid "Lock frame aspect ratio"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5066 src/bin/kim_settings_dialog.py:6539
-#: src/bin/kim_settings_dialog.py:7600
+#: src/bin/kim_settings_dialog.py:4170 src/bin/kim_settings_dialog.py:5421
+#: src/bin/kim_settings_dialog.py:6483
 msgid "Lock output policy"
 msgstr ""
 
@@ -4209,11 +4235,11 @@ msgid_plural "Long text ({count} characters)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_settings_dialog.py:5430
+#: src/bin/kim_settings_dialog.py:4534
 msgid "Lossless"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5429
+#: src/bin/kim_settings_dialog.py:4533
 msgid "Lossy"
 msgstr ""
 
@@ -4225,15 +4251,15 @@ msgstr ""
 msgid "MakerNotes"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4459 src/bin/kim_settings_dialog.py:4772
+#: src/bin/kim_settings_dialog.py:3563 src/bin/kim_settings_dialog.py:3876
 msgid "Map cache"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4466
+#: src/bin/kim_settings_dialog.py:3570
 msgid "Map cache usage has not been checked."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5319
+#: src/bin/kim_settings_dialog.py:4423
 msgid "Maps"
 msgstr ""
 
@@ -4245,7 +4271,7 @@ msgstr ""
 msgid "Matching"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4998
+#: src/bin/kim_settings_dialog.py:4102
 msgid "Matching settings"
 msgstr ""
 
@@ -4262,9 +4288,9 @@ msgctxt "Structure column"
 msgid "Member"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4327 src/bin/kim_settings_dialog.py:3151
-#: src/bin/kim_settings_dialog.py:6045 src/bin/kim_settings_dialog.py:6078
-#: src/bin/kim_settings_dialog.py:6763 src/bin/kim_settings_dialog.py:7906
+#: src/bin/kim_extensions_dialog.py:4337 src/bin/kim_settings_dialog.py:2255
+#: src/bin/kim_settings_dialog.py:5149 src/bin/kim_settings_dialog.py:5182
+#: src/bin/kim_settings_dialog.py:5645 src/bin/kim_settings_dialog.py:6789
 msgid "Metadata"
 msgstr ""
 
@@ -4276,7 +4302,7 @@ msgstr ""
 msgid "Metadata alignment"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1766
+#: src/bin/kim_extensions_dialog.py:1531
 msgid "Metadata and embedded content"
 msgstr ""
 
@@ -4320,7 +4346,7 @@ msgstr ""
 msgid "Metadata family"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1243
+#: src/bin/kim_settings_dialog.py:384
 msgid "Metadata field"
 msgstr ""
 
@@ -4341,7 +4367,7 @@ msgstr ""
 msgid "Metadata not loaded"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:366 src/bin/kim_settings_dialog.py:2971
+#: src/bin/kim_settings_checkpoints.py:244 src/bin/kim_settings_dialog.py:2075
 msgid "Metadata overview fields"
 msgstr ""
 
@@ -4349,36 +4375,36 @@ msgstr ""
 msgid "Metadata overview fields changed. Reopen the preferences before saving."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3018
+#: src/bin/kim_settings_dialog.py:2122
 #, python-brace-format
 msgid "Metadata overview fields: {value}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8212
+#: src/bin/kim_settings_dialog.py:7078
 msgid "Metadata preferences were saved and verified."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8221
+#: src/bin/kim_settings_dialog.py:7087
 #, python-brace-format
 msgid "Metadata preferences: {path}"
 msgstr ""
 
 #: src/bin/kim_health_policy.py:146 src/bin/kim_metadata_editor.py:1924
-#: src/bin/kim_settings_dialog.py:1218
+#: src/bin/kim_settings_dialog.py:359
 msgid "Metadata profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1322
+#: src/bin/kim_settings_dialog.py:463
 msgid "Metadata profile document exceeds its size limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:363 src/bin/kim_settings_dialog.py:1210
-#: src/bin/kim_settings_dialog.py:2959 src/bin/kim_settings_dialog.py:6604
-#: src/bin/kim_settings_dialog.py:7597
+#: src/bin/kim_settings_checkpoints.py:241 src/bin/kim_settings_dialog.py:351
+#: src/bin/kim_settings_dialog.py:2063 src/bin/kim_settings_dialog.py:5486
+#: src/bin/kim_settings_dialog.py:6480
 msgid "Metadata profiles"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1677
+#: src/bin/kim_extensions_dialog.py:1442
 msgid "Metadata quality"
 msgstr ""
 
@@ -4390,7 +4416,7 @@ msgstr ""
 msgid "Metadata reader diagnostics do not necessarily indicate damaged image data. Use Check image health for a broader inspection."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:365 src/bin/kim_settings_dialog.py:2967
+#: src/bin/kim_settings_checkpoints.py:243 src/bin/kim_settings_dialog.py:2071
 msgid "Metadata reading preferences"
 msgstr ""
 
@@ -4400,16 +4426,16 @@ msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1233 src/bin/kim_metadata_editor.py:865
 #: src/bin/kim_metadata_editor.py:868 src/bin/kim_metadata_editor.py:4422
-#: src/bin/kim_settings_dialog.py:3168 src/bin/kim_settings_dialog.py:6601
-#: src/bin/kim_settings_dialog.py:7768
+#: src/bin/kim_settings_dialog.py:2272 src/bin/kim_settings_dialog.py:5483
+#: src/bin/kim_settings_dialog.py:6651
 msgid "Metadata reading priority"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7261
+#: src/bin/kim_settings_dialog.py:6143
 msgid "Metadata reading priority is invalid."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3011
+#: src/bin/kim_settings_dialog.py:2115
 #, python-brace-format
 msgid "Metadata reading priority: {value}"
 msgstr ""
@@ -4430,7 +4456,7 @@ msgstr ""
 msgid "Metadata settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8224
+#: src/bin/kim_settings_dialog.py:7090
 msgid "Metadata storage may have changed partially."
 msgstr ""
 
@@ -4453,15 +4479,15 @@ msgstr ""
 msgid "Metadata unavailable: {error}"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1037
+#: src/bin/kim_health_inspection.py:1066
 msgid "Metadata validation exceeded its time limit."
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1008
+#: src/bin/kim_health_inspection.py:1037
 msgid "Metadata validator returned an unsuccessful result."
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1023
+#: src/bin/kim_health_inspection.py:1052
 msgid "Metadata was inspected, but complete validation was not established."
 msgstr ""
 
@@ -4500,12 +4526,12 @@ msgid "More than one pending draft targets this representation"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:873 src/bin/kim_metadata_inspection_ui.py:668
-#: src/bin/kim_settings_dialog.py:3228
+#: src/bin/kim_settings_dialog.py:2332
 msgid "Move down"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:872 src/bin/kim_metadata_inspection_ui.py:667
-#: src/bin/kim_settings_dialog.py:3223
+#: src/bin/kim_settings_dialog.py:2327
 msgid "Move up"
 msgstr ""
 
@@ -4526,7 +4552,7 @@ msgstr ""
 msgid "Multiple values ({sources}), choose a source on Edit metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1795
+#: src/bin/kim_settings_dialog.py:936
 msgid "Multiple values, one per line"
 msgstr ""
 
@@ -4534,7 +4560,7 @@ msgstr ""
 msgid "Name"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5201
+#: src/bin/kim_settings_dialog.py:4305
 msgid "Named subfolder"
 msgstr ""
 
@@ -4559,15 +4585,15 @@ msgstr ""
 msgid "Native inspection exceeded its time limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5480
+#: src/bin/kim_settings_dialog.py:4584
 msgid "Nearest-neighbor"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5798
+#: src/bin/kim_settings_dialog.py:4902
 msgid "Never"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5726
+#: src/bin/kim_settings_dialog.py:4830
 msgid "Never automatically"
 msgstr ""
 
@@ -4576,11 +4602,11 @@ msgstr ""
 msgid "New destination {source}: {tag} requires explicit authorization"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5692
+#: src/bin/kim_settings_dialog.py:4796
 msgid "New processing defaults are saved but not yet applied to operations."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1560
+#: src/bin/kim_settings_dialog.py:701
 msgid "New profile name:"
 msgstr ""
 
@@ -4593,7 +4619,7 @@ msgstr ""
 msgid "New {source}: {tag}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1222
+#: src/bin/kim_settings_dialog.py:363
 msgid "New…"
 msgstr ""
 
@@ -4667,15 +4693,15 @@ msgstr ""
 msgid "No changes proposed for this image."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6171
+#: src/bin/kim_settings_dialog.py:5275
 msgid "No completed performance reports are available."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8053
+#: src/bin/kim_settings_dialog.py:6936
 msgid "No configuration changes are required."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2427
+#: src/bin/kim_settings_dialog.py:1568
 msgid "No configuration checkpoints."
 msgstr ""
 
@@ -4707,7 +4733,7 @@ msgstr ""
 msgid "No explicit repeat declaration."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8207 src/bin/kim_settings_dialog.py:8242
+#: src/bin/kim_settings_dialog.py:7073 src/bin/kim_settings_dialog.py:7108
 msgid "No general configuration was published."
 msgstr ""
 
@@ -4720,7 +4746,7 @@ msgstr ""
 msgid "No language qualification"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7094
+#: src/bin/kim_settings_dialog.py:5976
 msgid "No matching settings."
 msgstr ""
 
@@ -4728,7 +4754,7 @@ msgstr ""
 msgid "No metadata diagnostics for the current image"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1957
+#: src/bin/kim_extensions_dialog.py:1722
 msgid "No metadata profiles available."
 msgstr ""
 
@@ -4744,12 +4770,12 @@ msgstr ""
 msgid "No output planned"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1319 src/bin/kim_extensions_dialog.py:2558
-#: src/bin/kim_extensions_dialog.py:3627
+#: src/bin/kim_extensions_dialog.py:1059 src/bin/kim_extensions_dialog.py:2373
+#: src/bin/kim_extensions_dialog.py:3697
 msgid "No preview"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1093 src/bin/kim_extensions_dialog.py:2439
+#: src/bin/kim_extensions_dialog.py:703 src/bin/kim_extensions_dialog.py:2204
 #: src/bin/kim_health_policy.py:168 src/bin/kim_health_policy.py:179
 msgid "No problems detected"
 msgstr ""
@@ -4770,15 +4796,11 @@ msgstr ""
 msgid "No repeat declaration."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8215
+#: src/bin/kim_settings_dialog.py:7081
 msgid "No rollback of unrelated metadata keys was attempted."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2927
-msgid "No saved inspection results reused."
-msgstr ""
-
-#: src/bin/kim_settings_dialog.py:4720
+#: src/bin/kim_settings_dialog.py:3824
 msgid "No saved inspection results."
 msgstr ""
 
@@ -4802,7 +4824,7 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5200
+#: src/bin/kim_settings_dialog.py:4304
 msgctxt "destination subfolder"
 msgid "None"
 msgstr ""
@@ -4836,24 +4858,24 @@ msgstr ""
 msgid "Not checked"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4423 src/bin/kim_settings_dialog.py:5095
-#: src/bin/kim_settings_dialog.py:5179
+#: src/bin/kim_metadata_editor.py:4423 src/bin/kim_settings_dialog.py:4199
+#: src/bin/kim_settings_dialog.py:4283
 msgid "Not configured"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1098 src/bin/kim_extensions_dialog.py:2444
+#: src/bin/kim_extensions_dialog.py:708 src/bin/kim_extensions_dialog.py:2209
 msgid "Not fully checked"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4542
+#: src/bin/kim_extensions_dialog.py:4556
 msgid "Not fully checked images"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3015 src/bin/kim_settings_dialog.py:3022
+#: src/bin/kim_settings_dialog.py:2119 src/bin/kim_settings_dialog.py:2126
 msgid "Not included"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3000
+#: src/bin/kim_settings_dialog.py:2104
 #, python-brace-format
 msgid "Not included: {name}"
 msgstr ""
@@ -4881,21 +4903,21 @@ msgstr ""
 msgid "Not specified"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8500
+#: src/bin/kim_settings_dialog.py:7360
 msgid "OK"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7651 src/bin/kim_settings_dialog.py:7776
-#: src/bin/kim_settings_dialog.py:7777
+#: src/bin/kim_settings_dialog.py:6534 src/bin/kim_settings_dialog.py:6659
+#: src/bin/kim_settings_dialog.py:6660
 msgid "Off"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5744 src/bin/kim_settings_dialog.py:7608
+#: src/bin/kim_settings_dialog.py:4848 src/bin/kim_settings_dialog.py:6491
 msgid "Offer to open destination folders"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7651 src/bin/kim_settings_dialog.py:7776
-#: src/bin/kim_settings_dialog.py:7777
+#: src/bin/kim_settings_dialog.py:6534 src/bin/kim_settings_dialog.py:6659
+#: src/bin/kim_settings_dialog.py:6660
 msgid "On"
 msgstr ""
 
@@ -4915,11 +4937,11 @@ msgstr ""
 msgid "One value per line"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5329
+#: src/bin/kim_settings_dialog.py:4433
 msgid "Online map tiles are requested from an external map service. Leave automatic loading disabled to avoid automatic tile requests."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2988
+#: src/bin/kim_settings_dialog.py:2092
 msgid "Only included preferences will be restored."
 msgstr ""
 
@@ -4928,23 +4950,23 @@ msgstr ""
 msgid "Only qualified embedded descriptive metadata changes will be written."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2193
+#: src/bin/kim_settings_dialog.py:1334
 msgid "Only regular checkpoint files can be deleted."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5797
+#: src/bin/kim_settings_dialog.py:4901
 msgid "Only when KIMng is inactive"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5725
+#: src/bin/kim_settings_dialog.py:4829
 msgid "Only when warnings or errors occur"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7606
+#: src/bin/kim_settings_dialog.py:6489
 msgid "Open After Report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5722
+#: src/bin/kim_settings_dialog.py:4826
 msgid "Open After Report:"
 msgstr ""
 
@@ -4956,11 +4978,11 @@ msgstr ""
 msgid "Open All tags to read complete metadata."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6494
+#: src/bin/kim_settings_pages.py:246
 msgid "Open User Guide…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4364 src/bin/kim_extensions_dialog.py:4591
+#: src/bin/kim_extensions_dialog.py:4373 src/bin/kim_extensions_dialog.py:4605
 msgid "Open image"
 msgstr ""
 
@@ -4968,11 +4990,11 @@ msgstr ""
 msgid "Open images"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6156 src/bin/kim_settings_dialog.py:6617
+#: src/bin/kim_settings_dialog.py:5260 src/bin/kim_settings_dialog.py:5499
 msgid "Open latest report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6470
+#: src/bin/kim_settings_pages.py:222
 msgid "Open the installed KIMng User Guide in your default web browser."
 msgstr ""
 
@@ -4980,11 +5002,11 @@ msgstr ""
 msgid "Open the loaded images in the read-only Metadata Editor"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4325
+#: src/bin/kim_settings_dialog.py:3429
 msgid "Open this page to inspect the installation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6131 src/bin/kim_settings_dialog.py:6616
+#: src/bin/kim_settings_dialog.py:5235 src/bin/kim_settings_dialog.py:5498
 msgid "Open trace directory"
 msgstr ""
 
@@ -4997,7 +5019,7 @@ msgstr ""
 msgid "Operation"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5202
+#: src/bin/kim_settings_dialog.py:4306
 msgid "Operation-specific subfolder"
 msgstr ""
 
@@ -5005,15 +5027,15 @@ msgstr ""
 msgid "Optimize JPEG Huffman Coding"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:114 src/bin/kim_settings_dialog.py:5407
+#: src/bin/kim_settings_dialog.py:134 src/bin/kim_settings_dialog.py:4511
 msgid "Optimize JPEG encoding"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5415
+#: src/bin/kim_settings_dialog.py:4519
 msgid "Optimize JPEG entropy coding without changing the selected quality setting."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6373
+#: src/bin/kim_settings_pages.py:125
 msgid "Original KIM6 project"
 msgstr ""
 
@@ -5021,7 +5043,7 @@ msgstr ""
 msgid "Original capture date"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1442
+#: src/bin/kim_video_workflow_ui.py:1463
 msgid "Original videos are not modified. Approved output filenames will not change."
 msgstr ""
 
@@ -5058,13 +5080,13 @@ msgstr ""
 msgid "Output exceeds the 32 megapixel or 12,000 pixel limit"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:362 src/bin/kim_settings_dialog.py:2950
-#: src/bin/kim_settings_dialog.py:5843 src/bin/kim_settings_dialog.py:6039
-#: src/bin/kim_settings_dialog.py:6755
+#: src/bin/kim_settings_checkpoints.py:239 src/bin/kim_settings_dialog.py:2054
+#: src/bin/kim_settings_dialog.py:4947 src/bin/kim_settings_dialog.py:5143
+#: src/bin/kim_settings_dialog.py:5637
 msgid "Output filenames"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6636 src/bin/kim_settings_dialog.py:7599
+#: src/bin/kim_settings_dialog.py:5518 src/bin/kim_settings_dialog.py:6482
 msgid "Output policy"
 msgstr ""
 
@@ -5077,11 +5099,12 @@ msgstr ""
 msgid "Overlay at bottom"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:946 src/bin/kim_metadata_editor.py:2448
+#: src/bin/kim_extensions_dialog.py:816 src/bin/kim_metadata_browser.py:946
+#: src/bin/kim_metadata_editor.py:2448
 msgid "Overview"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7832
+#: src/bin/kim_settings_dialog.py:6715
 #, python-brace-format
 msgid "Overview field {index}"
 msgstr ""
@@ -5114,7 +5137,12 @@ msgstr ""
 msgid "PSD Compatibility"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1883
+#: src/bin/kim_extensions_dialog.py:2963
+#, python-brace-format
+msgid "Partial inspection: {count} images."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:1648
 msgid "Partially checked items are required preliminary checks. Click one to include it as an independent inspection result."
 msgstr ""
 
@@ -5123,7 +5151,7 @@ msgstr ""
 msgid "Passed"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1057
+#: src/bin/kim_extensions_dialog.py:667
 msgid "Passed means the selected qualified checks passed. Unsupported representations remain limited. Auxiliary validation covers qualified JPEG representations. Other formats and unsupported checks remain limited."
 msgstr ""
 
@@ -5153,25 +5181,25 @@ msgstr[1] ""
 msgid "Pending edit for this source"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8214
+#: src/bin/kim_settings_dialog.py:7080
 msgid "Pending general changes remain in this dialog."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7685
+#: src/bin/kim_settings_dialog.py:6568
 msgid "Pending settings changes"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6094 src/bin/kim_settings_dialog.py:6150
-#: src/bin/kim_settings_dialog.py:6170 src/bin/kim_settings_dialog.py:6183
-#: src/bin/kim_settings_dialog.py:6217 src/bin/kim_settings_dialog.py:6228
+#: src/bin/kim_settings_dialog.py:5198 src/bin/kim_settings_dialog.py:5254
+#: src/bin/kim_settings_dialog.py:5274 src/bin/kim_settings_dialog.py:5287
+#: src/bin/kim_settings_dialog.py:5321 src/bin/kim_settings_dialog.py:5332
 msgid "Performance diagnostics"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6229
+#: src/bin/kim_settings_dialog.py:5333
 msgid "Performance reports could not be safely cleared."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2835
+#: src/bin/kim_settings_dialog.py:1939
 #, python-brace-format
 msgid ""
 "Permanently delete this checkpoint?\n"
@@ -5179,7 +5207,7 @@ msgid ""
 "{name}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2839
+#: src/bin/kim_settings_dialog.py:1943
 #, python-brace-format
 msgid ""
 "Permanently delete this unavailable checkpoint?\n"
@@ -5187,18 +5215,14 @@ msgid ""
 "{name}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2845
+#: src/bin/kim_settings_dialog.py:1949
 #, python-brace-format
 msgid "Permanently delete {count} selected checkpoint?"
 msgid_plural "Permanently delete {count} selected checkpoints?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_extensions_dialog.py:2919
-msgid "Persistent cache disabled."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:1691
+#: src/bin/kim_extensions_dialog.py:1456
 msgid "Photographic RAW inspection"
 msgstr ""
 
@@ -5214,15 +5238,15 @@ msgstr ""
 msgid "Placement"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4790
+#: src/bin/kim_settings_dialog.py:3894
 msgid "Plaintext system information copied to clipboard."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5816
+#: src/bin/kim_settings_dialog.py:4920
 msgid "Play completion sound"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5825
+#: src/bin/kim_settings_dialog.py:4929
 msgid "Play the desktop notification sound when reporting a completed operation."
 msgstr ""
 
@@ -5238,20 +5262,20 @@ msgstr ""
 msgid "Possible camera metadata offset problems"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7883
+#: src/bin/kim_settings_dialog.py:6766
 msgid "Preference"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5081 src/bin/kim_settings_dialog.py:5096
-#: src/bin/kim_settings_dialog.py:6541 src/bin/kim_settings_dialog.py:7596
+#: src/bin/kim_settings_dialog.py:4185 src/bin/kim_settings_dialog.py:4200
+#: src/bin/kim_settings_dialog.py:5423 src/bin/kim_settings_dialog.py:6479
 msgid "Preferred destination folder"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5130
+#: src/bin/kim_settings_dialog.py:4234
 msgid "Preferred destination folder validation"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5120
+#: src/bin/kim_settings_dialog.py:4224
 msgid "Preferred destination folder:"
 msgstr ""
 
@@ -5259,7 +5283,7 @@ msgstr ""
 msgid "Preferred source is ambiguous for this image"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5852
+#: src/bin/kim_settings_dialog.py:4956
 msgid "Prefix (web_image.jpg)"
 msgstr ""
 
@@ -5284,7 +5308,7 @@ msgstr ""
 msgid "Present but empty"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5071
+#: src/bin/kim_settings_dialog.py:4175
 msgid "Prevent compatible operation dialogs from overriding the selected default."
 msgstr ""
 
@@ -5292,7 +5316,7 @@ msgstr ""
 msgid "Preview colors are approximate."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1954
+#: src/bin/kim_settings_dialog.py:1095
 msgid "Preview configuration changes before restoration"
 msgstr ""
 
@@ -5300,12 +5324,12 @@ msgstr ""
 msgid "Preview only. No output will be created."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1872
+#: src/bin/kim_settings_dialog.py:1013
 msgid "Preview restoring all supported preferences to their defaults"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3876 src/bin/kim_extensions_dialog.py:3949
-#: src/bin/kim_extensions_dialog.py:3960 src/bin/kim_metadata_editor.py:3744
+#: src/bin/kim_extensions_dialog.py:3946 src/bin/kim_extensions_dialog.py:4019
+#: src/bin/kim_extensions_dialog.py:4030 src/bin/kim_metadata_editor.py:3744
 msgid "Preview unavailable"
 msgstr ""
 
@@ -5318,7 +5342,7 @@ msgstr ""
 msgid "Previous"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3010
+#: src/bin/kim_extensions_dialog.py:3087
 msgid "Previous: {previous:,} images · Current: {current:,} images · In both: {common:,} images · Changes: {changes:,}"
 msgstr ""
 
@@ -5342,7 +5366,7 @@ msgstr ""
 msgid "Primary image and embedded thumbnail have different orientation declarations. The thumbnail may have been independently rotated."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2428
+#: src/bin/kim_extensions_dialog.py:2193
 msgid "Problems and warnings"
 msgstr ""
 
@@ -5350,35 +5374,27 @@ msgstr ""
 msgid "Processing software"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2790
-msgid "Processing time (s)"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2880
-msgid "Processing time by inspection:"
-msgstr ""
-
 #: src/bin/kim_health_policy.py:316
 msgid "Profile inspection unavailable."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2056 src/bin/kim_settings_dialog.py:1659
+#: src/bin/kim_extensions_dialog.py:1821 src/bin/kim_settings_dialog.py:800
 msgid "Profile name:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1862 src/bin/kim_settings_dialog.py:1215
+#: src/bin/kim_extensions_dialog.py:1627 src/bin/kim_settings_dialog.py:356
 msgid "Profile:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6073
+#: src/bin/kim_settings_dialog.py:5177
 msgid "Profiles"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1365
+#: src/bin/kim_settings_dialog.py:506
 msgid "Profiles imported into pending Settings. Use Apply or OK to save."
 msgstr ""
 
-#: src/bin/kim_compress_core.py:1014 src/bin/kim_settings_dialog.py:5390
+#: src/bin/kim_compress_core.py:1014 src/bin/kim_settings_dialog.py:4494
 msgid "Progressive"
 msgstr ""
 
@@ -5386,7 +5402,7 @@ msgstr ""
 msgid "Progressive JPEG"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6363
+#: src/bin/kim_settings_pages.py:115
 msgid "Project"
 msgstr ""
 
@@ -5394,7 +5410,7 @@ msgstr ""
 msgid "Propose GPS reconciliation"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:674 src/bin/kim_metadata_editor.py:1156
+#: src/bin/kim_health_correction.py:212 src/bin/kim_metadata_editor.py:1156
 msgid "Proposed"
 msgstr ""
 
@@ -5415,6 +5431,11 @@ msgstr ""
 #: src/bin/kim_metadata_editor.py:1532
 #, python-brace-format
 msgid "Provenance: {sources}"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2959
+#, python-brace-format
+msgid "Provisional analysis: {count} images."
 msgstr ""
 
 #: src/bin/kim_live_photo_dialog.py:130
@@ -5466,19 +5487,19 @@ msgstr ""
 msgid "Qualified tag: {name}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5446
+#: src/bin/kim_settings_dialog.py:4550
 msgid "Quality used for lossy JPEG 2000 encoding."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5371
+#: src/bin/kim_settings_dialog.py:4475
 msgid "Quality values are format-specific and are not directly comparable between formats."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1669
+#: src/bin/kim_extensions_dialog.py:1434
 msgid "Quick integrity check"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1673
+#: src/bin/kim_extensions_dialog.py:1438
 msgid "Raster integrity"
 msgstr ""
 
@@ -5499,7 +5520,7 @@ msgstr ""
 msgid "Read-only: metadata writing is not supported for this image format."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6068
+#: src/bin/kim_settings_dialog.py:5172
 msgid "Reading and synchronization"
 msgstr ""
 
@@ -5515,7 +5536,7 @@ msgstr ""
 msgid "Reading metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3155
+#: src/bin/kim_settings_dialog.py:2259
 msgid "Reading priority"
 msgstr ""
 
@@ -5528,20 +5549,20 @@ msgstr ""
 msgid "Reading…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:767 src/bin/kim_extensions_dialog.py:775
+#: src/bin/kim_health_correction.py:305 src/bin/kim_health_correction.py:313
 #: src/bin/kim_video_workflow_ui.py:840
 msgid "Ready"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1037 src/bin/kim_extensions_dialog.py:4369
+#: src/bin/kim_extensions_dialog.py:647 src/bin/kim_extensions_dialog.py:4380
 msgid "Recheck"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4533
+#: src/bin/kim_extensions_dialog.py:4547
 msgid "Recheck by result"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4521
+#: src/bin/kim_extensions_dialog.py:4535
 msgid "Recheck selected images"
 msgstr ""
 
@@ -5549,13 +5570,22 @@ msgstr ""
 msgid "Recipe editor…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3005
+#: src/bin/kim_settings_dialog.py:2109
 #, python-brace-format
 msgid "Recognized preferences: {count}"
 msgstr ""
 
 #: src/bin/kim_compress_core.py:218
 msgid "Recommended"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2760
+msgid "Recurring semantic findings across the collection. Counts represent affected images, not repeated diagnostics."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2713
+#, python-brace-format
+msgid "Recurring: {finding}"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:2044
@@ -5574,24 +5604,24 @@ msgstr ""
 msgid "Reduced-resolution preview. Timestamps indicate requested seek positions."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4344 src/bin/kim_settings_dialog.py:4502
-#: src/bin/kim_settings_dialog.py:4567
+#: src/bin/kim_settings_dialog.py:3448 src/bin/kim_settings_dialog.py:3606
+#: src/bin/kim_settings_dialog.py:3671
 msgid "Refresh"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1893 src/bin/kim_settings_dialog.py:1897
+#: src/bin/kim_settings_dialog.py:1034 src/bin/kim_settings_dialog.py:1038
 msgid "Refresh checkpoint history"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4504
+#: src/bin/kim_settings_dialog.py:3608
 msgid "Refresh map cache usage"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2189
+#: src/bin/kim_settings_dialog.py:1330
 msgid "Refusing to delete a symbolic link in the checkpoint directory."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6350
+#: src/bin/kim_settings_pages.py:102
 msgid "Release status:"
 msgstr ""
 
@@ -5611,7 +5641,7 @@ msgstr ""
 msgid "Remove audio (copy video)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4753
+#: src/bin/kim_settings_dialog.py:3857
 msgid ""
 "Remove cached OpenStreetMap tiles?\n"
 "\n"
@@ -5620,7 +5650,7 @@ msgid ""
 "Maps may need to download their tiles again."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1272
+#: src/bin/kim_settings_dialog.py:413
 msgid "Remove fields"
 msgstr ""
 
@@ -5655,7 +5685,7 @@ msgstr ""
 msgid "Remove metadata…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4637
+#: src/bin/kim_settings_dialog.py:3741
 msgid ""
 "Remove saved Image Health inspection results?\n"
 "\n"
@@ -5670,7 +5700,7 @@ msgstr ""
 msgid "Removed from Browser overview"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6219
+#: src/bin/kim_settings_dialog.py:5323
 #, python-brace-format
 msgid "Removed {count} completed performance report."
 msgid_plural "Removed {count} completed performance reports."
@@ -5681,7 +5711,7 @@ msgstr[1] ""
 msgid "Removes embedded information such as camera details, dates, GPS, copyright and color profiles. Use the more specific removal options if you want to keep other information."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2745
+#: src/bin/kim_settings_dialog.py:1849
 msgid "Rename configuration checkpoint"
 msgstr ""
 
@@ -5689,23 +5719,23 @@ msgstr ""
 msgid "Rename images…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1336
+#: src/bin/kim_settings_dialog.py:477
 msgid "Rename imported metadata profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1658
+#: src/bin/kim_settings_dialog.py:799
 msgid "Rename metadata profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2789
+#: src/bin/kim_settings_dialog.py:1893
 msgid "Renamed checkpoint exceeds its size limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1223 src/bin/kim_settings_dialog.py:1964
+#: src/bin/kim_settings_dialog.py:364 src/bin/kim_settings_dialog.py:1105
 msgid "Rename…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8226 src/bin/kim_settings_dialog.py:8236
+#: src/bin/kim_settings_dialog.py:7092 src/bin/kim_settings_dialog.py:7102
 msgid "Reopen Settings before retrying."
 msgstr ""
 
@@ -5717,7 +5747,7 @@ msgstr ""
 msgid "Replace GPS proposal"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1826
+#: src/bin/kim_settings_dialog.py:967
 msgid "Replace all metadata profiles with the built-in collections?"
 msgstr ""
 
@@ -5725,7 +5755,7 @@ msgstr ""
 msgid "Replace keywords"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2075
+#: src/bin/kim_extensions_dialog.py:1840
 msgid "Replace saved checks"
 msgstr ""
 
@@ -5733,16 +5763,20 @@ msgstr ""
 msgid "Replace the existing GPS proposal with a newly inspected proposal?"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2076
+#: src/bin/kim_extensions_dialog.py:1841
 #, python-brace-format
 msgid "Replace the saved profile named {name}?"
 msgstr ""
 
-#: src/bin/kim_dates_unified.py:1573
+#: src/bin/kim_dates_unified.py:1563
 msgid "Replacement mode: review every Replace action above."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4196
+#: src/bin/kim_extensions_dialog.py:925
+msgid "Report comparison and inspection cache"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:4219
 msgid "Report saved to:"
 msgstr ""
 
@@ -5751,23 +5785,23 @@ msgstr ""
 msgid "Representation: {source}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5871
+#: src/bin/kim_settings_dialog.py:4975
 msgid "Require conflict resolution"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1783 src/bin/kim_extensions_dialog.py:1785
+#: src/bin/kim_extensions_dialog.py:1548 src/bin/kim_extensions_dialog.py:1550
 msgid "Required"
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:1047
+#: src/bin/kim_health_inspection.py:1076
 msgid "Required metadata observations are unavailable."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:117
+#: src/bin/kim_settings_dialog.py:137
 msgid "Resampling algorithm"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5475
+#: src/bin/kim_settings_dialog.py:4579
 msgid "Resampling algorithm:"
 msgstr ""
 
@@ -5775,15 +5809,15 @@ msgstr ""
 msgid "Reset"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6718
+#: src/bin/kim_settings_dialog.py:5600
 msgid "Reset all preferences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1867
+#: src/bin/kim_settings_dialog.py:1008
 msgid "Reset all…"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1360
+#: src/bin/kim_video_workflow_ui.py:1381
 msgid "Reset filename"
 msgstr ""
 
@@ -5795,7 +5829,7 @@ msgstr ""
 msgid "Resize custom…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5471
+#: src/bin/kim_settings_dialog.py:4575
 msgid "Resize defaults"
 msgstr ""
 
@@ -5819,32 +5853,32 @@ msgstr ""
 msgid "Resize to fit 1600 × 1600"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5887
+#: src/bin/kim_settings_dialog.py:4991
 msgid "Resolve the filename conflict before applying."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3098
+#: src/bin/kim_settings_dialog.py:2202
 msgid "Restoration controls are not available."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6720
+#: src/bin/kim_settings_dialog.py:5602
 msgid "Restore configuration checkpoint"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:874 src/bin/kim_metadata_inspection_ui.py:670
-#: src/bin/kim_settings_dialog.py:7115
+#: src/bin/kim_settings_dialog.py:5997
 msgid "Restore defaults"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7119
+#: src/bin/kim_settings_dialog.py:6001
 msgid "Restore defaults for the selected category. Changes are not saved until you select Apply or OK."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8491
+#: src/bin/kim_settings_dialog.py:7351
 msgid "Restore defaults for this category"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1825
+#: src/bin/kim_settings_dialog.py:966
 msgid "Restore metadata profile defaults"
 msgstr ""
 
@@ -5852,23 +5886,23 @@ msgstr ""
 msgid "Restore the automatically generated filename"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8495
+#: src/bin/kim_settings_dialog.py:7355
 msgid "Restore the current category to its defaults. Changes are not written until Apply or OK is selected."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7885
+#: src/bin/kim_settings_dialog.py:6768
 msgid "Restored"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8036
+#: src/bin/kim_settings_dialog.py:6919
 msgid "Restored preferences are pending. Click Apply or OK to save them, or Cancel to discard."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1950
+#: src/bin/kim_settings_dialog.py:1091
 msgid "Restore…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1343
+#: src/bin/kim_extensions_dialog.py:1083
 msgid "Result"
 msgstr ""
 
@@ -5877,20 +5911,20 @@ msgstr ""
 msgid "Retry metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4544
+#: src/bin/kim_settings_dialog.py:3648
 msgid "Reuse qualified format, structure and decoding observations between inspections. Metadata and sidecars are still checked separately. Explicit Recheck always performs a fresh inspection."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3127
+#: src/bin/kim_extensions_dialog.py:3200
 msgid "Reuse qualified structural and decoding results during subsequent inspections. Metadata and sidecars are always checked separately."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3114 src/bin/kim_settings_dialog.py:4527
-#: src/bin/kim_settings_dialog.py:6623
+#: src/bin/kim_extensions_dialog.py:3187 src/bin/kim_settings_dialog.py:3631
+#: src/bin/kim_settings_dialog.py:5505
 msgid "Reuse saved inspection results"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:735
+#: src/bin/kim_health_correction.py:273
 msgid "Review Changes"
 msgstr ""
 
@@ -5902,15 +5936,15 @@ msgstr ""
 msgid "Review changes"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4734
+#: src/bin/kim_extensions_dialog.py:4777
 msgid "Review corrections"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2368
+#: src/bin/kim_extensions_dialog.py:2133
 msgid "Review corrections ({count:,})…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1466
+#: src/bin/kim_extensions_dialog.py:1223
 msgid "Review corrections…"
 msgstr ""
 
@@ -5918,7 +5952,7 @@ msgstr ""
 msgid "Review the storage targets and any required permissions below before opening Review changes."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4804
+#: src/bin/kim_settings_dialog.py:3908
 msgid "Review this report before copying or saving it. Nothing is sent automatically."
 msgstr ""
 
@@ -5978,7 +6012,7 @@ msgstr ""
 msgid "Russian"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3026
+#: src/bin/kim_settings_dialog.py:2130
 msgid "SHA-256:"
 msgstr ""
 
@@ -5990,51 +6024,51 @@ msgstr ""
 msgid "Sampling range exceeds supported limits"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8505
+#: src/bin/kim_settings_dialog.py:7365
 msgid "Save any pending preferences and close Settings."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1746
+#: src/bin/kim_extensions_dialog.py:1511
 msgid "Save as…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2468 src/bin/kim_settings_dialog.py:2540
+#: src/bin/kim_settings_dialog.py:1609 src/bin/kim_settings_dialog.py:1681
 msgid "Save checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1879
+#: src/bin/kim_settings_dialog.py:1020
 msgid "Save checkpoint…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6719
+#: src/bin/kim_settings_dialog.py:5601
 msgid "Save configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2055
+#: src/bin/kim_extensions_dialog.py:1820
 msgid "Save custom checks"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7687
+#: src/bin/kim_settings_dialog.py:6570
 msgid "Save or discard your existing preference changes before starting a restoration."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8514
+#: src/bin/kim_settings_dialog.py:7374
 msgid "Save pending preferences and keep Settings open. Unavailable when there are no changes or a preference is invalid."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4853
+#: src/bin/kim_settings_dialog.py:3957
 msgid "Save report…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4867
+#: src/bin/kim_settings_dialog.py:3971
 msgid "Save support report"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1739
+#: src/bin/kim_extensions_dialog.py:1504
 msgid "Saved checks:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4717
+#: src/bin/kim_settings_dialog.py:3821
 msgid "Saved inspection results cleared."
 msgstr ""
 
@@ -6069,31 +6103,35 @@ msgstr ""
 msgid "Search fields or enter a technical tag name"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1140
+#: src/bin/kim_extensions_dialog.py:865 src/bin/kim_extensions_dialog.py:2247
 msgid "Search filenames or paths…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3201
+#: src/bin/kim_extensions_dialog.py:3271
 msgid "Search findings or affected images…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4981
+#: src/bin/kim_extensions_dialog.py:868
+msgid "Search image inventory"
+msgstr ""
+
+#: src/bin/kim_settings_dialog.py:4085
 msgid "Search preference names and categories. Use Tab to reach matching settings and Enter to open a selected result."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4978
+#: src/bin/kim_settings_dialog.py:4082
 msgid "Search settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4987
+#: src/bin/kim_settings_dialog.py:4091
 msgid "Search settings (Ctrl+F or Ctrl+K)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4977
+#: src/bin/kim_settings_dialog.py:4081
 msgid "Search settings…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5028
+#: src/bin/kim_settings_dialog.py:4132
 msgid "Search status"
 msgstr ""
 
@@ -6101,8 +6139,12 @@ msgstr ""
 msgid "Search tag names, values, groups or identifiers"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2160 src/bin/kim_settings_dialog.py:2202
+#: src/bin/kim_settings_dialog.py:1301 src/bin/kim_settings_dialog.py:1343
 msgid "Select a configuration checkpoint first."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2806
+msgid "Select a group to show its images in the inventory."
 msgstr ""
 
 #: src/bin/kim_health_inspection.py:173
@@ -6113,12 +6155,12 @@ msgstr ""
 msgid "Select a tag to inspect its details"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3259
+#: src/bin/kim_extensions_dialog.py:3329
 msgid "Select affected images"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1628 src/bin/kim_metadata_editor.py:2230
-#: src/bin/kim_settings_dialog.py:2509
+#: src/bin/kim_extensions_dialog.py:1393 src/bin/kim_metadata_editor.py:2230
+#: src/bin/kim_settings_dialog.py:1650
 msgid "Select all"
 msgstr ""
 
@@ -6142,11 +6184,11 @@ msgstr ""
 msgid "Select an image to inspect its metadata."
 msgstr ""
 
-#: src/bin/kim_video_contactsheet.py:1469
+#: src/bin/kim_video_contactsheet.py:1483
 msgid "Select an inspected video."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:46
+#: src/bin/kim_health_correction.py:15
 msgid "Select an ordinary file with no symlinks or hardlink aliases"
 msgstr ""
 
@@ -6162,7 +6204,7 @@ msgstr ""
 msgid "Select exactly one JPEG or HEIC still and its MOV companion."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4619
+#: src/bin/kim_extensions_dialog.py:4645
 msgid "Select exactly two images to compare metadata."
 msgstr ""
 
@@ -6170,7 +6212,7 @@ msgstr ""
 msgid "Select exactly two images to compare their metadata"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:3707
+#: src/bin/kim_metadata_browser.py:3709
 msgid "Select exactly two images to compare their metadata."
 msgstr ""
 
@@ -6178,7 +6220,7 @@ msgstr ""
 msgid "Select exactly two images to compare their metadata. Use Ctrl+click in the list and choose Compare images."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:907
+#: src/bin/kim_extensions_dialog.py:517
 msgid "Select images or a folder in Dolphin."
 msgstr ""
 
@@ -6199,15 +6241,15 @@ msgstr ""
 msgid "Select preview frame {index}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2965
+#: src/bin/kim_extensions_dialog.py:3042
 msgid "Select previous image health report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7873
+#: src/bin/kim_settings_dialog.py:6756
 msgid "Select the categories to restore. Your saved preferences will not change until you click Apply or OK in Settings."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1618
+#: src/bin/kim_extensions_dialog.py:1383
 msgid "Select the inspections you want to perform. Required checks are included automatically."
 msgstr ""
 
@@ -6223,7 +6265,7 @@ msgstr ""
 msgid "Select two or more images with Ctrl+click or Shift+click"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2230
+#: src/bin/kim_extensions_dialog.py:1995
 msgid "Selected checks: "
 msgstr ""
 
@@ -6240,7 +6282,7 @@ msgstr ""
 msgid "Selected images: {images} · Proposed fields: {fields}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1392
+#: src/bin/kim_extensions_dialog.py:1132
 msgid "Selected inspection findings"
 msgstr ""
 
@@ -6276,15 +6318,15 @@ msgstr ""
 msgid "Set dates…"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5704
+#: src/bin/kim_settings_dialog.py:4808
 msgid "Settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5016
+#: src/bin/kim_settings_dialog.py:4120
 msgid "Settings categories"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7135
+#: src/bin/kim_settings_dialog.py:6017
 msgid "Settings validation errors"
 msgstr ""
 
@@ -6292,8 +6334,12 @@ msgstr ""
 msgid "Settings…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3229
+#: src/bin/kim_extensions_dialog.py:2728 src/bin/kim_extensions_dialog.py:3299
 msgid "Severity"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2667 src/bin/kim_extensions_dialog.py:2730
+msgid "Share"
 msgstr ""
 
 #: src/bin/kim_video_workflow_ui.py:273
@@ -6309,7 +6355,7 @@ msgstr ""
 msgid "Show in Browser overview"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4365 src/bin/kim_extensions_dialog.py:4596
+#: src/bin/kim_extensions_dialog.py:4374 src/bin/kim_extensions_dialog.py:4610
 msgid "Show in Dolphin"
 msgstr ""
 
@@ -6332,23 +6378,23 @@ msgstr ""
 msgid "Show in {destination}. Press Space or open the context menu."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5770
+#: src/bin/kim_settings_dialog.py:4874
 msgid "Show individual processing results when the After Report opens."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1121
+#: src/bin/kim_extensions_dialog.py:731
 msgid "Show matching inspection results"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5794
+#: src/bin/kim_settings_dialog.py:4898
 msgid "Show notifications:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2090
+#: src/bin/kim_settings_dialog.py:1231
 msgid "Show problem…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1379 src/bin/kim_extensions_dialog.py:3187
+#: src/bin/kim_extensions_dialog.py:1119 src/bin/kim_extensions_dialog.py:3257
 msgid "Show technical diagnostics"
 msgstr ""
 
@@ -6364,7 +6410,7 @@ msgstr ""
 msgid "Show video filename"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1145
+#: src/bin/kim_extensions_dialog.py:885
 msgid "Show:"
 msgstr ""
 
@@ -6386,7 +6432,7 @@ msgstr ""
 msgid "Skip"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5870
+#: src/bin/kim_settings_dialog.py:4974
 msgid "Skip the image"
 msgstr ""
 
@@ -6406,7 +6452,7 @@ msgstr ""
 msgid "Software (EXIF IFD0)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2908
+#: src/bin/kim_settings_dialog.py:2012
 msgid "Some checkpoints could not be deleted"
 msgstr ""
 
@@ -6468,7 +6514,7 @@ msgstr ""
 msgid "Source dimensions pending"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:675
+#: src/bin/kim_health_correction.py:213
 msgid "Source directory"
 msgstr ""
 
@@ -6480,7 +6526,7 @@ msgstr ""
 msgid "Source or sidecars changed while reading metadata. Select the image again to retry."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6352
+#: src/bin/kim_settings_pages.py:104
 msgid "Source status:"
 msgstr ""
 
@@ -6527,7 +6573,7 @@ msgstr ""
 msgid "Start time"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1558
+#: src/bin/kim_settings_dialog.py:699
 msgid "Start with:"
 msgstr ""
 
@@ -6540,7 +6586,7 @@ msgstr ""
 msgid "State"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:677 src/bin/kim_health_model.py:53
+#: src/bin/kim_health_correction.py:215 src/bin/kim_health_model.py:53
 #: src/bin/kim_metadata_browser.py:145
 msgid "Status"
 msgstr ""
@@ -6553,15 +6599,15 @@ msgstr ""
 msgid "Storage targets"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2433
+#: src/bin/kim_settings_dialog.py:1574
 msgid "Storage usage includes validated checkpoints only. Unavailable checkpoints are not modified."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:298
+#: src/bin/kim_settings_checkpoints.py:174
 msgid "Stored metadata overview preferences are invalid."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:303
+#: src/bin/kim_settings_checkpoints.py:179
 msgid "Stored metadata overview preferences are too large."
 msgstr ""
 
@@ -6573,23 +6619,23 @@ msgid_plural "Structured value ({count} elements)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_settings_dialog.py:124 src/bin/kim_settings_dialog.py:6543
+#: src/bin/kim_settings_dialog.py:144 src/bin/kim_settings_dialog.py:5425
 msgid "Subfolder name"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5227
+#: src/bin/kim_settings_dialog.py:4331
 msgid "Subfolder name:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5282
+#: src/bin/kim_settings_dialog.py:4386
 msgid "Subfolder preferences are saved but not yet applied to operations."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5851
+#: src/bin/kim_settings_dialog.py:4955
 msgid "Suffix (image_web.jpg)"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3812
+#: src/bin/kim_extensions_dialog.py:3882
 msgid "Suggested filename: "
 msgstr ""
 
@@ -6597,11 +6643,11 @@ msgstr ""
 msgid "Suggested suffix"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6621
+#: src/bin/kim_settings_dialog.py:5503
 msgid "Support report"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4357
+#: src/bin/kim_settings_dialog.py:3461
 msgid "Support report…"
 msgstr ""
 
@@ -6625,8 +6671,8 @@ msgstr ""
 msgid "Sync IPTC and XMP applies only to embedded XMP and IPTC-IIM"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:879 src/bin/kim_settings_dialog.py:3281
-#: src/bin/kim_settings_dialog.py:7775
+#: src/bin/kim_metadata_editor.py:879 src/bin/kim_settings_dialog.py:2385
+#: src/bin/kim_settings_dialog.py:6658
 msgid "Sync IPTC and XMP by default"
 msgstr ""
 
@@ -6639,21 +6685,21 @@ msgstr ""
 msgid "Sync applies to embedded XMP and IPTC-IIM only."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3272
+#: src/bin/kim_settings_dialog.py:2376
 msgid "Synchronization"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4300 src/bin/kim_settings_dialog.py:4323
-#: src/bin/kim_settings_dialog.py:6245 src/bin/kim_settings_dialog.py:6619
-#: src/bin/kim_settings_dialog.py:6778
+#: src/bin/kim_settings_dialog.py:3404 src/bin/kim_settings_dialog.py:3427
+#: src/bin/kim_settings_dialog.py:5349 src/bin/kim_settings_dialog.py:5501
+#: src/bin/kim_settings_dialog.py:5660
 msgid "System information"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4441
+#: src/bin/kim_settings_dialog.py:3545
 msgid "System information collected."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4410
+#: src/bin/kim_settings_dialog.py:3514
 msgid "System information could not be collected."
 msgstr ""
 
@@ -6688,7 +6734,7 @@ msgstr ""
 msgid "Technical details…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3338
+#: src/bin/kim_extensions_dialog.py:3408
 msgid "Technical diagnostics"
 msgstr ""
 
@@ -6696,7 +6742,7 @@ msgstr ""
 msgid "Text color"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4869
+#: src/bin/kim_settings_dialog.py:3973
 msgid "Text files (*.txt)"
 msgstr ""
 
@@ -6720,15 +6766,15 @@ msgstr ""
 msgid "The available metadata reader does not recognize some manufacturer-specific data. This does not establish damaged image data."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4614
+#: src/bin/kim_settings_dialog.py:3718
 msgid "The cache preference could not be saved."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:719
+#: src/bin/kim_settings_checkpoints.py:597
 msgid "The checkpoint contains no preferences."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5886
+#: src/bin/kim_settings_dialog.py:4990
 msgid "The conflicting image is skipped."
 msgstr ""
 
@@ -6736,7 +6782,7 @@ msgstr ""
 msgid "The date and time the image was taken, stored inside the image as metadata. This is different from the file's modification date."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4895
+#: src/bin/kim_settings_dialog.py:3999
 msgid "The destination already exists or is not writable. Choose a new filename."
 msgstr ""
 
@@ -6748,7 +6794,7 @@ msgstr ""
 msgid "The first available supported source is shown when editing an image."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6477
+#: src/bin/kim_settings_pages.py:229
 msgid "The illustrated HTML User Guide opens in your default browser."
 msgstr ""
 
@@ -6764,7 +6810,7 @@ msgstr ""
 msgid "The metadata extractor does not recognize this DDS representation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:288
+#: src/bin/kim_settings_checkpoints.py:164
 msgid "The metadata overview store could not be synchronized."
 msgstr ""
 
@@ -6772,7 +6818,7 @@ msgstr ""
 msgid "The metadata preference file changed during publication. Reopen the preferences."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:180
+#: src/bin/kim_settings_checkpoints.py:56
 msgid "The metadata preference store could not be synchronized."
 msgstr ""
 
@@ -6784,15 +6830,15 @@ msgstr ""
 msgid "The metadata validator does not recognize one or more field values. Their intended meaning cannot be established from this diagnostic alone."
 msgstr ""
 
-#: src/bin/kim_health_inspection.py:949
+#: src/bin/kim_health_inspection.py:978
 msgid "The metadata validator does not recognize this DDS representation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7349
+#: src/bin/kim_settings_dialog.py:6231
 msgid "The pending Settings inventory is incomplete."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6184
+#: src/bin/kim_settings_dialog.py:5288
 msgid "The performance report could not be opened."
 msgstr ""
 
@@ -6800,19 +6846,19 @@ msgstr ""
 msgid "The preferred source has multiple values. Inspect the alternatives before editing."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6151
+#: src/bin/kim_settings_dialog.py:5255
 msgid "The private trace directory could not be opened."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2980
+#: src/bin/kim_extensions_dialog.py:3057
 msgid "The report exceeds the 64 MiB import limit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2177 src/bin/kim_settings_dialog.py:2221
+#: src/bin/kim_settings_dialog.py:1318 src/bin/kim_settings_dialog.py:1362
 msgid "The selected checkpoint changed. Refresh the checkpoint history."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8045
+#: src/bin/kim_settings_dialog.py:6928
 msgid "The selected preferences have been loaded. Review them in Settings and click Apply or OK to save the restoration."
 msgstr ""
 
@@ -6836,11 +6882,11 @@ msgstr ""
 msgid "Their exact targets appear in Review changes."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1374
+#: src/bin/kim_settings_dialog.py:515
 msgid "There are no custom metadata profiles to export."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6661
+#: src/bin/kim_settings_dialog.py:5543
 msgid "These environment variables are present in the current session. Applicable workflows may use their values instead of saved preferences."
 msgstr ""
 
@@ -6852,7 +6898,7 @@ msgstr ""
 msgid "This auxiliary check is not qualified for the source representation."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7845
+#: src/bin/kim_settings_dialog.py:6728
 msgid "This checkpoint contains the same supported preferences as the current configuration."
 msgstr ""
 
@@ -6876,11 +6922,11 @@ msgstr ""
 msgid "This field is unchanged."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1325
+#: src/bin/kim_settings_dialog.py:466
 msgid "This file contains no custom metadata profiles."
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1499
+#: src/bin/kim_video_workflow_ui.py:1520
 #, python-brace-format
 msgid "This filename conflicts with the output for {name}"
 msgstr ""
@@ -6897,7 +6943,7 @@ msgstr ""
 msgid "This operation is blocked. No output is planned."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5902
+#: src/bin/kim_settings_dialog.py:5006
 msgid "This preference applies to planning only and is not yet active. Existing collision protection remains unchanged."
 msgstr ""
 
@@ -6937,11 +6983,11 @@ msgstr ""
 msgid "Transfer characteristics"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:118 src/bin/kim_settings_dialog.py:5518
+#: src/bin/kim_settings_dialog.py:138 src/bin/kim_settings_dialog.py:4622
 msgid "Transparency background color"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5496
+#: src/bin/kim_settings_dialog.py:4600
 msgid "Transparency handling"
 msgstr ""
 
@@ -6950,11 +6996,11 @@ msgctxt "Structure column"
 msgid "Type"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1482
+#: src/bin/kim_settings_dialog.py:623
 msgid "Unable to change metadata profile"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2624
+#: src/bin/kim_settings_dialog.py:1732
 msgid "Unable to create checkpoint"
 msgstr ""
 
@@ -6963,27 +7009,27 @@ msgstr ""
 msgid "Unable to decode sampled video frame at {time}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2893 src/bin/kim_settings_dialog.py:2906
+#: src/bin/kim_settings_dialog.py:1997 src/bin/kim_settings_dialog.py:2010
 msgid "Unable to delete checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2733
+#: src/bin/kim_settings_dialog.py:1837
 msgid "Unable to export checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1393
+#: src/bin/kim_settings_dialog.py:534
 msgid "Unable to export metadata profiles"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2678
+#: src/bin/kim_settings_dialog.py:1782
 msgid "Unable to import checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1360
+#: src/bin/kim_settings_dialog.py:501
 msgid "Unable to import metadata profiles"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3088
+#: src/bin/kim_settings_dialog.py:2192
 msgid "Unable to inspect checkpoint"
 msgstr ""
 
@@ -6992,27 +7038,27 @@ msgstr ""
 msgid "Unable to load metadata profiles: {error}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8590
+#: src/bin/kim_settings_dialog.py:7450
 msgid "Unable to open KIMng settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2816
+#: src/bin/kim_settings_dialog.py:1920
 msgid "Unable to rename checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3110
+#: src/bin/kim_settings_dialog.py:2214
 msgid "Unable to restore checkpoint"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8255
+#: src/bin/kim_settings_dialog.py:7121
 msgid "Unable to save KIMng settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4893
+#: src/bin/kim_settings_dialog.py:3997
 msgid "Unable to save support report"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:744 src/bin/kim_settings_dialog.py:2339
+#: src/bin/kim_metadata_editor.py:744 src/bin/kim_settings_dialog.py:1480
 msgid "Unavailable"
 msgstr ""
 
@@ -7027,16 +7073,16 @@ msgstr ""
 msgid "Unchanged sidecar"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2169 src/bin/kim_settings_dialog.py:2213
-#: src/bin/kim_settings_dialog.py:2874
+#: src/bin/kim_settings_dialog.py:1310 src/bin/kim_settings_dialog.py:1354
+#: src/bin/kim_settings_dialog.py:1978
 msgid "Unexpected checkpoint location."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:580
+#: src/bin/kim_settings_checkpoints.py:458
 msgid "Unexpected configuration checkpoint fields."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:239
+#: src/bin/kim_settings_checkpoints.py:115
 msgid "Unexpected metadata overview field properties."
 msgstr ""
 
@@ -7044,14 +7090,16 @@ msgstr ""
 msgid "Unique image identifier"
 msgstr ""
 
-#: src/bin/kim_health_findings.py:695 src/bin/kim_health_findings.py:704
-#: src/bin/kim_health_findings.py:710 src/bin/kim_health_model.py:101
-#: src/bin/kim_video_workflow_ui.py:433 src/bin/kim_video_workflow_ui.py:464
-#: src/bin/kim_video_workflow_ui.py:498 src/bin/kim_video_workflow_ui.py:507
+#: src/bin/kim_health_findings.py:697 src/bin/kim_health_findings.py:705
+#: src/bin/kim_health_findings.py:710 src/bin/kim_health_findings.py:719
+#: src/bin/kim_health_findings.py:725 src/bin/kim_health_findings.py:730
+#: src/bin/kim_health_model.py:101 src/bin/kim_video_workflow_ui.py:433
+#: src/bin/kim_video_workflow_ui.py:464 src/bin/kim_video_workflow_ui.py:498
+#: src/bin/kim_video_workflow_ui.py:507
 msgid "Unknown"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3644 src/bin/kim_metadata_editor.py:4002
+#: src/bin/kim_extensions_dialog.py:3714 src/bin/kim_metadata_editor.py:4002
 msgid "Unknown format"
 msgstr ""
 
@@ -7064,7 +7112,7 @@ msgstr ""
 msgid "Unknown pixel format"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1797
+#: src/bin/kim_video_workflow_ui.py:1833
 msgid "Unknown review outcome."
 msgstr ""
 
@@ -7088,11 +7136,11 @@ msgstr ""
 msgid "Unrecognized metadata values"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:896
+#: src/bin/kim_settings_checkpoints.py:810
 msgid "Unsafe local checkpoint ownership or permissions."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8294
+#: src/bin/kim_settings_dialog.py:7153
 msgid "Unsaved settings"
 msgstr ""
 
@@ -7108,7 +7156,7 @@ msgstr ""
 msgid "Unsupported XML declarations: "
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:589
+#: src/bin/kim_settings_checkpoints.py:467
 msgid "Unsupported configuration checkpoint schema."
 msgstr ""
 
@@ -7116,12 +7164,12 @@ msgstr ""
 msgid "Unsupported declared encoding: "
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7996
+#: src/bin/kim_settings_dialog.py:6879
 #, python-brace-format
 msgid "Unsupported restoration value: {key}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:631
+#: src/bin/kim_settings_checkpoints.py:509
 msgid "Unsupported saved configuration schema."
 msgstr ""
 
@@ -7134,19 +7182,19 @@ msgstr ""
 msgid "Usage terms"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7365
+#: src/bin/kim_settings_dialog.py:6247
 msgid "Use 1 to 32 letters, digits, underscores or hyphens. Start with a letter or digit."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3173
+#: src/bin/kim_settings_dialog.py:2277
 msgid "Use Move up, Move down, or drag an item to change the reading priority."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1426
+#: src/bin/kim_settings_dialog.py:567
 msgid "Use New… and Copy another profile to customize this collection."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2068
+#: src/bin/kim_extensions_dialog.py:1833
 msgid "Use a name of at most 100 characters."
 msgstr ""
 
@@ -7154,15 +7202,15 @@ msgstr ""
 msgid "Use each image’s preferred source and show every target in Review changes"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1900
+#: src/bin/kim_extensions_dialog.py:1665
 msgid "Use selected checks"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5019
+#: src/bin/kim_settings_dialog.py:4123
 msgid "Use the arrow keys to select a category. Press Alt+Right to move to its controls."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5001
+#: src/bin/kim_settings_dialog.py:4105
 msgid "Use the arrow keys to select a matching setting and Enter to open it."
 msgstr ""
 
@@ -7170,11 +7218,11 @@ msgstr ""
 msgid "Use the current value from KIMng Settings for this batch instead of your custom value. The preview shows the value that will be applied."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:3160
+#: src/bin/kim_settings_dialog.py:2264
 msgid "Use the first available supported value in this order."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5810
+#: src/bin/kim_settings_dialog.py:4914
 msgid "Use the native desktop notification system to report processing results."
 msgstr ""
 
@@ -7190,7 +7238,7 @@ msgstr ""
 msgid "Use this value"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5609
+#: src/bin/kim_settings_dialog.py:4713
 msgid "Used when converting transparent images to opaque formats."
 msgstr ""
 
@@ -7202,8 +7250,8 @@ msgstr ""
 msgid "User comment"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6469 src/bin/kim_settings_dialog.py:6502
-#: src/bin/kim_settings_dialog.py:6803
+#: src/bin/kim_settings_dialog.py:5685 src/bin/kim_settings_pages.py:221
+#: src/bin/kim_settings_pages.py:254
 msgid "User guide"
 msgstr ""
 
@@ -7234,11 +7282,11 @@ msgctxt "Tag column"
 msgid "Value"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1243
+#: src/bin/kim_settings_dialog.py:384
 msgid "Value (optional)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1798
+#: src/bin/kim_settings_dialog.py:939
 msgid "Value (optional):"
 msgstr ""
 
@@ -7250,7 +7298,7 @@ msgstr ""
 msgid "Verified pair · 2 resources · matching embedded identifiers"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5961
+#: src/bin/kim_settings_dialog.py:5065
 msgid "Video and slideshow operations"
 msgstr ""
 
@@ -7262,7 +7310,7 @@ msgstr ""
 msgid "Video changed during preload"
 msgstr ""
 
-#: src/bin/kim_video_contactsheet.py:1558
+#: src/bin/kim_video_contactsheet.py:1572
 msgid "Video changed; refresh the preview"
 msgstr ""
 
@@ -7274,11 +7322,15 @@ msgstr ""
 msgid "Video preview unavailable."
 msgstr ""
 
+#: src/bin/kim_video_process.py:374
+msgid "Video quality will remain unchanged."
+msgstr ""
+
 #: src/kim_locationgps.desktop.in:13
 msgid "View GPS metadata"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:4313
+#: src/bin/kim_settings_dialog.py:3417
 msgid "View build information, dependencies and supported capabilities."
 msgstr ""
 
@@ -7286,7 +7338,7 @@ msgstr ""
 msgid "View field details"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:4366 src/bin/kim_extensions_dialog.py:4603
+#: src/bin/kim_extensions_dialog.py:4375 src/bin/kim_extensions_dialog.py:4617
 msgid "View metadata"
 msgstr ""
 
@@ -7322,12 +7374,37 @@ msgstr ""
 msgid "View:"
 msgstr ""
 
+#: src/bin/kim_extensions_dialog.py:2359
+msgid "Waiting for inspection results…"
+msgstr ""
+
 #: src/bin/kim_health_policy.py:155 src/bin/kim_metadata_browser.py:3277
 msgid "Warning"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1095 src/bin/kim_extensions_dialog.py:2441
-#: src/bin/kim_extensions_dialog.py:3212 src/bin/kim_health_model.py:59
+#: src/bin/kim_video_process.py:350
+#, python-brace-format
+msgid "Warning: {count} auxiliary data stream will be omitted. Video quality will remain unchanged."
+msgid_plural "Warning: {count} auxiliary data streams will be omitted. Video quality will remain unchanged."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py:357
+#, python-brace-format
+msgid "Warning: {count} auxiliary stream will be omitted."
+msgid_plural "Warning: {count} auxiliary streams will be omitted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_video_process.py:363
+#, python-brace-format
+msgid "Warning: {count} video will omit auxiliary streams"
+msgid_plural "Warning: {count} videos will omit auxiliary streams"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_extensions_dialog.py:705 src/bin/kim_extensions_dialog.py:2206
+#: src/bin/kim_extensions_dialog.py:3282 src/bin/kim_health_model.py:59
 msgid "Warnings"
 msgstr ""
 
@@ -7340,11 +7417,11 @@ msgstr ""
 msgid "Warnings:"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5350
+#: src/bin/kim_settings_dialog.py:4454
 msgid "Web export quality"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5360
+#: src/bin/kim_settings_dialog.py:4464
 msgid "WebP quality:"
 msgstr ""
 
@@ -7360,8 +7437,8 @@ msgstr ""
 msgid "WebP · Small (640 px)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6409 src/bin/kim_settings_dialog.py:6436
-#: src/bin/kim_settings_dialog.py:6791
+#: src/bin/kim_settings_dialog.py:5673 src/bin/kim_settings_pages.py:161
+#: src/bin/kim_settings_pages.py:188
 msgid "What's new"
 msgstr ""
 
@@ -7369,16 +7446,8 @@ msgstr ""
 msgid "White balance"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2786
-msgid "With advisories"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2787
-msgid "With errors"
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2785
-msgid "With warnings"
+#: src/bin/kim_extensions_dialog.py:2779
+msgid "Worker processing times by image format. Parallel worker times may exceed elapsed time."
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:4740 src/bin/kim_metadata_editor.py:4779
@@ -7424,7 +7493,7 @@ msgstr ""
 msgid "Zero-delay frames may play differently in different viewers."
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8193
+#: src/bin/kim_settings_dialog.py:7059
 msgid "configuration preflight"
 msgstr ""
 
@@ -7444,14 +7513,6 @@ msgstr ""
 msgid "full metadata"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2911
-msgid "in 1 group."
-msgstr ""
-
-#: src/bin/kim_extensions_dialog.py:2913
-msgid "in {count:,} groups."
-msgstr ""
-
 #: src/bin/kim_metadata_inspection_ui.py:1003
 #, python-brace-format
 msgid "language {language}"
@@ -7469,15 +7530,15 @@ msgstr ""
 msgid "populated"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8194
+#: src/bin/kim_settings_dialog.py:7060
 msgid "prepare general preferences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8196
+#: src/bin/kim_settings_dialog.py:7062
 msgid "publish general preferences"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:8195
+#: src/bin/kim_settings_dialog.py:7061
 msgid "save metadata preferences"
 msgstr ""
 
@@ -7493,7 +7554,7 @@ msgstr ""
 msgid "unsupported"
 msgstr ""
 
-#: src/bin/kim_video_workflow_ui.py:1098 src/bin/kim_video_workflow_ui.py:1233
+#: src/bin/kim_video_workflow_ui.py:1101 src/bin/kim_video_workflow_ui.py:1242
 msgid "{count:,} blocked"
 msgstr ""
 
@@ -7502,10 +7563,6 @@ msgid "{count:,} field available. Some metadata catalogs could not be loaded."
 msgid_plural "{count:,} fields available. Some metadata catalogs could not be loaded."
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/bin/kim_extensions_dialog.py:2905
-msgid "{count:,} inspected images"
-msgstr ""
 
 #: src/bin/kim_settings_privacy.py:1015
 msgid "{count:,} matching field"
@@ -7519,27 +7576,23 @@ msgid_plural "{count:,} metadata fields available."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_video_workflow_ui.py:1092 src/bin/kim_video_workflow_ui.py:1230
+#: src/bin/kim_video_workflow_ui.py:1095 src/bin/kim_video_workflow_ui.py:1239
 msgid "{count:,} ready"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2924
-msgid "{count:,} reused saved inspection results."
-msgstr ""
-
-#: src/bin/kim_settings_dialog.py:4725
+#: src/bin/kim_settings_dialog.py:3829
 msgid "{count:,} saved observation · {size:.2f} MiB"
 msgid_plural "{count:,} saved observations · {size:.2f} MiB"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_video_workflow_ui.py:1240
+#: src/bin/kim_video_workflow_ui.py:1249
 msgid "{count:,} selected video | {action} | {counts}"
 msgid_plural "{count:,} selected videos | {action} | {counts}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_video_workflow_ui.py:1095 src/bin/kim_video_workflow_ui.py:1236
+#: src/bin/kim_video_workflow_ui.py:1098 src/bin/kim_video_workflow_ui.py:1245
 msgid "{count:,} skipped"
 msgstr ""
 
@@ -7601,14 +7654,14 @@ msgid_plural "{count} blocked operations"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_settings_dialog.py:2406
+#: src/bin/kim_settings_dialog.py:1547
 #, python-brace-format
 msgid "{count} byte"
 msgid_plural "{count} bytes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_settings_dialog.py:2415
+#: src/bin/kim_settings_dialog.py:1556
 #, python-brace-format
 msgid "{count} checkpoint"
 msgid_plural "{count} checkpoints"
@@ -7650,7 +7703,7 @@ msgid_plural "{count} eligible images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_browser.py:1641 src/bin/kim_settings_dialog.py:1497
+#: src/bin/kim_metadata_browser.py:1641 src/bin/kim_settings_dialog.py:638
 #, python-brace-format
 msgid "{count} field"
 msgid_plural "{count} fields"
@@ -7700,7 +7753,7 @@ msgid_plural "{count} images selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_extensions_dialog.py:3344
+#: src/bin/kim_extensions_dialog.py:3414
 #, python-brace-format
 msgid "{count} image(s): {message}"
 msgstr ""
@@ -7788,7 +7841,7 @@ msgid_plural "{count} selected videos. Original videos are not modified."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_browser.py:1634 src/bin/kim_settings_dialog.py:1502
+#: src/bin/kim_metadata_browser.py:1634 src/bin/kim_settings_dialog.py:643
 #, python-brace-format
 msgid "{count} specified value"
 msgid_plural "{count} specified values"
@@ -7802,7 +7855,7 @@ msgid_plural "{count} tags"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_extensions_dialog.py:3612
+#: src/bin/kim_extensions_dialog.py:3682
 #, python-brace-format
 msgid "{count} technical diagnostics"
 msgstr ""
@@ -7836,18 +7889,18 @@ msgstr ""
 msgid "{depth}-bit {chroma}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:167 src/bin/kim_settings_dialog.py:5966
-#: src/bin/kim_settings_dialog.py:6590
+#: src/bin/kim_settings_dialog.py:187 src/bin/kim_settings_dialog.py:5070
+#: src/bin/kim_settings_dialog.py:5472
 #, python-brace-format
 msgid "{description} filename label"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:5997
+#: src/bin/kim_settings_dialog.py:5101
 #, python-brace-format
 msgid "{description}:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2498
+#: src/bin/kim_extensions_dialog.py:2277
 msgid "{done:,} of {total:,} files checked"
 msgstr ""
 
@@ -7883,12 +7936,12 @@ msgstr ""
 msgid "{first} and {second}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6559 src/bin/kim_settings_dialog.py:6643
+#: src/bin/kim_settings_dialog.py:5441 src/bin/kim_settings_dialog.py:5525
 #, python-brace-format
 msgid "{format} export quality"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7618
+#: src/bin/kim_settings_dialog.py:6501
 #, python-brace-format
 msgid "{format} quality"
 msgstr ""
@@ -7908,7 +7961,7 @@ msgstr ""
 msgid "{frames} animation frames observed. Declared frame delays total {seconds:.3f} seconds."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3412
+#: src/bin/kim_extensions_dialog.py:3482
 msgid "{groups:,} distinct findings across {images:,} images."
 msgstr ""
 
@@ -7937,12 +7990,12 @@ msgstr ""
 msgid "{label} · {state}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7540
+#: src/bin/kim_settings_dialog.py:6422
 #, python-brace-format
 msgid "{label}, invalid settings"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6699 src/bin/kim_video_contactsheet.py:1138
+#: src/bin/kim_settings_dialog.py:5581 src/bin/kim_video_contactsheet.py:1138
 #: src/bin/kim_video_contactsheet.py:1150
 #: src/bin/kim_video_contactsheet.py:1167
 #: src/bin/kim_video_contactsheet.py:1195
@@ -7958,6 +8011,11 @@ msgstr ""
 #: src/bin/kim_metadata_browser.py:2185 src/bin/kim_video_workflow_ui.py:546
 #, python-brace-format
 msgid "{label}: {value}"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2303
+#, python-brace-format
+msgid "{minutes} min {seconds} s"
 msgstr ""
 
 #: src/bin/kim_metadata_editor.py:3998
@@ -7976,7 +8034,7 @@ msgid ""
 "{value}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:1452
+#: src/bin/kim_settings_dialog.py:593
 #, python-brace-format
 msgid "{name} (built-in)"
 msgstr ""
@@ -7986,7 +8044,7 @@ msgstr ""
 msgid "{name} · {group} · {source}"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:7628
+#: src/bin/kim_settings_dialog.py:6511
 #, python-brace-format
 msgid "{name}: {count} field"
 msgid_plural "{name}: {count} fields"
@@ -7999,6 +8057,11 @@ msgid ""
 "{qualified}\n"
 "{source}\n"
 "Select this tag for its complete value."
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:2307
+#, python-brace-format
+msgid "{seconds} s"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:371
@@ -8041,12 +8104,12 @@ msgid_plural "{shown} of {total} metadata entries"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_settings_dialog.py:2400
+#: src/bin/kim_settings_dialog.py:1541
 #, python-brace-format
 msgid "{size:.1f} KiB"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:2395
+#: src/bin/kim_settings_dialog.py:1536
 #, python-brace-format
 msgid "{size:.2f} MiB"
 msgstr ""
@@ -8089,12 +8152,12 @@ msgstr ""
 msgid "{title} details"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6687
+#: src/bin/kim_settings_dialog.py:5569
 #, python-brace-format
 msgid "{value} (ignored while output policy is locked)"
 msgstr ""
 
-#: src/bin/kim_settings_dialog.py:6679
+#: src/bin/kim_settings_dialog.py:5561
 #, python-brace-format
 msgid "{value} (invalid preference value)"
 msgstr ""
@@ -8115,7 +8178,7 @@ msgid_plural "{visible:,} of {total:,} videos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_video_contactsheet.py:1453
+#: src/bin/kim_video_contactsheet.py:1467
 msgid "{width:,} × {height:,} px | {megapixels:.2f} megapixels"
 msgstr ""
 
@@ -8139,38 +8202,3 @@ msgstr ""
 #, python-brace-format
 msgid "{with_values}; {without_values} will be left unchanged. Destination permissions remain explicit."
 msgstr ""
-
-#: src/bin/kim_video_process.py
-msgid "Warning: {count} auxiliary data stream will be omitted. Video quality will remain unchanged."
-msgid_plural "Warning: {count} auxiliary data streams will be omitted. Video quality will remain unchanged."
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/bin/kim_video_process.py
-msgid "Warning: {count} auxiliary stream will be omitted."
-msgid_plural "Warning: {count} auxiliary streams will be omitted."
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/bin/kim_video_process.py
-msgid "Warning: {count} video will omit auxiliary streams"
-msgid_plural "Warning: {count} videos will omit auxiliary streams"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/bin/kim_video_process.py
-msgid "({total} stream total)."
-msgid_plural "({total} streams total)."
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/bin/kim_video_process.py
-msgid "Video quality will remain unchanged."
-msgstr ""
-
-#: src/bin/kim_review_ui.py:2794
-#, python-brace-format
-msgid "    … and {count:,} more"
-msgid_plural "    … and {count:,} more"
-msgstr[0] ""
-msgstr[1] ""

@@ -3676,7 +3676,9 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+    from kim_selection import expand_selection_arguments
+
+    argv = expand_selection_arguments(sys.argv[1:] if argv is None else argv)
     start_compare = False
     paths = []
     after_separator = False

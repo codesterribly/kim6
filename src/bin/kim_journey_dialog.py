@@ -84,12 +84,29 @@ from kim_journey_map import JourneyMap, ProjectedRoute
 from kim_journey_widgets import ElevationProfile, CaptureTimeline
 
 
-def inspect_journey(inputs, priority, progress=None, *, partial=None):
-    observations, excluded = inspect_collection_observations(
-        inputs, priority, progress,
+def inspect_journey(
+    inputs, priority, progress=None, *, partial=None, observations=None,
+):
+    reusable = []
+    excluded = []
+    targets = inputs
+
+    if observations is not None:
+        from kim_statistics import partition_reusable_observations
+
+        reusable, targets = partition_reusable_observations(
+            inputs, observations, priority=priority, progress=progress,
+        )
+        if not targets:
+            if progress:
+                progress(0, 0, "Preparing image journey")
+            return JourneyCollection(reusable)
+
+    inspected_obs, inspected_excluded = inspect_collection_observations(
+        targets, priority, progress,
         snapshot=(
             lambda admitted, skipped: partial(
-                JourneyCollection(admitted, skipped)
+                JourneyCollection([*reusable, *admitted], skipped)
             )
         ) if partial is not None else None,
     )
@@ -97,7 +114,7 @@ def inspect_journey(inputs, priority, progress=None, *, partial=None):
     if progress:
         progress(0, 0, "Preparing image journey")
 
-    return JourneyCollection(observations, excluded)
+    return JourneyCollection([*reusable, *inspected_obs], [*excluded, *inspected_excluded])
 
 
 
@@ -406,22 +423,10 @@ class JourneyWindow(QMainWindow):
             self.begin_inspection()
         else:
             snapshot = tuple(observations)
-
-            def reuse_observations():
-                current = all(
-                    observation.is_current()
-                    for observation in snapshot
-                )
-
-                if not current:
-                    self.begin_inspection()
-                    return
-
-                self.inspected(
-                    JourneyCollection(snapshot)
-                )
-
-            QTimer.singleShot(0, reuse_observations)
+            QTimer.singleShot(
+                0,
+                lambda: self.begin_inspection(observations=snapshot),
+            )
 
     def build_filters(self, layout):
         row = QHBoxLayout()
@@ -1414,7 +1419,7 @@ class JourneyWindow(QMainWindow):
 
         self.selection_changed()
 
-    def begin_inspection(self):
+    def begin_inspection(self, *, observations=None):
         if self.worker is not None or self.closing:
             return
 
@@ -1431,7 +1436,9 @@ class JourneyWindow(QMainWindow):
         start_collection_worker(
             self,
             lambda progress, partial: inspect_journey(
-                self.inputs, priority, progress, partial=partial,
+                self.inputs, priority, progress,
+                partial=partial,
+                observations=observations,
             ),
             partial=self.partial_inspected,
         )
@@ -2534,9 +2541,9 @@ class JourneyWindow(QMainWindow):
 
 
 def main(argv=None):
-    from kim_selection import qualify_arguments
+    from kim_selection import expand_selection_arguments, qualify_arguments
 
-    args = list(
+    args = expand_selection_arguments(
         sys.argv[1:] if argv is None else argv
     )
 

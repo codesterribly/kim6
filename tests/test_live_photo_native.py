@@ -103,7 +103,7 @@ class LivePhotoNativeTests(unittest.TestCase):
             elif title.endswith("Settings"):
                 seen_dialogs.add(dialog)
                 for field in dialog.findChildren(QLineEdit):
-                    if field.accessibleName() == "Shared destination directory":
+                    if field.accessibleName() == "Destination directory":
                         field.setText(str(self.output))
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
             elif (publication_cancel is not None and publication_cancel[0].is_set()

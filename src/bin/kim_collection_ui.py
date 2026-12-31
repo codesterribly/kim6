@@ -500,6 +500,10 @@ def launch_collection_application(
     import sys
     from PySide6.QtCore import QProcess
     from PySide6.QtWidgets import QMessageBox
+    from kim_selection import (
+        prepare_selection_arguments,
+        remove_selection_file,
+    )
 
     paths = tuple(paths)
 
@@ -511,10 +515,20 @@ def launch_collection_application(
     if isinstance(arguments, str):
         arguments = (arguments,)
 
-    started, _ = QProcess.startDetached(
-        sys.executable,
-        ["-B", str(launcher), *arguments, "--", *paths],
+    command_args, selection_file = prepare_selection_arguments(
+        ["-B", str(launcher), *arguments],
+        paths,
     )
+
+    started = False
+    try:
+        started, _ = QProcess.startDetached(
+            sys.executable,
+            command_args,
+        )
+    finally:
+        if not started and selection_file is not None:
+            remove_selection_file(selection_file)
 
     if not started:
         QMessageBox.warning(

@@ -10,7 +10,12 @@ import os
 from pathlib import Path
 import re
 
-from kim_metadata_reader import read_metadata, _source_identity
+from kim_metadata_reader import (
+    _source_identity,
+    _xmp_sidecar_index,
+    associated_xmp_sidecars,
+    read_metadata,
+)
 from kim_metadata_sources import SOURCE_PRIORITY_DEFAULT, preferred_entry
 from kim_process import checkpoint
 from kim_location import (
@@ -93,18 +98,111 @@ class Observation:
     provenance: dict
     warnings: tuple = ()
     error: str | None = None
+    priority: tuple | None = None
+    sidecars: tuple[str, ...] = ()
 
-    def is_current(self):
+    def is_current(
+        self,
+        *,
+        priority=None,
+        check_sidecars=True,
+        _directory_index=None,
+        require_priority=False,
+    ):
         if not self.identities:
             return False
+        if priority is not None:
+            expected_priority = tuple(priority)
+            if self.priority is None:
+                if require_priority:
+                    return False
+            elif tuple(self.priority) != expected_priority:
+                return False
         try:
-            return all(
-                _source_identity(os.stat(path, follow_symlinks=False))
-                == expected
-                for path, expected in self.identities
-            )
+            for path, expected in self.identities:
+                if _source_identity(os.stat(path, follow_symlinks=False)) != expected:
+                    return False
+            if check_sidecars:
+                current_sidecars = {
+                    os.path.abspath(candidate)
+                    for candidate in associated_xmp_sidecars(
+                        self.path,
+                        _directory_index=_directory_index,
+                    )
+                }
+                observed_sidecars = {
+                    os.path.abspath(path)
+                    for path in (
+                        self.sidecars
+                        if self.sidecars
+                        else (
+                            path
+                            for path, _ in self.identities
+                            if path != self.path
+                        )
+                    )
+                }
+                if current_sidecars != observed_sidecars:
+                    return False
+            return True
         except OSError:
             return False
+
+
+def partition_reusable_observations(
+    paths,
+    observations,
+    *,
+    priority=None,
+    progress=None,
+):
+    """Split requested paths into valid reusable Observations and paths to inspect.
+
+    Indexes adjacent XMP sidecars once per unique parent directory so large
+    selections remain O(directories) for sidecar discovery and O(n) for stats.
+    Never opens image file contents and respects cancellation checkpoints.
+    """
+    candidates = {}
+    for observation in observations or ():
+        if observation is None or getattr(observation, "error", None):
+            continue
+        candidates[os.path.abspath(observation.path)] = observation
+
+    directory_indexes = {}
+    reusable = []
+    stale = []
+    requested = list(paths)
+    total = len(requested)
+
+    for index, raw_path in enumerate(requested, 1):
+        checkpoint()
+        key = os.path.abspath(raw_path)
+        observation = candidates.get(key)
+        if observation is not None:
+            parent = Path(key).parent
+            dir_index = directory_indexes.get(parent)
+            if dir_index is None:
+                dir_index = _xmp_sidecar_index(parent)
+                directory_indexes[parent] = dir_index
+            if observation.is_current(
+                priority=priority,
+                check_sidecars=True,
+                _directory_index=dir_index,
+                require_priority=priority is not None,
+            ):
+                reusable.append(observation)
+            else:
+                stale.append(raw_path)
+        else:
+            stale.append(raw_path)
+        if progress and (index == total or index % 500 == 0):
+            progress(
+                index,
+                total,
+                f"Checking existing observations ({index:,} of {total:,})",
+            )
+
+    return reusable, stale
 
 
 def numeric_value(value, *, signed=False):
@@ -179,6 +277,8 @@ def observe(record, priority=SOURCE_PRIORITY_DEFAULT):
             provenance,
             tuple(record.warnings),
             error,
+            tuple(priority),
+            tuple(record.sidecars),
         )
 
     if record.path not in record.identities:
@@ -220,6 +320,9 @@ def observe(record, priority=SOURCE_PRIORITY_DEFAULT):
                     tuple(record.warnings) + (
                         "DDS signature recognized; metadata extraction unavailable.",
                     ),
+                    None,
+                    tuple(priority),
+                    tuple(record.sidecars),
                 )
 
         return result(record.error)

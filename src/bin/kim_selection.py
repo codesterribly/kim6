@@ -3,10 +3,328 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 from kim_process import checkpoint, open_inspection_fd, run_process, trace_span
+
+
+SELECTION_FILE_FLAG = "--selection-file"
+_SELECTION_MAGIC = b"KIMNGSEL1\0"
+_SELECTION_DIR_PREFIX = "kimng-selection-"
+_SELECTION_FILENAME = "selection.bin"
+_SELECTION_MAX_BYTES = 256 * 1024 * 1024
+_SELECTION_MAX_AGE_SECONDS = 3600
+_SELECTION_ARG_THRESHOLD_BYTES = 128 * 1024
+_SELECTION_SINGLE_ARG_LIMIT = 64 * 1024
+
+
+def _selection_temp_root() -> str:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        try:
+            st = os.lstat(runtime)
+            if (
+                stat.S_ISDIR(st.st_mode)
+                and st.st_uid == os.getuid()
+                and (st.st_mode & 0o077) == 0
+            ):
+                return runtime
+        except OSError:
+            pass
+    return tempfile.gettempdir()
+
+
+def _cleanup_stale_selection_dirs(root: str) -> None:
+    now = time.time()
+    uid = os.getuid()
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if not entry.name.startswith(_SELECTION_DIR_PREFIX):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if (
+                    not stat.S_ISDIR(st.st_mode)
+                    or st.st_uid != uid
+                    or (st.st_mode & 0o077) != 0
+                    or (now - st.st_mtime) < _SELECTION_MAX_AGE_SECONDS
+                ):
+                    continue
+                remove_selection_file(Path(entry.path) / _SELECTION_FILENAME)
+    except OSError:
+        pass
+
+
+def remove_selection_file(path: os.PathLike[str] | str) -> None:
+    """Safely remove an invocation-owned selection transport file and directory."""
+    target = Path(path)
+    parent = target.parent
+    if (
+        target.name != _SELECTION_FILENAME
+        or not parent.name.startswith(_SELECTION_DIR_PREFIX)
+    ):
+        return
+
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+    uid = os.getuid()
+    dir_fd = -1
+    try:
+        dir_fd = os.open(parent, dir_flags)
+        dir_st = os.fstat(dir_fd)
+        if (
+            not stat.S_ISDIR(dir_st.st_mode)
+            or dir_st.st_uid != uid
+            or (dir_st.st_mode & 0o077) != 0
+        ):
+            return
+        try:
+            entry_st = os.stat(_SELECTION_FILENAME, dir_fd=dir_fd, follow_symlinks=False)
+            if (
+                stat.S_ISREG(entry_st.st_mode)
+                and entry_st.st_uid == uid
+                and (entry_st.st_mode & 0o077) == 0
+                and entry_st.st_nlink == 1
+            ):
+                os.unlink(_SELECTION_FILENAME, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+    except OSError:
+        return
+    finally:
+        if dir_fd >= 0:
+            os.close(dir_fd)
+
+    try:
+        os.rmdir(parent)
+    except OSError:
+        pass
+
+
+def write_selection_file(paths) -> Path:
+    """Write exact ordered image paths to a private NUL-delimited transport file."""
+    encoded_paths = []
+    for raw in paths:
+        encoded = os.fsencode(os.fspath(raw))
+        if not encoded or b"\0" in encoded:
+            raise ValueError("Invalid path in selection transport.")
+        encoded_paths.append(encoded)
+
+    if not encoded_paths:
+        raise ValueError("Selection transport requires at least one path.")
+
+    root = _selection_temp_root()
+    _cleanup_stale_selection_dirs(root)
+
+    directory = Path(tempfile.mkdtemp(prefix=_SELECTION_DIR_PREFIX, dir=root))
+    target = directory / _SELECTION_FILENAME
+    dir_fd = -1
+    file_fd = -1
+    uid = os.getuid()
+    try:
+        os.chmod(directory, 0o700)
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+        dir_fd = os.open(directory, dir_flags)
+        dir_st = os.fstat(dir_fd)
+        if dir_st.st_uid != uid or (dir_st.st_mode & 0o077) != 0:
+            raise OSError("Selection transport directory is not private.")
+
+        file_fd = os.open(
+            _SELECTION_FILENAME,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dir_fd,
+        )
+        chunks = [
+            _SELECTION_MAGIC,
+            str(len(encoded_paths)).encode("ascii"),
+            b"\0",
+        ]
+        for encoded in encoded_paths:
+            chunks.append(encoded)
+            chunks.append(b"\0")
+        payload = b"".join(chunks)
+        if len(payload) > _SELECTION_MAX_BYTES:
+            raise ValueError("Selection transport exceeds maximum size.")
+
+        view = memoryview(payload)
+        written = 0
+        while written < len(view):
+            step = os.write(file_fd, view[written:])
+            if step <= 0:
+                raise OSError("Short write creating selection transport.")
+            written += step
+        return target
+    except Exception:
+        if file_fd >= 0:
+            os.close(file_fd)
+            file_fd = -1
+        if dir_fd >= 0:
+            os.close(dir_fd)
+            dir_fd = -1
+        remove_selection_file(target)
+        raise
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
+        if dir_fd >= 0:
+            os.close(dir_fd)
+
+
+def read_selection_file(path: os.PathLike[str] | str, *, remove: bool = True) -> tuple[str, ...]:
+    """Read and validate exact paths from a private selection transport file."""
+    target = Path(path)
+    parent = target.parent
+    uid = os.getuid()
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW
+    dir_fd = -1
+    file_fd = -1
+    owned_transport = False
+
+    try:
+        dir_fd = os.open(parent, dir_flags)
+        dir_st = os.fstat(dir_fd)
+        if (
+            not stat.S_ISDIR(dir_st.st_mode)
+            or dir_st.st_uid != uid
+            or (dir_st.st_mode & 0o077) != 0
+        ):
+            raise ValueError("Selection transport directory is not private.")
+
+        file_fd = os.open(
+            target.name,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            dir_fd=dir_fd,
+        )
+        file_st = os.fstat(file_fd)
+        if (
+            not stat.S_ISREG(file_st.st_mode)
+            or file_st.st_uid != uid
+            or (file_st.st_mode & 0o077) != 0
+            or file_st.st_nlink != 1
+        ):
+            raise ValueError("Selection transport file failed safety checks.")
+
+        owned_transport = (
+            target.name == _SELECTION_FILENAME
+            and parent.name.startswith(_SELECTION_DIR_PREFIX)
+        )
+
+        if file_st.st_size > _SELECTION_MAX_BYTES:
+            raise ValueError("Selection transport exceeds maximum size.")
+
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(file_fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _SELECTION_MAX_BYTES:
+                raise ValueError("Selection transport exceeds maximum size.")
+            chunks.append(chunk)
+        data = b"".join(chunks)
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
+        if dir_fd >= 0:
+            os.close(dir_fd)
+        if remove and owned_transport:
+            remove_selection_file(target)
+
+    if not data.startswith(_SELECTION_MAGIC) or not data.endswith(b"\0"):
+        raise ValueError("Malformed selection transport header.")
+
+    body = data[len(_SELECTION_MAGIC):]
+    count_end = body.find(b"\0")
+    if count_end <= 0:
+        raise ValueError("Malformed selection transport count.")
+
+    count_bytes = body[:count_end]
+    if not count_bytes.isascii() or not count_bytes.isdigit():
+        raise ValueError("Malformed selection transport count.")
+    expected_count = int(count_bytes)
+    if expected_count <= 0:
+        raise ValueError("Selection transport contains no paths.")
+
+    entries = body[count_end + 1:-1].split(b"\0")
+    if len(entries) != expected_count or any(not entry for entry in entries):
+        raise ValueError("Malformed selection transport entries.")
+
+    return tuple(os.fsdecode(entry) for entry in entries)
+
+
+def should_use_selection_file(argv_prefix, paths) -> bool:
+    """Return True when passing paths directly in argv risks hitting OS limits."""
+    total = 0
+    for arg in argv_prefix:
+        total += len(os.fsencode(os.fspath(arg))) + 1
+    for raw in paths:
+        size = len(os.fsencode(os.fspath(raw)))
+        if size > _SELECTION_SINGLE_ARG_LIMIT:
+            return True
+        total += size + 1
+        if total > _SELECTION_ARG_THRESHOLD_BYTES:
+            return True
+
+    env_bytes = sum(
+        len(os.fsencode(k)) + len(os.fsencode(v)) + 2
+        for k, v in os.environ.items()
+    )
+    try:
+        arg_max = os.sysconf("SC_ARG_MAX")
+    except (AttributeError, OSError, ValueError):
+        arg_max = 131072
+    return (total + env_bytes) > (arg_max // 4)
+
+
+def prepare_selection_arguments(argv_prefix, paths, *, force_file: bool = False) -> tuple[list[str], Path | None]:
+    """Build subprocess argv using direct operands or a private selection file."""
+    prefix = [os.fspath(arg) for arg in argv_prefix]
+    items = [os.fspath(path) for path in paths]
+    if not items:
+        return prefix, None
+
+    if force_file or should_use_selection_file(prefix, items):
+        selection_file = write_selection_file(items)
+        return [*prefix, SELECTION_FILE_FLAG, str(selection_file)], selection_file
+
+    return [*prefix, "--", *items], None
+
+
+def expand_selection_arguments(argv) -> list[str]:
+    """Expand a leading --selection-file option into literal operands after '--'."""
+    args = list(argv)
+    boundary = args.index("--") if "--" in args else len(args)
+    selection_path = None
+    filtered = []
+    index = 0
+
+    while index < boundary:
+        token = args[index]
+        if token == SELECTION_FILE_FLAG:
+            if selection_path is not None:
+                raise ValueError("Duplicate --selection-file option.")
+            if index + 1 >= boundary:
+                raise ValueError("--selection-file requires a path.")
+            selection_path = args[index + 1]
+            index += 2
+            continue
+        filtered.append(token)
+        index += 1
+
+    if selection_path is None:
+        return args
+
+    paths = read_selection_file(selection_path, remove=True)
+    trailing = args[boundary + 1:] if boundary < len(args) else []
+    return [*filtered, "--", *trailing, *paths]
 
 
 _NATURAL_TOKEN = re.compile(r"([0-9]+)")

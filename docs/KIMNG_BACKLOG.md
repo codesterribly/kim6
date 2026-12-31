@@ -51,8 +51,10 @@ does not authorize implementation, commits or pushes.
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01: Shared review lifecycle
-- Qualify remaining review navigation and destination lifecycle
-  consumers where demonstrated defects remain.
+- Native qualification remains for remaining specialized review dialogs
+  (including caller-owned `kim_video_dialog.frame_review` destination
+  re-submission and `kim_story_publish` destination changes) where live
+  source-change and late-collision behavior should be confirmed in Dolphin.
 - Preserve specialized previews, operation-specific validation
   and exact approved publication.
 
@@ -64,12 +66,9 @@ does not authorize implementation, commits or pushes.
 
 ### COLLECTION: Integrated collection analysis
 
-- **COLLECTION-05**: Qualify shared large-selection transport between
-  Statistics, Health and Journey without exceeding process argument
-  limits. Consolidate additional infrastructure only where demonstrated
-  duplication or measured bottlenecks justify the change.
-- **COLLECTION-06**: Qualify identity-bound cross-tool observation reuse
-  without weakening protected inspection or required coverage.
+No open items remain in this section. Cross-process observation reuse
+between separate Dolphin/KIO subprocesses remains outside current scope
+until a justified serialized observation contract is approved.
 
 ## 4. UI and accessibility
 
@@ -89,7 +88,8 @@ does not authorize implementation, commits or pushes.
 - Investigate higher-depth AVIF transparency, independent HEIC alpha and
   profiled grayscale where supported.
 - Qualify animation interoperability and remaining JPEG XL layouts.
-- Qualify Radiance HDR output and remaining DDS representations
+- Qualify Radiance HDR output and additional DDS representations
+  beyond already accepted opaque and odd-dimension DDS conversion
   where supported by existing backends.
 - Preserve precision, transparency, color interpretation and lossless guarantees.
 
@@ -103,10 +103,14 @@ does not authorize implementation, commits or pushes.
 - Reject ambiguous, incomplete or unsupported resource associations.
 
 ### F09: Metadata Profiles and Delivery Compliance
-- Extend exact-source assignments beyond qualified ASCII JPEG
-  IFD0 Artist, Copyright, ImageDescription and Software targets.
+Read-only compliance rules (`required`, `forbidden`, `equals`, `allowed`,
+`consistent`, `range`), exact-source/language targeting, schema v2
+import/export, and Editor planning for the six descriptive fields plus
+ASCII JPEG `IFD0:Artist`, `IFD0:Copyright`, `IFD0:ImageDescription` and
+`IFD0:Software` are implemented. Remaining work:
+- Extend exact-source assignments beyond those qualified targets.
 - Qualify additional metadata containers, field types, structured
-  values and language alternatives.
+  values and language alternatives for writing.
 - Extend delivery compliance rules and explicit target creation
   where supported by qualified metadata writers.
 - Reuse existing profile import/export and Editor planning.
@@ -154,11 +158,12 @@ Track translation coverage separately from linguistic review.
 - Accommodate longer translated labels.
 
 ### L10N-04: Translation delivery
-- Audit existing catalog extraction, merging, compilation,
-  installation and removal for remaining coverage gaps.
-- Preserve gettext overrides and English fallback.
-- Complete translation contribution documentation and qualify
-  catalog delivery across supported installation environments.
+Gettext compilation (`install.sh`), `uninstall.sh` locale cleanup,
+`TEXTDOMAINDIR`/locale overrides, English fallback, and `tools/extract_messages.py`
+template generation are implemented. Remaining work:
+- Merge updated `po/kimng.pot` into catalogs as human translations land.
+- Handle `.desktop.in` translation merging once translated strings exist.
+- Qualify catalog delivery across supported installation environments.
 
 ### L10N-05: Documentation and RTL
 - Translate the offline User Guide and public documentation incrementally.

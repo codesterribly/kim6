@@ -2106,10 +2106,9 @@ def qt_classes():
                 'Updating destination review…'
             )
         def restore_convert_destination(self):
-            if self.plan is None and self.worker is None:
-                self.start_plan()
-            else:
-                self.refresh_approval()
+            self.apply_convert_destination(
+                self.destination_entry.text().strip()
+            )
 
         def apply_convert_destination(self, directory):
             self.destination_controls.set_current(directory)

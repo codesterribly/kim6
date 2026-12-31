@@ -788,7 +788,14 @@ def run_compression_workflow(argv: list[str] | tuple[str, ...]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return run_compression_workflow(sys.argv[1:] if argv is None else argv)
+    from kim_selection import expand_selection_arguments
+
+    try:
+        expanded = expand_selection_arguments(sys.argv[1:] if argv is None else argv)
+    except (OSError, ValueError) as exc:
+        _show_error(_translator()("KIMng – Compress"), str(exc))
+        return 1
+    return run_compression_workflow(expanded)
 
 
 if __name__ == "__main__":
