@@ -51,12 +51,9 @@ does not authorize implementation, commits or pushes.
   Conversion and Story publication where applicable.
 - Complete outstanding native Video Conversion acceptance.
 
-### Native large-inventory performance
-- Investigate measured startup GUI stalls in Metadata Browser and GPS Viewer.
-- Investigate remaining Metadata Browser inspection throughput using
-  equivalent metadata workloads and shared inspection infrastructure.
-- Classify remaining native inventory inspection errors.
-
+### Inspection diagnostics
+- Classify the remaining Metadata Browser and GPS Viewer inspection
+  errors observed during native inventory qualification.
 
 ## 4. UI and accessibility
 
