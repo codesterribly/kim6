@@ -85,7 +85,8 @@ class DjiGpsMakerNoteRemoveTests(unittest.TestCase):
                 check=True,
             )
 
-            def fake_embedded(path, tags, warnings=None):
+            def fake_embedded(path, tags, warnings=None, structured=True):
+                self.assertFalse(structured)
                 if warnings is not None:
                     warnings.append(
                         "[minor] Possibly incorrect maker notes offsets (fix by -456?)"

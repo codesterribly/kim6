@@ -1286,6 +1286,127 @@ def verify_metadata_scope(
     before, source_profiles = inventory(snapshot)
     after, output_profiles = inventory(output)
 
+    # Selective GPS removal targets individual flattened leaves,
+    # while the preservation inventory retains structured XMP.
+    # Project only explicitly reviewed coordinate removals onto
+    # the original structure. Preserve all other values, nesting,
+    # ordering and multiplicity.
+    if removal:
+        structured_paths = {
+            'LocationShown': (),
+            'LocationCreated': (),
+            'Rating': ('RatingRegion',),
+        }
+        coordinate_names = (
+            'GPSLatitude', 'GPSLongitude',
+            'GPSAltitude', 'GPSAltitudeRef',
+        )
+        missing = object()
+
+        def remove_coordinate_leaves(value, path, authorized):
+            if isinstance(value, list):
+                projected = []
+                changed = False
+                for item in value:
+                    updated, item_changed = remove_coordinate_leaves(
+                        item, path, authorized,
+                    )
+                    changed |= item_changed
+                    if updated is not missing:
+                        projected.append(updated)
+                if changed and not projected:
+                    return missing, True
+                return projected, changed
+
+            if not isinstance(value, dict):
+                return value, False
+
+            projected = dict(value)
+            changed = False
+
+            if path:
+                child = path[0]
+                if child in value:
+                    updated, changed = remove_coordinate_leaves(
+                        value[child], path[1:], authorized,
+                    )
+                    if changed:
+                        if updated is missing:
+                            projected.pop(child)
+                        else:
+                            projected[child] = updated
+            else:
+                for name in authorized:
+                    if name in projected:
+                        projected.pop(name)
+                        changed = True
+
+            if changed and not projected:
+                return missing, True
+            return projected, changed
+
+        for key, values in list(before.items()):
+            parts = key.split(':')
+            if parts[:2] != ['XMP', 'XMP-iptcExt']:
+                continue
+
+            name = parts[-1]
+            if name not in structured_paths:
+                continue
+
+            path = structured_paths[name]
+            prefix = path[-1] if path else name
+
+            authorized = {
+                coordinate
+                for coordinate in coordinate_names
+                if edits.get(
+                    'XMP-iptcExt:' + prefix + coordinate
+                ) == ''
+            }
+
+            if not authorized:
+                continue
+
+            projected, changed = remove_coordinate_leaves(
+                values, path, authorized,
+            )
+
+            if changed:
+                if projected is missing:
+                    before.pop(key)
+                else:
+                    before[key] = projected
+
+                    # Preserve structured values exactly; Family 4 copy
+                    # identifiers are handled separately below.
+
+                if name == 'Rating' and projected is missing:
+                    # ExifTool assigns Copy1 to the independent XMP-xmp
+                    # Rating when the structured IPTC Rating is present.
+                    # Removing the latter can remove that observation
+                    # suffix without changing the independent rating.
+                    # Qualify only this observed transition, never
+                    # collapse multiple observations or changed values.
+                    rating_key = 'XMP:XMP-xmp:Rating'
+                    copied_key = 'XMP:XMP-xmp:Copy1:Rating'
+
+                    def rating_observations(inventory):
+                        return [
+                            observed
+                            for observed in inventory
+                            if observed.startswith('XMP:XMP-xmp:')
+                            and observed.endswith(':Rating')
+                        ]
+
+                    if (
+                        rating_observations(before) == [copied_key]
+                        and rating_observations(after) == [rating_key]
+                        and len(before[copied_key]) == 1
+                        and before[copied_key] == after[rating_key]
+                    ):
+                        before[rating_key] = before.pop(copied_key)
+
     if encoded_format == 'JPEG':
         for observed in (before, after):
             for name in (
@@ -1416,8 +1537,7 @@ def verify_metadata_scope(
     # Removing the final reviewed XMP value can remove
     # the packet's toolkit identifier as well.
     removes_last_xmp = (
-        not removal
-        and any(
+        any(
             field.startswith('XMP-') and value == ''
             for field, value in edits.items()
         )

@@ -721,6 +721,49 @@ class Workspace:
                 encoding="utf-8",
             )
 
+        metadata_workflow = self.control / "kim_metadata_workflow.py"
+        metadata_real = self.control / "kim_metadata_workflow_real.py"
+        if metadata_workflow.exists() and not metadata_real.exists():
+            shutil.copyfile(metadata_workflow, metadata_real)
+            metadata_workflow.write_text(
+                "import os\n"
+                "import sys\n"
+                "from PySide6.QtWidgets import QMessageBox\n"
+                "from kim_metadata_workflow_real import *\n"
+                "import kim_metadata_workflow_real as _workflow\n"
+                "import kim_job as _job\n"
+                "_original_present = _job.present_batch_completion\n"
+                "def _present(report, *args, **kwargs):\n"
+                "    kwargs['graphical'] = False\n"
+                "    return _original_present(report, *args, **kwargs)\n"
+                "def _main():\n"
+                "    _job.present_batch_completion = _present\n"
+                "    warning = QMessageBox.warning\n"
+                "    critical = QMessageBox.critical\n"
+                "    def _warning(parent, title, message, *args, **kwargs):\n"
+                "        if title == 'Confirm updating originals':\n"
+                "            allow = (\n"
+                "                os.environ.get('KIM_TEST_POLICY_CHOICE') == 'overwrite'\n"
+                "                and os.environ.get('KIM_POLICY') != 'create'\n"
+                "            )\n"
+                "            return QMessageBox.Yes if allow else QMessageBox.Cancel\n"
+                "        print(f'{title}: {message}', file=sys.stderr)\n"
+                "        return QMessageBox.Cancel\n"
+                "    def _critical(parent, title, message, *args, **kwargs):\n"
+                "        print(f'{title}: {message}', file=sys.stderr)\n"
+                "        return QMessageBox.Ok\n"
+                "    QMessageBox.warning = staticmethod(_warning)\n"
+                "    QMessageBox.critical = staticmethod(_critical)\n"
+                "    try:\n"
+                "        return _workflow.main()\n"
+                "    finally:\n"
+                "        QMessageBox.warning = warning\n"
+                "        QMessageBox.critical = critical\n"
+                "if __name__ == '__main__':\n"
+                "    raise SystemExit(_main())\n",
+                encoding="utf-8",
+            )
+
         date_dialog = self.control / "kim_date_dialog.py"
         date_dialog_real = self.control / "kim_date_dialog_real.py"
         if date_dialog.exists() and not date_dialog_real.exists():
@@ -741,6 +784,20 @@ class Workspace:
                 "        if yes is not None:\n"
                 "            yes.click()\n"
                 "def _date_exec(self):\n"
+                "    seconds = os.environ.get('KIM_TEST_INTERACTIVE_DATE_SECONDS')\n"
+                "    if seconds is not None:\n"
+                "        assert self.kind == 'shift' and self.preset is None\n"
+                "        seconds = int(seconds)\n"
+                "        self.adjust.sign.setCurrentIndex(int(seconds < 0))\n"
+                "        remaining = abs(seconds)\n"
+                "        for widget, unit in self.adjust.parts:\n"
+                "            amount, remaining = divmod(remaining, unit)\n"
+                "            widget.setValue(amount)\n"
+                "        assert self.adjust.value() == seconds\n"
+                "        index = self.fields.findData('all')\n"
+                "        assert index >= 0\n"
+                "        self.fields.setCurrentIndex(index)\n"
+                "        self.refresh()\n"
                 "    confirm_timer = QTimer(self)\n"
                 "    confirm_timer.timeout.connect(_confirm_overwrite)\n"
                 "    step_timer = QTimer(self)\n"
@@ -770,6 +827,17 @@ class Workspace:
                 "        deadline.deleteLater()\n"
                 "_dd.PhotoDateDialog.exec = _date_exec\n"
                 "if __name__ == '__main__':\n"
+                "    import sys\n"
+                "    def _critical(parent, title, message, *args, **kwargs):\n"
+                "        print(f'{title}: {message}', file=sys.stderr, flush=True)\n"
+                "        return QMessageBox.Ok\n"
+                "    QMessageBox.critical = staticmethod(_critical)\n"
+                "    import kim_job as _job\n"
+                "    _original_present = _job.present_batch_completion\n"
+                "    def _present(report, *args, **kwargs):\n"
+                "        kwargs['graphical'] = False\n"
+                "        return _original_present(report, *args, **kwargs)\n"
+                "    _job.present_batch_completion = _present\n"
                 "    raise SystemExit(_dd.main())\n",
                 encoding="utf-8",
             )

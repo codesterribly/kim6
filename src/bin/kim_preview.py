@@ -151,7 +151,11 @@ def removal_plan(entry, config):
     if mode == 'gps' and not do_ai and Path(entry['source']).suffix.lower() in ('.jpg', '.jpeg', '.jpe'):
         from kim_metadata_reader import auxiliary_metadata_diagnostic, embedded_fields
         metadata_warnings = []
-        fields = embedded_fields(entry['source'], tags, warnings=metadata_warnings)
+        fields = embedded_fields(
+            entry['source'], tags,
+            warnings=metadata_warnings,
+            structured=False,
+        )
         if metadata_warnings:
             from kim_jpeg_gainmap import GainMapError, inspect_dependent_thumbnail_mpf
             from kim_metadata_execution import jpeg_preservation_data
@@ -168,6 +172,17 @@ def removal_plan(entry, config):
         data = dict(fields)
         if len(fields) != len(data):
             raise ValueError('Repeated metadata fields cannot be represented by this planner.')
+    elif mode == 'gps':
+        from kim_metadata_reader import embedded_fields
+
+        fields = embedded_fields(
+            entry['source'], tags, structured=False,
+        )
+        data = dict(fields)
+        if len(fields) != len(data):
+            raise ValueError(
+                'Repeated metadata fields cannot be represented by this planner.'
+            )
     else:
         data = read_metadata(entry['source'], tags)
     if dji_makernote_warnings:

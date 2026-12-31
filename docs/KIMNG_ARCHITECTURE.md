@@ -4683,3 +4683,44 @@ Execution tracing maintains interval-union accounting independently of
 the bounded detailed event list. Reports disclose interval-accounting
 capacity exhaustion and incomplete timing calculations rather than
 presenting truncated interval totals as complete measurements.
+
+### Structured metadata removal and verification
+
+Selective metadata removal must preserve unrelated metadata,
+including descriptive location information, structured XMP values,
+independent ratings, duplicate observations and group provenance.
+
+GPS removal planning uses flattened ExifTool observations for
+explicit coordinate fields. Structured inspection remains the
+default for general metadata reading. Ambiguous repeated fields
+that cannot be represented safely by the removal planner are
+rejected rather than silently collapsed.
+
+Metadata scope verification projects authorized coordinate
+removals from structured IPTC XMP location and rating records.
+Empty structures may disappear when their final authorized
+coordinate is removed. Unrelated structured values must remain
+unchanged. Removal of the final XMP packet may also remove its
+associated toolkit marker.
+
+A narrowly qualified rating identity normalization accounts for
+ExifTool copy-number changes following removal of a structured
+rating region. It requires a single independent rating observation
+before and after removal, with an unchanged value. This is not a
+general relaxation of duplicate-tag or group identity verification.
+
+The metadata-action regression suite exercises the current Python
+review and execution paths, including interactive date adjustment,
+no-op rejection, original publication failure, failure after
+private-stage preparation and rejection of incorrect staged
+timestamps. Test-only completion presenters prevent modal
+completion dialogs from obstructing unattended regression runs.
+
+Qualification: 32 metadata-action tests and 3 subtests passed.
+The related structured metadata and selective-removal qualification
+passed 61 tests and 30 subtests. Native Dolphin acceptance of AI
+metadata removal, GPS removal and interactive date adjustment was
+completed on December 31, 2026.
+
+Remaining legacy interactive-driver maintenance and broader
+regression qualification are tracked separately in the backlog.

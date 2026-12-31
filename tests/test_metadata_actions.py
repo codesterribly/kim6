@@ -19,6 +19,7 @@ class MetadataActionTests(unittest.TestCase):
         self.w.approve_overwrite()
         self.w.use_real_metadata_tools()
         self.w.use_real_mv()
+        self.w.use_headless_image_reviews()
 
     def tag(self, name):
         result = subprocess.run([shutil.which('exiftool'), '-s3', name, str(self.source)],
@@ -152,8 +153,12 @@ class MetadataActionTests(unittest.TestCase):
 
     def test_copyright_updates_only_selected_nonempty_fields(self):
         self.set_tags('-GPSLatitude=42', '-Artist=Old creator', '-Copyright=Old rights',
-                      '-DateTimeOriginal=2021:02:03 04:05:06')
-        result = self.w.dispatch('copyright', '--creator', 'Example Photographer', '--notice',
+                      '-DateTimeOriginal=2021:02:03 04:05:06',
+                      '-IPTC:CodedCharacterSet=UTF8',
+                      '-IPTC:By-line=Old creator',
+                      '-IPTC:CopyrightNotice=Old rights')
+        self.assertEqual('UTF8', self.tag('-IPTC:CodedCharacterSet'))
+        result = self.w.dispatch('copyright', '--creator', 'Example Photographer', '--copyright',
                                  'Copyright © {YEAR} Example Photographer', '--usage-rights',
                                  'Licensed for editorial use', '--', str(self.source))
         self.assertEqual(0, result.returncode, result.stderr)
@@ -165,6 +170,27 @@ class MetadataActionTests(unittest.TestCase):
         self.assertEqual('Copyright © 2021 Example Photographer', self.tag('-XMP-dc:Rights'))
         self.assertEqual('Licensed for editorial use', self.tag('-XMP-xmpRights:UsageTerms'))
         self.assertEqual('42 deg 0\' 0.00"', self.tag('-GPSLatitude'))
+        self.assert_clean()
+
+    def test_non_ascii_copyright_rejects_ambiguous_iptc_encoding(self):
+        self.set_tags('-Artist=Old creator',
+                      '-IPTC:By-line=Old creator',
+                      '-IPTC:CopyrightNotice=Old rights',
+                      '-IPTC:CodedCharacterSet=')
+        self.assertEqual('', self.tag('-IPTC:CodedCharacterSet'))
+        before = self.w.observe(self.source)
+        existing = set(self.source.parent.iterdir())
+
+        result = self.w.dispatch(
+            'copyright', '--copyright', 'Copyright © Photographer',
+            '--', str(self.source),
+        )
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('Non-ASCII IPTC', result.stderr)
+        self.assertEqual(before, self.w.observe(self.source))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
+        self.assertEqual('Old rights', self.tag('-IPTC:CopyrightNotice'))
         self.assert_clean()
 
     def test_timeshift_updates_capture_fields_without_filesystem_time_change(self):
@@ -296,17 +322,41 @@ class MetadataActionTests(unittest.TestCase):
         self.assertEqual('2024:03:10', self.tag('-GPSDateStamp'))
 
     def test_interactive_timeshift_shows_exiftool_before_after_preview(self):
-        self.set_tags('-DateTimeOriginal=2024:01:31 23:45:00', '-CreateDate=2024:01:31 23:45:00',
-                      '-ModifyDate=2024:01:31 23:45:00')
-        self.w.dialog_result(dict(kind='shift',seconds=1800,timezone='embedded',fields='all'), 'kim_date_dialog.py')
-        (self.w.bin/'stat').unlink(); (self.w.bin/'stat').symlink_to(shutil.which('stat'))
-        (self.w.bin/'exiftool').unlink(); (self.w.bin/'exiftool').symlink_to(shutil.which('exiftool'))
-        result = self.w.dispatch('timeshift', '--interactive', '--', str(self.source))
+        self.set_tags(
+            '-DateTimeOriginal=2024:01:31 23:45:00',
+            '-CreateDate=2024:01:31 23:45:00',
+            '-ModifyDate=2024:01:31 23:45:00',
+        )
+        self.w.env['KIM_TEST_INTERACTIVE_DATE_SECONDS'] = '1800'
+        self.w.env['KIM_POLICY'] = 'create'
+
+        before = self.w.observe(self.source)
+        existing = set(self.source.parent.iterdir())
+
+        result = self.w.dispatch(
+            'timeshift', '--interactive', '--', str(self.source)
+        )
+
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('2024:02:01 00:15:00', self.tag('-DateTimeOriginal'))
-        self.assertEqual('2024:02:01 00:15:00',self.tag('-CreateDate'))
-        self.assertEqual('2024:02:01 00:15:00',self.tag('-ModifyDate'))
-        self.assertFalse(any(c['tool']=='kdialog' and '--yesno' in c['argv'] for c in result.calls))
+        self.assertEqual(before, self.w.observe(self.source))
+
+        created = set(self.source.parent.iterdir()) - existing
+        self.assertEqual(1, len(created))
+        output = created.pop()
+        self.assertTrue(output.is_file())
+
+        for field in ('DateTimeOriginal', 'CreateDate', 'ModifyDate'):
+            with self.subTest(field=field):
+                self.assertEqual(
+                    '2024:02:01 00:15:00',
+                    self.tag_at(output, '-' + field),
+                )
+
+        self.assertFalse(any(
+            c['tool'] == 'kdialog' and '--yesno' in c['argv']
+            for c in result.calls
+        ))
+        self.assert_clean()
 
     def test_create_mode_preserves_source_and_uses_numbered_derived_file(self):
         self.set_tags('-GPSLatitude=42', '-Artist=Original')
@@ -336,13 +386,71 @@ class MetadataActionTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.assertEqual('New Creator', self.tag_at(output, '-Artist'))
 
+    def install_execution_fault(self, fault):
+        module = self.w.control / 'kim_metadata_execution.py'
+        original = module.read_text()
+
+        hooks = {
+            'publication': """
+_original_replace = replace_reviewed_original
+
+def replace_reviewed_original(entry, output, before, **kwargs):
+    assert kwargs.get('authorized') is True
+    assert output.is_file()
+    assert output != Path(entry['source'])
+    raise OSError('INJECTED: original publication failure')
+""",
+            'prepared_stage': """
+_original_execute = execute_staged_metadata
+
+def execute_staged_metadata(entry, prepare, **kwargs):
+    def fail_after_prepare(snapshot, output):
+        result = prepare(snapshot, output)
+        assert result is not False
+        assert snapshot.is_file() and output.is_file()
+        raise OSError('INJECTED: prepared stage failure')
+    return _original_execute(entry, fail_after_prepare, **kwargs)
+""",
+            'wrong_timestamp': """
+_original_write = write_exiftool
+
+def write_exiftool(snapshot, output, assignments, **kwargs):
+    import subprocess
+    result = _original_write(snapshot, output, assignments, **kwargs)
+    subprocess.run(
+        [
+            'exiftool', '-overwrite_original_in_place', '-P',
+            '-EXIF:DateTimeOriginal=2001:01:01 00:00:00',
+            '--', str(output),
+        ],
+        check=True, capture_output=True, timeout=10,
+    )
+    import sys
+    print('INJECTED: incorrect staged timestamp', file=sys.stderr, flush=True)
+    return result
+""",
+        }
+
+        candidate = original + chr(10) + hooks[fault]
+        compile(candidate, str(module), 'exec')
+        module.write_text(candidate)
+
     def test_publication_failure_preserves_overwrite_source(self):
         self.set_tags('-GPSLatitude=42', '-Artist=Original')
         before = self.w.observe(self.source)
-        self.w.metadata_fault(metadata_publication_fail=True)
-        result = self.w.dispatch('copyright', '--creator', 'Changed', '--', str(self.source))
-        self.assertNotEqual(0, result.returncode)
+        existing = set(self.source.parent.iterdir())
+        self.install_execution_fault('publication')
+
+        result = self.w.dispatch(
+            'copyright', '--creator', 'Changed', '--', str(self.source)
+        )
+
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(
+            'INJECTED: original publication failure', result.stderr
+        )
         self.assertEqual(before, self.w.observe(self.source))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
         self.assertEqual('Original', self.tag('-Artist'))
         self.assert_clean()
 
@@ -357,23 +465,49 @@ class MetadataActionTests(unittest.TestCase):
         self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in result.calls))
 
     def test_metadata_noops_do_not_publish_a_file(self):
-        gps = self.w.dispatch('stripmeta', '--mode', 'gps', '--', str(self.source))
-        self.assertEqual(0, gps.returncode, gps.stderr)
-        self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in gps.calls))
-        self.set_tags('-Artist=Unchanged', '-IPTC:By-line=Unchanged', '-XMP-dc:Creator=Unchanged')
-        copyright = self.w.dispatch('copyright', '--creator', 'Unchanged', '--', str(self.source))
-        self.assertEqual(0, copyright.returncode, copyright.stderr)
-        self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in copyright.calls))
-        missing_time = self.w.dispatch('timeshift', '--offset', '+01:00:00', '--fields', 'all',
-                                       '--', str(self.source))
-        self.assertEqual(0, missing_time.returncode, missing_time.stderr)
-        self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in missing_time.calls))
+        def check_noop(*args, expected):
+            before = self.w.observe(self.source)
+            existing = set(self.source.parent.iterdir())
+
+            result = self.w.dispatch(
+                *args, '--', str(self.source)
+            )
+
+            self.assertEqual(
+                expected, result.returncode, result.stderr
+            )
+            self.assertEqual(before, self.w.observe(self.source))
+            self.assertEqual(
+                existing, set(self.source.parent.iterdir())
+            )
+            self.assertFalse(any(
+                c['tool'] == 'exiftool' and '-o' in c['argv']
+                for c in result.calls
+            ))
+            self.assert_clean()
+
+        check_noop('stripmeta', '--mode', 'gps', expected=130)
+
+        self.set_tags(
+            '-Artist=Unchanged',
+            '-IPTC:By-line=Unchanged',
+            '-XMP-dc:Creator=Unchanged',
+        )
+        check_noop(
+            'copyright', '--creator', 'Unchanged',
+            expected=130,
+        )
+
+        check_noop(
+            'timeshift', '--offset', '+01:00:00',
+            '--fields', 'all', expected=130,
+        )
 
     def test_ai_removal_is_noop_for_generic_creator_tool_only(self):
         self.set_tags('-XMP:CreatorTool=Ordinary editor')
         before = self.w.observe(self.source)
         result = self.w.dispatch('stripmeta', '--mode', 'ai', '--', str(self.source))
-        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(130, result.returncode, result.stderr)
         self.assertEqual(self.w.observe(self.source), before)
         self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in result.calls))
 
@@ -389,16 +523,22 @@ class MetadataActionTests(unittest.TestCase):
             self.assertEqual(self.w.observe(path), state)
         self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))
 
-    def test_service_disappearance_after_stage_never_publishes(self):
+    def test_failure_after_prepared_stage_never_publishes(self):
         self.set_tags('-Artist=Old')
-        self.w.metadata_fault(metadata_disappear_after_output=True)
         before = self.w.observe(self.source)
-        result = self.w.dispatch('copyright', '--creator', 'New', '--', str(self.source))
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual(self.w.observe(self.source), before)
+        existing = set(self.source.parent.iterdir())
+        self.install_execution_fault('prepared_stage')
+
+        result = self.w.dispatch(
+            'copyright', '--creator', 'New', '--', str(self.source)
+        )
+
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn('INJECTED: prepared stage failure', result.stderr)
+        self.assertEqual(before, self.w.observe(self.source))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
         self.assertEqual('Old', self.tag('-Artist'))
-        self.assertFalse(any(c['tool'] in ('mv', 'ln') for c in result.calls))
-        self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))
+        self.assert_clean()
 
     def test_cancel_after_stage_allocation_cleans_owned_stage_before_producer(self):
         self.set_tags('-GPSLatitude=42')
@@ -412,15 +552,29 @@ class MetadataActionTests(unittest.TestCase):
         self.assert_clean()
 
     def test_timestamp_validation_rejects_wrong_but_successful_producer_date(self):
-        self.set_tags('-DateTimeOriginal=2024:02:28 23:30:00', '-CreateDate=2024:02:28 23:30:00',
-                      '-ModifyDate=2024:02:28 23:30:00')
+        self.set_tags(
+            '-DateTimeOriginal=2024:02:28 23:30:00',
+            '-CreateDate=2024:02:28 23:30:00',
+            '-ModifyDate=2024:02:28 23:30:00',
+        )
         before = self.w.observe(self.source)
-        self.w.metadata_fault(metadata_wrong_timestamp=True)
-        result = self.w.dispatch('timeshift', '--offset', '+00:30:00', '--fields', 'all',
-                                 '--', str(self.source))
-        self.assertNotEqual(0, result.returncode)
+        existing = set(self.source.parent.iterdir())
+        self.install_execution_fault('wrong_timestamp')
+
+        result = self.w.dispatch(
+            'timeshift', '--offset', '+00:30:00',
+            '--fields', 'all', '--', str(self.source)
+        )
+
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn(
+            'INJECTED: incorrect staged timestamp', result.stderr
+        )
         self.assertEqual(before, self.w.observe(self.source))
-        self.assertFalse(any(c['tool'] in ('mv', 'ln') for c in result.calls))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
+        self.assertEqual(
+            '2024:02:28 23:30:00', self.tag('-DateTimeOriginal')
+        )
         self.assert_clean()
 
     def test_zero_exit_corrupt_metadata_output_is_rejected(self):
