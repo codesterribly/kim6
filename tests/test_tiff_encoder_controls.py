@@ -76,7 +76,11 @@ class TiffNativeTests(unittest.TestCase):
 
     def plan(self, mode):
         directory = self.root / mode
-        directory.mkdir()
+        import tempfile
+        directory = type(directory)(tempfile.mkdtemp(
+            prefix=f"{directory.name}-",
+            dir=directory.parent,
+        ))
         target = directory / 'input.tiff'
         req = kim_convert.parse_convert_args([
             '--format', 'tiff', '--tiff-compression', mode, '--output-dir',
@@ -86,9 +90,18 @@ class TiffNativeTests(unittest.TestCase):
                                   config, [str(target)])
         self.assertEqual(plan['entries'][0]['status'], 'change', plan)
         approved = preview.convert_approval_plan(plan)
-        request = dict(operation='convert', policy='create',
-                       sources=[str(self.source)], config=copy.deepcopy(config),
-                       destination=str(directory))
+        from kim_destination import logical_absolute
+
+        request = dict(
+            operation='convert',
+            policy='create',
+            sources=[str(self.source)],
+            config=copy.deepcopy(config),
+            destination=str(directory),
+            reviewed_targets={
+                logical_absolute(str(self.source)): str(target),
+            },
+        )
         return approved, request, target
 
     def test_real_review_and_publication_preserve_16bit_rgba(self):
@@ -134,6 +147,58 @@ class TiffNativeTests(unittest.TestCase):
                                        capture_output=True, check=True).stdout.decode()
                 self.assertEqual(facts, flag)
         self.assertEqual(snapshot(source), before)
+
+
+        for mode in ("lzw", "zip"):
+            for predictor in ("1", "2"):
+                with self.subTest(mode=mode, predictor=predictor):
+                    steps = [
+                        {
+                            "op": "image.convert",
+                            "format": "tiff",
+                            "quality": 81,
+                            "tiff_compression": mode,
+                            "tiff_predictor": predictor,
+                        },
+                        {
+                            "op": "file.rename_output",
+                            "pattern": (
+                                "{stem}_" + mode + "_predictor_" + predictor
+                            ),
+                        },
+                    ]
+
+                    result = core.execute(recipe(steps), [source])[0]
+                    self.assertTrue(result["ok"], result)
+
+                    output = Path(result["output"])
+
+                    encoding.verify_tiff_compression(output, mode)
+                    encoding.verify_tiff_predictor(output, predictor)
+
+                    self.assertEqual(
+                        encoding.read_tiff_predictor_tag(output),
+                        int(predictor),
+                    )
+
+                    expected = subprocess.run(
+                        ["magick", "-", "-depth", "8", "RGB:-"],
+                        input=protected_bytes(source),
+                        capture_output=True,
+                        check=True,
+                    ).stdout
+
+                    actual = subprocess.run(
+                        ["magick", "-", "-depth", "8", "RGB:-"],
+                        input=protected_bytes(output),
+                        capture_output=True,
+                        check=True,
+                    ).stdout
+
+                    self.assertEqual(actual, expected)
+
+        self.assertEqual(snapshot(source), before)
+
 
     def tiff_source(self, pages):
         first = self.root / 'first.tiff'
@@ -206,6 +271,94 @@ class TiffNativeTests(unittest.TestCase):
                 self.assertFalse(target.exists())
                 self.assertEqual(snapshot(source), before)
                 target.parent.rmdir()
+
+    def test_native_32bit_tiff_reviewed_publication(self):
+        import shutil
+        import struct
+
+        if not shutil.which("vips"):
+            self.skipTest("Optional libvips unavailable")
+
+        representations = (
+            ("uint", "I", [0, 1, 65537, 4294967295], 1),
+            ("int", "i", [-2147483648, -1, 0, 2147483647], 2),
+            ("float", "f", [-0.5, 0, 0.1, 0.25, 0.5, 1, 2.5, 1000], 3),
+        )
+
+        profile = Path("/usr/share/color/icc/ghostscript/sgray.icc")
+        self.assertTrue(profile.is_file(), "Grayscale ICC fixture unavailable")
+
+        def run(*args):
+            return subprocess.run(
+                list(map(str, args)), capture_output=True, check=True
+            ).stdout
+
+        for kind, code, values, sample_format in representations:
+            expected = struct.pack("=" + code * len(values), *values)
+            raw = self.root / (kind + ".raw")
+            native = self.root / (kind + ".v")
+            self.source = self.root / (kind + ".tiff")
+            raw.write_bytes(expected)
+
+            run(
+                "vips", "rawload", raw, native,
+                len(values), 1, 1, "--format", kind,
+            )
+            run(
+                "vips", "tiffsave", native, self.source,
+                "--compression", "none", "--profile", profile,
+            )
+
+            before = snapshot(self.source)
+
+            for mode, compression in (("none", 1), ("lzw", 5), ("zip", 8)):
+                with self.subTest(kind=kind, mode=mode):
+                    approved, request, target = self.plan(mode)
+
+                    results = encoding.execute_reviewed_image_batch(
+                        approved, expected_request=request,
+                    )
+                    self.assertTrue(results[0]["ok"], results)
+
+                    decoded = self.root / (kind + "-" + mode + ".raw")
+                    run("vips", "rawsave", target, decoded)
+                    self.assertEqual(decoded.read_bytes(), expected)
+
+                    observed = run(
+                        "exiftool", "-s3", "-n",
+                        "-BitsPerSample", "-SampleFormat",
+                        "-Compression", "-Orientation",
+                        "-PhotometricInterpretation", target,
+                    ).decode().splitlines()
+
+                    self.assertEqual(
+                        observed,
+                        ["32", str(sample_format), str(compression), "1", "1"],
+                    )
+                    self.assertEqual(
+                        run("exiftool", "-b", "-ICC_Profile", target),
+                        profile.read_bytes(),
+                    )
+                    self.assertEqual(snapshot(self.source), before)
+
+                    target.unlink()
+                    target.parent.rmdir()
+
+            for config in (
+                {"format": "tiff", "tiff_compression": "zstd"},
+                {"format": "tiff", "tiff_compression": "lzma"},
+                {"format": "tiff", "tiff_compression": "lzw",
+                 "tiff_predictor": "2"},
+            ):
+                with self.subTest(kind=kind, rejected=config):
+                    target = self.root / "unsupported.tiff"
+                    plan = preview.build_plan(
+                        "convert", "create", [str(self.source)],
+                        config, [str(target)],
+                    )
+                    self.assertNotEqual(plan["entries"][0]["status"], "change", plan)
+                    self.assertFalse(target.exists())
+                    self.assertEqual(snapshot(self.source), before)
 
     def test_unqualified_tiff_precision_blocked(self):
         self.source = self.root / 'float.tiff'
@@ -295,7 +448,7 @@ class TiffNativeTests(unittest.TestCase):
         from kim_process import source_token
         from kim_tiff_verify import recompression_pages
 
-        for unsupported in ('bzip', 'jpeg2000', 'webp', 'group4'):
+        for unsupported in ('bzip', 'jpeg2000', 'webp'):
             with self.subTest(unsupported=unsupported), self.assertRaises(ValueError):
                 encoding.tiff_options(unsupported)
 
@@ -363,6 +516,345 @@ class TiffNativeTests(unittest.TestCase):
                 target.unlink()
                 target.parent.rmdir()
 
+    def test_group4_bilevel_qualification_and_rejection(self):
+        from kim_process import source_token
+        import shutil
+        # CLI and option contract.
+        req = kim_convert.parse_convert_args([
+            '--format', 'tiff', '--tiff-compression', 'group4', '--', str(self.source),
+        ])
+        self.assertEqual(kim_convert._build_convert_config('tiff', req)['tiff_compression'], 'group4')
+        self.assertEqual(encoding.tiff_options('group4'), ['-compress', 'Group4'])
+        self.assertNotIn('-threshold', encoding.tiff_options('group4'))
+        with self.assertRaises(ValueError):
+            encoding.conversion_tiff_mode({'format': 'png', 'tiff_compression': 'group4'})
+        with self.assertRaises(ValueError):
+            encoding.tiff_recompression_requested(
+                {'format': 'tiff', 'tiff_compression': 'group4'}, 'TIFF', 2, False
+            )
+        with self.assertRaises(ValueError):
+            encoding.tiff_recompression_requested(
+                {'format': 'tiff', 'tiff_compression': 'group4'}, 'BMP', 1, False
+            )
+
+        with tempfile.TemporaryDirectory(prefix='kimng-group4-') as td:
+            root = Path(td)
+            bi_tif = root / 'bilevel.tif'
+            subprocess.run([
+                'magick', '-size', '64x48', 'xc:white',
+                '-fill', 'black', '-draw', 'rectangle 8,8 32,32',
+                '-colorspace', 'Gray', '-threshold', '50%', '-type', 'Bilevel',
+                '-depth', '1', '-compress', 'None', str(bi_tif),
+            ], check=True)
+            bi_png = root / 'bilevel.png'
+            subprocess.run([
+                'magick', str(bi_tif), '-depth', '1', '-define', 'png:bit-depth=1', str(bi_png),
+            ], check=True)
+
+            # Qualified 1-bit bilevel TIFF and PNG encode losslessly as CCITT Group4.
+            for src in (bi_tif, bi_png):
+                with self.subTest(source=src.name):
+                    before = snapshot(src)
+                    src_id = source_token(src.lstat())
+                    encoding.qualify_tiff_group4(src, src_id)
+                    out_dir = root / ('out_' + src.name.replace('.', '_'))
+                    out_dir.mkdir()
+                    target = out_dir / (src.stem + '.tif')
+                    encoding.encode_verified_conversion(
+                        src, target, coder='TIFF',
+                        expected_identity=src_id,
+                        expected_dimensions=(64, 48),
+                        tiff_compression='group4',
+                    )
+                    encoding.verify_tiff_compression(target, 'group4')
+                    src_sig = subprocess.run(
+                        ['magick', 'identify', '-format', '%#\\n', '-'],
+                        input=protected_bytes(src), capture_output=True, check=True,
+                    ).stdout.decode().strip()
+                    out_sig = subprocess.run(
+                        ['magick', 'identify', '-format', '%#\\n', '-'],
+                        input=protected_bytes(target), capture_output=True, check=True,
+                    ).stdout.decode().strip()
+                    self.assertEqual(out_sig, src_sig)
+                    if shutil.which('tiffinfo'):
+                        tinfo = subprocess.check_output(['tiffinfo', str(target)], text=True)
+                        self.assertIn('Compression Scheme: CCITT Group 4', tinfo)
+                        self.assertIn('Bits/Sample: 1', tinfo)
+                        self.assertIn('Samples/Pixel: 1', tinfo)
+                    self.assertEqual(snapshot(src), before)
+
+            # Incompatible sources must be rejected without silent thresholding.
+            gray8 = root / 'gray8.tif'
+            subprocess.run([
+                'magick', '-size', '32x24', 'gradient:black-white',
+                '-colorspace', 'Gray', '-depth', '8', str(gray8),
+            ], check=True)
+            bi_alpha = root / 'bilevel_alpha.png'
+            subprocess.run([
+                'magick', str(bi_tif), '-alpha', 'set', '-channel', 'A',
+                '-evaluate', 'set', '50%', '+channel', str(bi_alpha),
+            ], check=True)
+            bi_bmp = root / 'bilevel.bmp'
+            subprocess.run([
+                'magick', str(bi_tif), '-depth', '1', '-type', 'Bilevel', str(bi_bmp),
+            ], check=True)
+            for bad in (self.source, gray8, bi_alpha, bi_bmp):
+                with self.subTest(rejected=bad.name):
+                    with self.assertRaises(ValueError):
+                        encoding.qualify_tiff_group4(bad, source_token(bad.lstat()))
+
+    def test_tiff_predictor_qualification_and_rejection(self):
+        # Only proven predictor combinations are exposed.
+        self.assertEqual(
+            [value for _, value in encoding.TIFF_PREDICTOR_CHOICES],
+            ['auto', '1', '2'],
+        )
+        for comp in ('lzw', 'zip'):
+            for pred in ('1', '2'):
+                self.assertEqual(
+                    encoding.tiff_predictor_options(comp, pred),
+                    ['-define', f'tiff:predictor={pred}'],
+                )
+        for bad_comp in ('auto', 'none', 'zstd', 'lzma', 'rle', 'jpeg', 'group4'):
+            with self.subTest(rejected_comp=bad_comp), self.assertRaises(ValueError):
+                encoding.tiff_predictor_options(bad_comp, '2')
+        with self.assertRaises(ValueError):
+            encoding.tiff_predictor_options('lzw', '3')
+        with self.assertRaises(ValueError):
+            encoding.conversion_tiff_predictor(
+                {'format': 'tiff', 'tiff_compression': 'zstd', 'tiff_predictor': '2'}
+            )
+
+        import shutil
+
+        with tempfile.TemporaryDirectory(prefix='kimng-pred-') as td:
+            root = Path(td)
+            rgb8 = root / 'rgb8.tif'
+            subprocess.run([
+                'magick', '-size', '48x32', 'gradient:#224466-#ccddee',
+                '-depth', '8', '-compress', 'None', str(rgb8),
+            ], check=True)
+            before = snapshot(rgb8)
+            src_sig = subprocess.run(
+                ['magick', 'identify', '-format', '%#\\n', '-'],
+                input=protected_bytes(rgb8), capture_output=True, check=True,
+            ).stdout.decode().strip()
+
+            for comp, flag in (('lzw', 'LZW'), ('zip', 'Zip')):
+                for pred, label in (('1', 'none 1 (0x1)'), ('2', 'horizontal differencing 2 (0x2)')):
+                    with self.subTest(comp=comp, pred=pred):
+                        out = root / f'out_{comp}_p{pred}.tif'
+                        subprocess.run([
+                            'magick', '-', '-compress', flag,
+                            *encoding.tiff_predictor_options(comp, pred),
+                            str(out),
+                        ], input=protected_bytes(rgb8), check=True)
+                        encoding.verify_tiff_predictor(out, pred)
+                        self.assertEqual(encoding.read_tiff_predictor_tag(out), int(pred))
+                        out_sig = subprocess.run(
+                            ['magick', 'identify', '-format', '%#\\n', '-'],
+                            input=protected_bytes(out), capture_output=True, check=True,
+                        ).stdout.decode().strip()
+                        self.assertEqual(out_sig, src_sig)
+                        if shutil.which('tiffinfo'):
+                            tinfo = subprocess.check_output(['tiffinfo', str(out)], text=True)
+                            self.assertIn(f'Predictor: {label}', tinfo)
+                        # Wrong expected predictor must fail closed.
+                        other = '1' if pred == '2' else '2'
+                        with self.assertRaises(ValueError):
+                            encoding.verify_tiff_predictor(out, other)
+
+            self.assertEqual(snapshot(rgb8), before)
+
+    def test_recipe_tiff_strip_metadata_retain_icc(self):
+        import kim_recipe_core as core
+        from test_recipes import recipe
+        import json
+        import kim_recipe_image as image
+
+        source = self.root / "profiled-source.jpg"
+        profile = image.srgb_profile()
+
+        subprocess.run([
+            "magick", "-size", "37x29", "gradient:red-blue",
+            "-depth", "8", "-profile", str(profile), str(source),
+        ], check=True)
+
+        subprocess.run([
+            "exiftool", "-overwrite_original",
+            "-Artist=Remove this artist",
+            "-Copyright=Remove this copyright",
+            "-ImageDescription=Remove this description",
+            "-DateTimeOriginal=2025:07:12 16:22:47",
+            "-XMP-dc:Description=Remove this XMP",
+            "-IPTC:Caption-Abstract=Remove this IPTC",
+            "-GPSLatitude=42.5", "-GPSLatitudeRef=N",
+            "-GPSLongitude=71.5", "-GPSLongitudeRef=W",
+            str(source),
+        ], check=True, capture_output=True)
+
+        before = snapshot(source)
+        original = protected_bytes(source)
+
+        def pixels(payload):
+            return subprocess.run([
+                "magick", "-", "-depth", "8", "RGB:-",
+            ], input=payload, capture_output=True, check=True).stdout
+
+        def icc(payload):
+            return subprocess.run([
+                "exiftool", "-b", "-ICC_Profile", "-",
+            ], input=payload, capture_output=True, check=True).stdout
+
+        expected_pixels = pixels(original)
+        expected_icc = icc(original)
+        self.assertTrue(expected_icc)
+
+        configurations = [
+            ("none", "auto"),
+            ("lzw", "auto"),
+            ("lzw", "1"),
+            ("lzw", "2"),
+            ("zip", "auto"),
+            ("zip", "1"),
+            ("zip", "2"),
+            ("zstd", "auto"),
+            ("lzma", "auto"),
+            ("rle", "auto"),
+        ]
+
+        for mode, predictor in configurations:
+            with self.subTest(mode=mode, predictor=predictor):
+                steps = [
+                    {
+                        "op": "image.convert",
+                        "format": "tiff",
+                        "quality": 81,
+                        "tiff_compression": mode,
+                        "tiff_predictor": predictor,
+                    },
+                    {
+                        "op": "metadata.strip_all",
+                        "retain_icc": True,
+                    },
+                    {
+                        "op": "file.rename_output",
+                        "pattern": "{stem}_clean_" + mode + "_" + predictor,
+                    },
+                ]
+
+                result = core.execute(recipe(steps), [source])[0]
+                self.assertTrue(result["ok"], result)
+
+                output = Path(result["output"])
+                payload = protected_bytes(output)
+
+                self.assertEqual(pixels(payload), expected_pixels)
+                self.assertEqual(icc(payload), expected_icc)
+
+                encoding.verify_tiff_compression(output, mode)
+                encoding.verify_tiff_predictor(output, predictor)
+
+                remaining = image.remaining_stripped_metadata(
+                    output,
+                    {"format": "tiff", "retain_icc": True},
+                )
+                self.assertEqual(remaining, [])
+
+                # Independently verify removal of the deliberately
+                # embedded descriptive, capture and location metadata.
+                fields = json.loads(subprocess.run([
+                    "exiftool", "-json", "-G1", "-a",
+                    "-Artist", "-Copyright", "-ImageDescription",
+                    "-DateTimeOriginal", "-GPS:all",
+                    "-XMP:all", "-IPTC:all", "-",
+                ], input=payload, capture_output=True,
+                   check=True).stdout)[0]
+
+                self.assertEqual(set(fields), {"SourceFile"})
+                self.assertEqual(snapshot(source), before)
+
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_tiff_predictor_malformed_directories(tmp_path):
+    import struct
+    import pytest
+    from kim_image_encoding import read_tiff_predictor_tag
+
+    fixtures = {
+        "short-header": b"II",
+        "invalid-classic-offset": (
+            b"II" + struct.pack("<HI", 42, 0)
+        ),
+        "truncated-classic-directory": (
+            b"II" + struct.pack("<HIH", 42, 8, 100)
+        ),
+        "invalid-bigtiff-header": (
+            b"II" + struct.pack("<HHHQ", 43, 4, 0, 16)
+        ),
+        "oversized-bigtiff-directory": (
+            b"II" + struct.pack("<HHHQQ", 43, 8, 0, 16, 2**63)
+        ),
+        "truncated-bigtiff-directory": (
+            b"II" + struct.pack("<HHHQQ", 43, 8, 0, 16, 2)
+        ),
+        "duplicate-predictor": (
+            b"II"
+            + struct.pack("<HIH", 42, 8, 2)
+            + struct.pack("<HHIHH", 317, 3, 1, 1, 0)
+            + struct.pack("<HHIHH", 317, 3, 1, 2, 0)
+            + struct.pack("<I", 0)
+        ),
+    }
+
+    for name, payload in fixtures.items():
+        path = tmp_path / (name + ".tiff")
+        path.write_bytes(payload)
+        before = path.stat()
+
+        with pytest.raises(ValueError):
+            read_tiff_predictor_tag(path)
+
+        after = path.stat()
+        assert (
+            before.st_size,
+            before.st_atime_ns,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        ) == (
+            after.st_size,
+            after.st_atime_ns,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        ), name
+
+
+def test_tiff_predictor_valid_directory_variants(tmp_path):
+    import struct
+    from kim_image_encoding import read_tiff_predictor_tag
+
+    for endian, marker in (("<", b"II"), (">", b"MM")):
+        classic = (
+            marker
+            + struct.pack(endian + "HIH", 42, 8, 1)
+            + struct.pack(endian + "HHIHH", 317, 3, 1, 2, 0)
+            + struct.pack(endian + "I", 0)
+        )
+
+        big = (
+            marker
+            + struct.pack(endian + "HHHQQ", 43, 8, 0, 16, 1)
+            + struct.pack(endian + "HHQH", 317, 3, 1, 2)
+            + bytes(6)
+            + struct.pack(endian + "Q", 0)
+        )
+
+        for name, payload in (("classic", classic), ("big", big)):
+            path = tmp_path / (
+                marker.decode("ascii") + "-" + name + ".tiff"
+            )
+            path.write_bytes(payload)
+            assert read_tiff_predictor_tag(path) == 2

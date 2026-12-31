@@ -1939,6 +1939,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._metadata_prefetch_ready = False
         self._metadata_prefetch_attempted.clear()
         self._metadata_scan_completed.clear()
+        self._metadata_traversal_key = None
         self._metadata_scan_finished_announced = False
         current = self._current_path()
         self.paths = list(dict.fromkeys(_source_path(Path(path).expanduser()) for path in paths))
@@ -2575,26 +2576,32 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         if not 0 <= row < len(self.paths):
             return None
 
-        for distance in range(1, len(self.paths)):
-            for index in (row + distance, row - distance):
-                if not 0 <= index < len(self.paths):
-                    continue
+        key = (id(self.paths), len(self.paths), row)
 
-                path = self.paths[index]
+        if getattr(self, "_metadata_traversal_key", None) != key:
+            self._metadata_traversal_key = key
 
-                if path in self._metadata_scan_completed:
-                    continue
+            def candidates():
+                for distance in range(1, len(self.paths)):
+                    for index in (row + distance, row - distance):
+                        if 0 <= index < len(self.paths):
+                            yield self.paths[index]
 
-                if path in self._metadata_prefetch_attempted:
-                    continue
+            self._metadata_traversal = candidates()
 
-                record = self._overview_record(path)
+        for path in self._metadata_traversal:
+            if path in self._metadata_scan_completed:
+                continue
 
-                if record is not None:
-                    self._metadata_scan_completed.add(path)
-                    continue
+            if path in self._metadata_prefetch_attempted:
+                continue
 
-                return path
+            record = self._overview_record(path)
+            if record is not None:
+                self._metadata_scan_completed.add(path)
+                continue
+
+            return path
 
         return None
 
@@ -2823,10 +2830,22 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         fields = self.overview_preferences.selectors if mode in ('overview', 'prefetch') else None
         self.worker_generation += 1
         generation = self.worker_generation
-        worker = MetadataWorker([path], self, fields=fields)
-        worker._kim_prefetch = mode == 'prefetch'
-        if worker._kim_prefetch:
+        paths = [path]
+        if mode == 'prefetch':
             self._metadata_prefetch_attempted.add(path)
+
+            while len(paths) < 8:
+                candidate = self._nearby_metadata_path()
+                if candidate is None:
+                    break
+                self._metadata_prefetch_attempted.add(candidate)
+                paths.append(candidate)
+
+        worker = MetadataWorker(paths, self, fields=fields)
+        worker._kim_prefetch = mode == 'prefetch'
+        worker._kim_parallel_prefetch = (
+            worker._kim_prefetch and len(paths) > 1
+        )
 
         if fields is None:
             worker.derived_fields = self.overview_preferences.selectors
@@ -2844,6 +2863,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._update_metadata_activity()
 
     def _cancel_metadata(self):
+        self._metadata_traversal_key = None
         if self.worker is not None:
             self.worker.requestInterruption()
             self.worker_generation += 1
@@ -2902,6 +2922,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             for path in worker.paths:
                 if path not in self._metadata_scan_completed:
                     self._metadata_prefetch_attempted.discard(path)
+                    self._metadata_traversal_key = None
 
         self.worker = None
         worker.deleteLater()
@@ -3469,6 +3490,7 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self._metadata_prefetch_ready = False
         self._metadata_prefetch_attempted.clear()
         self._metadata_scan_completed.clear()
+        self._metadata_traversal_key = None
         self._metadata_scan_finished_announced = False
         for path in self.paths:
             self._metadata_errors.pop(('overview', path), None)

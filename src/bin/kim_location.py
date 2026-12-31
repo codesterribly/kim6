@@ -214,8 +214,28 @@ def inspect_location_metadata(path, *, complete):
         size = len(json.dumps(record))
         if size > MAX_METADATA:
             return {'error': 'Metadata exceeds the per-image inspection limit.'}
-        problems = [key.split(':')[-1] + ': ' + str(value) for key, value in record.items()
-                    if key.split(':')[-1] in ('Warning', 'Error')]
+        from kim_metadata_reader import auxiliary_metadata_diagnostic
+
+        problems = []
+        report_advisories = []
+        for key, value in record.items():
+            kind = key.split(':')[-1]
+            if kind not in ('Warning', 'Error'):
+                continue
+            diagnostic = kind + ': ' + str(value)
+            if (
+                not complete
+                and response.returncode == 0
+                and kind == 'Warning'
+                and key.startswith('ExifTool:')
+                and key.rsplit(':', 1)[0].endswith('-MakerNotes')
+                and auxiliary_metadata_diagnostic(value)
+                    == 'canon_autofocus_metadata'
+            ):
+                report_advisories.append(diagnostic)
+            else:
+                problems.append(diagnostic)
+
         problems.extend(line for line in response.stderr.splitlines() if line.strip() and not processing_summary(line))
         advisories = []
         if response.returncode == 0:
@@ -239,6 +259,7 @@ def inspect_location_metadata(path, *, complete):
         if problems or response.returncode:
             return inspection_problem(problems, response.returncode, names=('-',))
         else:
+            advisories.extend(report_advisories)
             if complete and advisories:
                 record[OPAQUE_MAKERNOTES_KEY] = (
                     opaque_makernotes_digest(path, before)

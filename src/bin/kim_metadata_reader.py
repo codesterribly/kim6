@@ -64,6 +64,9 @@ def auxiliary_metadata_diagnostic(message):
     if message == "[minor] Unrecognized MakerNotes":
         return "opaque_makernotes"
 
+    if message == "[minor] Invalid CanonAFInfo data":
+        return "canon_autofocus_metadata"
+
     if re.fullmatch(
         r"\[minor\] Possibly incorrect maker notes offsets "
         r"\(fix by [+-]?\d+\?\)",

@@ -260,7 +260,7 @@ TIFF_COMPRESSION_CHOICES = (
     ("Automatic", "auto"), ("Uncompressed", "none"),
     ("LZW", "lzw"), ("ZIP", "zip"),
     ("Zstd", "zstd"), ("LZMA", "lzma"), ("RLE (PackBits)", "rle"),
-    ("JPEG (lossy)", "jpeg"),
+    ("JPEG (lossy)", "jpeg"), ("CCITT Group4 (bilevel)", "group4"),
 )
 _TIFF_COMPRESSION = {
     "none": "None",
@@ -270,6 +270,7 @@ _TIFF_COMPRESSION = {
     "lzma": "LZMA",
     "rle": "RLE",
     "jpeg": "JPEG",
+    "group4": "Group4",
 }
 
 
@@ -284,6 +285,135 @@ def tiff_options(mode="auto"):
     return ["-compress", _TIFF_COMPRESSION[mode]]
 
 
+TIFF_PREDICTOR_CHOICES = (
+    ("Automatic", "auto"),
+    ("None (1)", "1"),
+    ("Horizontal differencing (2)", "2"),
+)
+_TIFF_PREDICTOR_COMPRESSIONS = frozenset(("lzw", "zip"))
+
+
+def tiff_predictor_options(compression="auto", predictor="auto"):
+    """Build qualified TIFF Predictor flags (LZW and ZIP/Deflate only)."""
+    if predictor == "auto":
+        return []
+    if not isinstance(predictor, str) or predictor not in ("1", "2"):
+        raise ValueError(
+            "Unsupported TIFF predictor. Only none (1) and horizontal "
+            "differencing (2) are qualified; floating-point predictor (3) "
+            "is not supported by this non-HDRI Q16 backend."
+        )
+    if compression not in _TIFF_PREDICTOR_COMPRESSIONS:
+        raise ValueError(
+            "TIFF predictor requires LZW or ZIP compression. Zstd and LZMA "
+            "silently ignore tiff:predictor in this backend."
+        )
+    return ["-define", f"tiff:predictor={predictor}"]
+
+
+def conversion_tiff_predictor(config):
+    predictor = config.get("tiff_predictor", "auto")
+    mode = conversion_tiff_mode(config)
+    tiff_predictor_options(mode, predictor)
+    return predictor
+
+
+def read_tiff_predictor_tag(path):
+    """Read TIFF IFD0 Predictor using bounded protected reads."""
+    import os
+    import struct
+    from kim_process import open_inspection_fd
+
+    fd = open_inspection_fd(Path(path))
+    try:
+        size = os.fstat(fd).st_size
+
+        def read_exact(offset, length):
+            if offset < 0 or length < 0 or offset + length > size:
+                raise ValueError("TIFF directory exceeds file bounds.")
+            data = os.pread(fd, length, offset)
+            if len(data) != length:
+                raise ValueError("Truncated TIFF directory.")
+            return data
+
+        header = read_exact(0, 8)
+        if header[:2] == b"II":
+            endian = "<"
+        elif header[:2] == b"MM":
+            endian = ">"
+        else:
+            raise ValueError("Not a TIFF file.")
+
+        magic = struct.unpack(endian + "H", header[2:4])[0]
+        if magic == 42:
+            offset = struct.unpack(endian + "I", header[4:8])[0]
+            count_size, entry_size, value_offset = 2, 12, 8
+            count_format, entry_format = "H", "HHI"
+            minimum_offset = 8
+            next_size = 4
+        elif magic == 43:
+            header = read_exact(0, 16)
+            if struct.unpack(endian + "HH", header[4:8]) != (8, 0):
+                raise ValueError("Invalid BigTIFF header.")
+            offset = struct.unpack(endian + "Q", header[8:16])[0]
+            count_size, entry_size, value_offset = 8, 20, 12
+            count_format, entry_format = "Q", "HHQ"
+            minimum_offset = 16
+            next_size = 8
+        else:
+            raise ValueError("Unsupported TIFF version.")
+
+        if offset < minimum_offset:
+            raise ValueError("Invalid TIFF directory offset.")
+
+        count = struct.unpack(
+            endian + count_format, read_exact(offset, count_size)
+        )[0]
+
+        if count > 65535:
+            raise ValueError("TIFF directory exceeds inspection limit.")
+
+        start = offset + count_size
+        length = count * entry_size
+        if start + length + next_size > size:
+            raise ValueError("Truncated TIFF directory.")
+
+        predictor = None
+        for first in range(0, count, 256):
+            batch = min(256, count - first)
+            entries = read_exact(
+                start + first * entry_size, batch * entry_size
+            )
+            for index in range(batch):
+                base = index * entry_size
+                tag, typ, cnt = struct.unpack_from(
+                    endian + entry_format, entries, base
+                )
+                if tag != 317:
+                    continue
+                if typ != 3 or cnt != 1 or predictor is not None:
+                    raise ValueError("Invalid TIFF Predictor tag.")
+                predictor = struct.unpack_from(
+                    endian + "H", entries, base + value_offset
+                )[0]
+
+        return predictor
+    finally:
+        os.close(fd)
+
+
+def verify_tiff_predictor(destination, expected_predictor):
+    """Verify actual TIFF Predictor tag matches the requested setting."""
+    if expected_predictor == "auto":
+        return
+    expected = int(expected_predictor)
+    actual = read_tiff_predictor_tag(destination)
+    if actual != expected:
+        raise ValueError(
+            f"Encoded TIFF Predictor tag mismatch: expected {expected}, got {actual!r}."
+        )
+
+
 def conversion_tiff_mode(config):
     mode = config.get("tiff_compression", "auto")
     tiff_options(mode)
@@ -295,6 +425,12 @@ def conversion_tiff_mode(config):
 def tiff_recompression_requested(config, source_format, frames, animated):
     """Share explicit TIFF admission between review and execution."""
     mode = conversion_tiff_mode(config)
+    predictor = conversion_tiff_predictor(config)
+    if predictor != "auto":
+        if frames != 1 or animated:
+            raise ValueError("Explicit TIFF predictor requires one still image.")
+        if format_class(source_format) not in ("JPEG", "PNG", "TIFF", "BMP"):
+            raise ValueError("Explicit TIFF predictor requires a qualified raster source.")
     if mode == "auto":
         return False
     if mode == "jpeg":
@@ -302,6 +438,12 @@ def tiff_recompression_requested(config, source_format, frames, animated):
             raise ValueError("JPEG-compressed TIFF requires one opaque 8-bit still image.")
         if format_class(source_format) not in ("JPEG", "PNG", "TIFF", "BMP"):
             raise ValueError("JPEG-compressed TIFF requires a qualified ordinary raster source.")
+        return False
+    if mode == "group4":
+        if frames != 1 or animated:
+            raise ValueError("Group4-compressed TIFF requires one 1-bit bilevel still image.")
+        if format_class(source_format) not in ("TIFF", "PNG"):
+            raise ValueError("Group4-compressed TIFF requires a qualified bilevel TIFF or PNG source.")
         return False
     tiff_source = format_class(source_format) == "TIFF"
     if animated or (frames != 1 and not tiff_source):
@@ -329,10 +471,50 @@ def qualify_tiff_jpeg(source, identity, *, timeout=180):
         raise ValueError("JPEG-compressed TIFF requires an opaque 8-bit RGB or grayscale image.")
 
 
-def qualify_tiff_recompression(source, identity, frames, dimensions):
+def qualify_tiff_group4(source, identity, *, timeout=180):
+    """Qualify that a source or staged image is opaque 1-bit bilevel grayscale."""
+    result = inspect_image_source(
+        source, identity,
+        fields="%z|%[bit-depth]|%[channels]|%[colorspace]\\n",
+        full_decode=True,
+        timeout=timeout,
+    )
+    records = result.stdout.decode("ascii", errors="replace").splitlines()
+    if result.returncode or len(records) != 1:
+        raise ValueError("Cannot establish Group4 TIFF bilevel properties.")
+    parts = records[0].split("|")
+    if (
+        len(parts) != 4
+        or parts[0] != "1"
+        or parts[1] != "1"
+        or parts[2].partition(" ")[0].lower() != "gray"
+        or parts[3] != "Gray"
+    ):
+        raise ValueError(
+            "Group4-compressed TIFF requires an opaque 1-bit bilevel grayscale image."
+        )
+
+
+def qualify_tiff_recompression(source, identity, frames, dimensions, *, config=None):
     from kim_tiff_verify import recompression_pages
 
-    pages = recompression_pages(source, identity)
+    pages = recompression_pages(
+        source, identity, allow_high_precision=config is not None
+    )
+    if any(len(page) == 8 for page in pages):
+        import shutil
+
+        if (
+            conversion_tiff_mode(config) not in ("none", "lzw", "zip")
+            or conversion_tiff_predictor(config) != "auto"
+            or str(config.get("format", "")).lower() not in ("tif", "tiff")
+        ):
+            raise ValueError(
+                "32-bit TIFF requires uncompressed, LZW or Deflate TIFF "
+                "output with automatic predictor selection."
+            )
+        if not shutil.which("vips"):
+            raise ValueError("32-bit TIFF recompression requires optional libvips.")
     if len(pages) != frames or pages[0][:2] != tuple(dimensions):
         raise ValueError("TIFF directory count or geometry differs from inspected source.")
     for page in pages:
@@ -385,10 +567,56 @@ def verify_tiff_compression(destination, mode, *, timeout=180):
         fields="%m|%C\\n", timeout=timeout,
     )
     if result.returncode:
-        raise ValueError("Encoded TIFF compression differs from reviewed settings.")
+        # ImageMagick promotes these specific EXIF dimension-tag
+        # warnings to failure under -regard-warnings, even when
+        # TIFF compression inspection succeeds.
+        qualified_warnings = {
+            (
+                b'identify: Wrong data type 3 for "PixelXDimension"; '
+                b"tag ignored. `TIFFReadCustomDirectory' "
+                b"@ warning/tiff.c/TIFFWarnings/913."
+            ),
+            (
+                b'identify: Wrong data type 3 for "PixelYDimension"; '
+                b"tag ignored. `TIFFReadCustomDirectory' "
+                b"@ warning/tiff.c/TIFFWarnings/913."
+            ),
+        }
+
+        diagnostics = result.stderr.splitlines()
+
+        if (
+            result.returncode != 1
+            or not diagnostics
+            or any(line not in qualified_warnings for line in diagnostics)
+        ):
+            raise ValueError(
+                "Encoded TIFF compression differs from reviewed settings."
+            )
+
+        # Confirm successful inspection without warning promotion.
+        # All diagnostics and exact compression records remain checked.
+        result = inspect_image_source(
+            destination, source_token(destination.lstat()),
+            fields="%m|%C\\n", timeout=timeout,
+            regard_warnings=False,
+        )
+
+        if (
+            result.returncode
+            or any(
+                line not in qualified_warnings
+                for line in result.stderr.splitlines()
+            )
+        ):
+            raise ValueError(
+                "Encoded TIFF compression differs from reviewed settings."
+            )
     _require_tiff_compression(result.stdout.decode("ascii").splitlines(), mode, 1)
     if mode == "jpeg":
         qualify_tiff_jpeg(destination, source_token(destination.lstat()), timeout=timeout)
+    elif mode == "group4":
+        qualify_tiff_group4(destination, source_token(destination.lstat()), timeout=timeout)
 
 
 PNG_DEPTH_CHOICES = (("Automatic", "auto"), ("8-bit", "8"), ("16-bit", "16"))
@@ -4494,6 +4722,7 @@ def encode_verified_conversion(
     jp2_mode="",
     jp2_quality=75,
     tiff_compression="auto",
+    tiff_predictor="auto",
     png_depth="auto",
     png_truecolor=False,
     webp_mode="auto",
@@ -4669,7 +4898,10 @@ def encode_verified_conversion(
             raise ValueError("Explicit TIFF compression requires TIFF output.")
         if tiff_compression == "jpeg":
             qualify_tiff_jpeg(source, expected_identity, timeout=timeout)
+        elif tiff_compression == "group4":
+            qualify_tiff_group4(source, expected_identity, timeout=timeout)
         flags.extend(tiff_options(tiff_compression))
+        flags.extend(tiff_predictor_options(tiff_compression, tiff_predictor))
 
     if coder == "JP2":
         if jp2_mode not in ("", "lossless", "lossy"):
@@ -4959,6 +5191,7 @@ def encode_verified_conversion(
         verify_png_depth(destination, png_depth)
     if coder == "TIFF":
         verify_tiff_compression(destination, tiff_compression, timeout=timeout)
+        verify_tiff_predictor(destination, tiff_predictor)
 
     if coder in ("PNG", "WEBP"):
         verify_still_container(
@@ -5183,6 +5416,7 @@ def encode_reviewed_still_entry(entry, destination, config):
         jp2_mode=config.get("jp2_mode", ""),
         jp2_quality=config.get("jp2_quality", 75),
         tiff_compression=conversion_tiff_mode(config),
+        tiff_predictor=conversion_tiff_predictor(config),
         png_depth=(xcf_png_depth if coder == "PNG" and xcf_png_depth
                    and conversion_png_depth(config) == "auto" else conversion_png_depth(config)),
         png_truecolor=bool((entry.get("xcf") or entry.get("xcf_raster_depth")) and coder == "PNG"),
@@ -5250,7 +5484,7 @@ _CONVERT_SPECIALIZED_STILL_OUTPUTS = (
         "bmp2", "bmp3", "gif87", "tiff64",
         "png00", "png8", "png24", "png32", "png48", "png64",
         "ppm", "pgm", "pbm", "pnm", "pam",
-        "tga", "ico", "cur", "dds", "exr",
+        "tga", "ico", "cur", "dds", "exr", "hdr",
     })
 )
 
@@ -6010,6 +6244,134 @@ def _encode_linear_exr(source, identity, destination, dimensions, *, alpha, prof
         )
 
 
+def hdr_encoder_available():
+    """Return whether the active FFmpeg build advertises the Radiance HDR encoder."""
+    from kim_process import ProcessCancelled
+    from kim_video_process import ffmpeg_video_encoders
+
+    try:
+        return "hdr" in ffmpeg_video_encoders()
+    except ProcessCancelled:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def qualify_hdr_source(source, identity, source_format, *, timeout=180):
+    profile, depth, alpha = _qualify_sdr_srgb_source(
+        source, identity, source_format, "Radiance HDR", timeout=timeout,
+    )
+    if alpha:
+        raise ValueError("Radiance HDR does not support an alpha channel.")
+    return profile, depth, False
+
+
+def _encode_linear_hdr(source, identity, destination, dimensions, *, profile, timeout):
+    """Encode linear-light Radiance RGBE HDR with the existing FFmpeg dependency."""
+    import tempfile
+    from kim_process import run_process
+    if not hdr_encoder_available():
+        raise ValueError("The installed FFmpeg build does not provide the Radiance HDR encoder.")
+    width, height = dimensions
+    with tempfile.TemporaryDirectory(prefix=".kimng-hdr.", dir=Path(destination).parent) as private:
+        raw = Path(private) / "linear.raw"
+        profile_flags = []
+        if profile:
+            target = find_srgb_profile()
+            if not target:
+                raise ValueError("An installed sRGB profile is required for color conversion.")
+            target_bytes = Path(target).read_bytes()
+            if _validate_icc_profile_header(target_bytes) != b"RGB ":
+                raise ValueError("The installed sRGB profile is invalid.")
+            target_copy = Path(private) / "target.icc"
+            target_copy.write_bytes(target_bytes)
+            profile_flags = ["-profile", str(target_copy)]
+        result = run_protected_image_encoder(
+            source, identity,
+            ["magick", "-regard-warnings", "-", *profile_flags, "-colorspace", "RGB",
+             "-alpha", "off", "-depth", "16", "-endian", "LSB",
+             f"RGB:{raw}"],
+            timeout=timeout,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "Linear raster conversion failed.")
+        if raw.stat().st_size != width * height * 3 * 2:
+            raise ValueError("Linear raster size differs from the reviewed dimensions.")
+        return run_process(
+            ["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo",
+             "-pixel_format", "rgb48le",
+             "-video_size", f"{width}x{height}", "-i", str(raw),
+             "-vf", "setsar=1,format=gbrpf32le",
+             "-frames:v", "1", "-c:v", "hdr", "-y", str(destination)],
+            timeout=timeout,
+        )
+
+
+def verify_hdr_output(destination, dimensions):
+    """Validate Radiance HDR header, dimensions, and RGBE scanline payload."""
+    data = Path(destination).read_bytes()
+    if not data.startswith(b"#?RADIANCE\n") and not data.startswith(b"#?RGBE\n"):
+        raise ValueError("Invalid Radiance HDR signature.")
+    try:
+        header_end = data.index(b"\n\n")
+    except ValueError as exc:
+        raise ValueError("Unterminated Radiance HDR header.") from exc
+    header_lines = data[:header_end].decode("ascii", errors="replace").splitlines()
+    if not any(line.strip() == "FORMAT=32-bit_rle_rgbe" for line in header_lines):
+        raise ValueError("Radiance HDR format differs from 32-bit_rle_rgbe.")
+    pos = header_end + 2
+    try:
+        res_end = data.index(b"\n", pos)
+    except ValueError as exc:
+        raise ValueError("Missing Radiance HDR resolution line.") from exc
+    res_parts = data[pos:res_end].decode("ascii", errors="replace").split()
+    if len(res_parts) != 4 or res_parts[0] != "-Y" or res_parts[2] != "+X":
+        raise ValueError("Unsupported Radiance HDR resolution orientation.")
+    try:
+        height = int(res_parts[1])
+        width = int(res_parts[3])
+    except ValueError as exc:
+        raise ValueError("Invalid Radiance HDR dimensions.") from exc
+    if (width, height) != tuple(dimensions):
+        raise ValueError("Radiance HDR image geometry differs.")
+    pos = res_end + 1
+    end = len(data)
+    for _ in range(height):
+        if (
+            8 <= width <= 0x7FFF
+            and pos + 4 <= end
+            and data[pos] == 2
+            and data[pos + 1] == 2
+            and ((data[pos + 2] << 8) | data[pos + 3]) == width
+        ):
+            pos += 4
+            for _ch in range(4):
+                x = 0
+                while x < width:
+                    if pos >= end:
+                        raise ValueError("Truncated Radiance HDR RLE scanline.")
+                    count = data[pos]
+                    pos += 1
+                    if count == 0:
+                        raise ValueError("Invalid zero-length Radiance HDR RLE run.")
+                    if count > 128:
+                        run = count - 128
+                        if pos >= end or x + run > width:
+                            raise ValueError("Corrupt Radiance HDR RLE run.")
+                        pos += 1
+                        x += run
+                    else:
+                        if pos + count > end or x + count > width:
+                            raise ValueError("Corrupt Radiance HDR RLE literal run.")
+                        pos += count
+                        x += count
+        else:
+            row_bytes = width * 4
+            if pos + row_bytes > end:
+                raise ValueError("Truncated Radiance HDR scanline.")
+            pos += row_bytes
+
+
 def verify_exr_output(destination, dimensions, *, alpha=False, pixel_type=1):
     """Validate half-float RGB scanline EXR and ZIP compression."""
     import struct
@@ -6327,11 +6689,15 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     sdr_alpha = False
     sdr_depth = 8
     sdr_profile = b""
-    if output_class in ("EXR", "DDS"):
+    if output_class in ("EXR", "HDR", "DDS"):
         import tempfile
-        qualify = qualify_exr_source if output_class == "EXR" else qualify_dds_source
+        qualify = {
+            "EXR": qualify_exr_source,
+            "HDR": qualify_hdr_source,
+            "DDS": qualify_dds_source,
+        }[output_class]
         profile, sdr_depth, sdr_alpha = qualify(pixels, pixel_identity, source_format, timeout=timeout)
-        if output_class == "EXR":
+        if output_class in ("EXR", "HDR"):
             sdr_profile = profile
         elif profile:
             with tempfile.TemporaryDirectory(prefix=".kimng-srgb.", dir=destination.parent) as private:
@@ -6396,6 +6762,9 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
     if conversion_tiff_mode(config) == "jpeg":
         qualify_tiff_jpeg(pixels, pixel_identity, timeout=timeout)
     flags.extend(tiff_options(conversion_tiff_mode(config)))
+    flags.extend(tiff_predictor_options(
+        conversion_tiff_mode(config), conversion_tiff_predictor(config)
+    ))
     flags.extend(png_depth_options(conversion_png_depth(config)))
     webp_mode, webp_quality = conversion_webp_settings(config)
     flags.extend(webp_options(webp_mode, webp_quality))
@@ -6437,6 +6806,11 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         result = _encode_linear_exr(
             pixels, pixel_identity, destination, output_dimensions,
             alpha=sdr_alpha, profile=sdr_profile, timeout=timeout,
+        )
+    elif output_class == "HDR":
+        result = _encode_linear_hdr(
+            pixels, pixel_identity, destination, output_dimensions,
+            profile=sdr_profile, timeout=timeout,
         )
     else:
         result = run_protected_image_encoder(
@@ -6480,6 +6854,15 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         )
         if decoded.returncode:
             raise ValueError(decoded.stderr.decode("utf-8", errors="replace").strip() or "OpenEXR decode failed.")
+    elif output_class == "HDR":
+        from kim_process import run_process
+        verify_hdr_output(destination, output_dimensions)
+        decoded = run_process(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(destination),
+             "-f", "null", "-"], timeout=timeout,
+        )
+        if decoded.returncode:
+            raise ValueError(decoded.stderr.decode("utf-8", errors="replace").strip() or "Radiance HDR decode failed.")
     else:
         _verify_encoded_frames(
             destination, fmt, [output_dimensions], timeout=timeout
@@ -6503,6 +6886,7 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         verify_png_depth(destination, conversion_png_depth(config))
     if output_class == "TIFF":
         verify_tiff_compression(destination, conversion_tiff_mode(config), timeout=timeout)
+        verify_tiff_predictor(destination, conversion_tiff_predictor(config))
 
     if output_class in ("PNG", "WEBP"):
         verify_still_container(
@@ -6815,12 +7199,26 @@ def _encode_animated_apng(entry, destination, config, *, timeout=180):
             ["exiftool", "-s3", "-AnimationIterations", "-"],
             timeout=timeout,
         )
-        if loops_res.returncode == 0:
-            raw_loops = loops_res.stdout.decode("utf-8", errors="replace").strip().lower()
-            if raw_loops == "infinite":
-                apng_loop = 0
-            elif raw_loops.isdigit():
-                apng_loop = int(raw_loops)
+        if loops_res.returncode:
+            raise ValueError("Cannot inspect GIF playback count for APNG.")
+
+        raw_loops = loops_res.stdout.decode("utf-8", errors="replace").strip().lower()
+        if not raw_loops:
+            apng_loop = 1
+        elif raw_loops in ("infinite", "0"):
+            apng_loop = 0
+        elif raw_loops.isdigit() and 1 <= int(raw_loops) <= 65535:
+            # GIF stores repetitions after the initial playback.
+            # APNG stores the total number of plays.
+            apng_loop = int(raw_loops) + 1
+        else:
+            raise ValueError("Invalid GIF playback count for APNG.")
+
+        if apng_loop > 65535:
+            raise ValueError(
+                "GIF playback requires 65536 APNG plays, exceeding "
+                "the supported FFmpeg muxer limit of 65535."
+            )
 
         pkt_res = run_protected_image_encoder(
             source,
@@ -6929,6 +7327,105 @@ def _encode_animated_apng(entry, destination, config, *, timeout=180):
     checkpoint()
 
 
+def _encode_high_precision_tiff(source, identity, destination, pages,
+                                config, *, timeout=180):
+    """Recompress qualified 32-bit grayscale TIFF without Q16 quantization."""
+    import hashlib
+    import os
+    import tempfile
+    from kim_process import (
+        check_source, checkpoint, open_inspection_fd,
+        run_process, source_token,
+    )
+
+    source = Path(source)
+    destination = Path(destination)
+    mode = conversion_tiff_mode(config)
+    compression = {"none": "none", "lzw": "lzw", "zip": "deflate"}[mode]
+
+    def run(*args):
+        checkpoint()
+        result = run_process(list(map(str, args)), timeout=timeout)
+        if result.returncode or result.stderr.strip():
+            raise ValueError(
+                result.stderr.decode(errors="replace").strip()
+                or "Native 32-bit TIFF processing failed."
+            )
+        checkpoint()
+
+    def digest(path):
+        result = hashlib.sha256()
+        length = 0
+        with path.open("rb") as stream:
+            while True:
+                checkpoint()
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                result.update(chunk)
+                length += len(chunk)
+        expected_length = pages[0][0] * pages[0][1] * 4
+        if length != expected_length:
+            raise ValueError("Decoded 32-bit TIFF sample length differs.")
+        return result.digest()
+
+    check_source(source, identity)
+
+    with tempfile.TemporaryDirectory(
+        prefix="kimng-tiff32-", dir=destination.parent
+    ) as workspace:
+        root = Path(workspace)
+        snapshot = root / "source.tiff"
+        raw = root / "samples.raw"
+
+        with os.fdopen(open_inspection_fd(source), "rb") as incoming:
+            if source_token(os.fstat(incoming.fileno())) != identity:
+                raise ValueError("Source changed before TIFF snapshot.")
+            with snapshot.open("xb") as outgoing:
+                while True:
+                    checkpoint()
+                    chunk = incoming.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    outgoing.write(chunk)
+            if source_token(os.fstat(incoming.fileno())) != identity:
+                raise ValueError("Source changed during TIFF snapshot.")
+
+        check_source(source, identity)
+
+        run("vips", "rawsave", snapshot, raw)
+        expected_digest = digest(raw)
+        raw.unlink()
+
+        run(
+            "vips", "tiffsave", snapshot, destination,
+            "--compression", compression,
+        )
+
+        output_identity = source_token(destination.lstat())
+        observed = qualify_tiff_recompression(
+            destination, output_identity, 1, pages[0][:2],
+            config=config,
+        )
+        if observed != pages:
+            raise ValueError(
+                "Encoded TIFF page layout, orientation, precision "
+                "or ICC profile changed."
+            )
+
+        verify_tiff_compression(destination, mode, timeout=timeout)
+
+        run("vips", "rawsave", destination, raw)
+        if digest(raw) != expected_digest:
+            raise ValueError(
+                "Encoded TIFF page samples changed during lossless recompression."
+            )
+
+        check_source(destination, output_identity)
+        check_source(source, identity)
+        checkpoint()
+
+
 def _encode_multiframe_document(entry, destination, config, *, timeout=180):
     """Encode non-animated documents or qualified explicit TIFF recompression."""
     from kim_process import check_source, checkpoint, source_token
@@ -6947,8 +7444,16 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
         config, facts["format"], facts["frames"], facts["animated"])
     source_profile = b""
     if recompress:
-        pages = qualify_tiff_recompression(source, expected, facts["frames"],
-                                           (facts["width"], facts["height"]))
+        pages = qualify_tiff_recompression(
+            source, expected, facts["frames"],
+            (facts["width"], facts["height"]), config=config,
+        )
+        if len(pages[0]) == 8:
+            _encode_high_precision_tiff(
+                source, expected, destination, pages, config,
+                timeout=timeout,
+            )
+            return
         signatures = tiff_page_signatures(source, expected, pages, timeout=timeout)
         expected_dims = [page[:2] for page in pages]
     else:
@@ -6978,6 +7483,7 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
             "magick", "-",
             *background_flags,
             *tiff_options(tiff_mode),
+            *tiff_predictor_options(tiff_mode, conversion_tiff_predictor(config)),
             f"{coder}:{destination}",
         ],
         timeout=timeout,
@@ -7000,6 +7506,7 @@ def _encode_multiframe_document(entry, destination, config, *, timeout=180):
         if tiff_page_signatures(destination, output_identity, observed, mode=tiff_mode,
                                 timeout=timeout) != signatures:
             raise ValueError("Encoded TIFF page samples changed during lossless recompression.")
+        verify_tiff_predictor(destination, conversion_tiff_predictor(config))
     else:
         _verify_encoded_frames(destination, fmt, expected_dims, timeout=timeout)
     check_source(source, expected)
@@ -8625,6 +9132,8 @@ def verify_image_approval_against_request(plan, expected_request):
                 )
         if conversion_tiff_mode(plan_config) != conversion_tiff_mode(expected_config):
             raise ValueError("Approved TIFF compression differs from request.")
+        if conversion_tiff_predictor(plan_config) != conversion_tiff_predictor(expected_config):
+            raise ValueError("Approved TIFF predictor differs from request.")
         if conversion_png_depth(plan_config) != conversion_png_depth(expected_config):
             raise ValueError("Approved PNG bit depth differs from request.")
         if conversion_webp_settings(plan_config) != conversion_webp_settings(expected_config):

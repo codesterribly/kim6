@@ -203,6 +203,10 @@ print(json.dumps([doc]))
 
         calls = self.calls()
         self.assertEqual(
+            self.paths[0].stat().st_ino,
+            calls[0]['inode'],
+        )
+        self.assertCountEqual(
             [path.stat().st_ino for path in self.paths],
             [call['inode'] for call in calls],
         )
@@ -241,9 +245,10 @@ print(json.dumps([doc]))
 
         background = window.worker
         self.assertEqual(
-            [str(self.paths[1])],
+            [str(self.paths[1]), str(self.paths[2])],
             background.paths,
         )
+        self.assertTrue(background._kim_parallel_prefetch)
 
         window.image_list.setCurrentRow(2)
         self.assertTrue(
@@ -425,6 +430,7 @@ print(json.dumps([doc]))
 
         window._metadata_scan_completed.clear()
         window._metadata_prefetch_attempted.clear()
+        window._metadata_traversal_key = None
 
         with patch.object(
             window, "_overview_record", return_value=None

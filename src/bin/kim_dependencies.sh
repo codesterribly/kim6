@@ -24,6 +24,7 @@ optional|qtwebenginewidgets|PySide6 QtWebEngineWidgets|Embedded User Guide
 optional|pdftoppm|pdftoppm (Poppler)|PDF rendering
 optional|jpegtran|jpegtran|Lossless JPEG transforms
 optional|jpeg-xl|JPEG XL tools|JPEG XL encoding/decoding
+optional|vips|libvips tools|32-bit TIFF recompression
 optional|gimp-xcf|GIMP 3|XCF rendering
 optional|kbuildsycoca6|kbuildsycoca6|Dolphin menu refresh
 KIMNG_DEPENDENCIES
@@ -52,6 +53,7 @@ kimng_dependency_description() {
     pdftoppm) echo "Renders PDF pages as images using Poppler." ;;
     jpegtran) echo "Provides lossless JPEG rotation and flipping." ;;
     jpeg-xl) echo "Provides reference JPEG XL encoding and decoding tools." ;;
+    vips) echo "Provides native sample-preserving recompression of qualified 32-bit TIFF images." ;;
     gimp-xcf) echo "Provides native GIMP 3 rendering for XCF preparation." ;;
     kbuildsycoca6) echo "Refreshes KDE's service cache for Dolphin menus." ;;
     *) echo "See the dependency function column for its purpose." ;;

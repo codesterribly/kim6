@@ -942,7 +942,7 @@ class ActionDialog(QDialog):
                 }
             from kim_image_encoding import (
                 DDS_COMPRESSION_CHOICES,
-                PNG_DEPTH_CHOICES, TIFF_COMPRESSION_CHOICES,
+                PNG_DEPTH_CHOICES, TIFF_COMPRESSION_CHOICES, TIFF_PREDICTOR_CHOICES,
                 WEBP_MODE_CHOICES, WEBP_DEFAULT_QUALITY,
                 JXL_MODE_CHOICES, JXL_DEFAULT_QUALITY, JXL_DEFAULT_EFFORT,
             )
@@ -960,6 +960,7 @@ class ActionDialog(QDialog):
             self.spin('webp_quality', 'WebP lossy quality', 1, 100, WEBP_DEFAULT_QUALITY)
             self.choice('png_depth', 'PNG output bit depth', PNG_DEPTH_CHOICES)
             self.choice('tiff_compression', 'TIFF compression', TIFF_COMPRESSION_CHOICES)
+            self.choice('tiff_predictor', 'TIFF predictor', TIFF_PREDICTOR_CHOICES)
             self.choice('dds_compression', 'DDS compression', DDS_COMPRESSION_CHOICES)
             self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')])
             jp2_idx = self.fields['jp2_mode'].findData(proc_defaults['jp2_mode'])
@@ -2592,6 +2593,13 @@ class ActionDialog(QDialog):
             self.form.setRowVisible(
                 self.fields['tiff_compression'],
                 self.fields['format'].currentData() == 'tiff',
+            )
+            predictor_available = (
+                self.fields['format'].currentData() == 'tiff'
+                and self.fields['tiff_compression'].currentData() in ('lzw', 'zip')
+            )
+            self.form.setRowVisible(
+                self.fields['tiff_predictor'], predictor_available
             )
             self.form.setRowVisible(
                 self.fields['dds_compression'],
@@ -5423,6 +5431,8 @@ def run_convert_workflow(destination, files, *, preset_request=None):
         if preset_format == 'tiff':
             combo = settings.fields['tiff_compression']
             combo.setCurrentIndex(combo.findData(preset_request.get('tiff_compression', 'auto')))
+            combo = settings.fields['tiff_predictor']
+            combo.setCurrentIndex(combo.findData(preset_request.get('tiff_predictor', 'auto')))
 
         if preset_format == 'dds':
             combo = settings.fields['dds_compression']
@@ -5497,6 +5507,11 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             'format': fmt,
             **settings.heif_options,
             'tiff_compression': tiff_compression if fmt == 'tiff' else 'auto',
+            'tiff_predictor': (
+                settings.fields['tiff_predictor'].currentData()
+                if fmt == 'tiff' and tiff_compression in ('lzw', 'zip')
+                else 'auto'
+            ),
             'dds_compression': settings.fields['dds_compression'].currentData() if fmt == 'dds' else 'dxt',
             'png_depth': png_depth if fmt == 'png' else 'auto',
             'jxl_mode': jxl_mode if fmt == 'jxl' else 'auto',

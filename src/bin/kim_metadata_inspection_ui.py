@@ -801,6 +801,9 @@ class MetadataWorker(QThread):
         self.derived_weights = {}
 
     def run(self):
+        if getattr(self, "_kim_parallel_prefetch", False):
+            self._run_parallel_prefetch()
+            return
         for path in self.paths:
             if self.isInterruptionRequested():
                 break
@@ -829,6 +832,97 @@ class MetadataWorker(QThread):
                 self.derived_weights[path] = _record_bytes(derived)
             if not self.isInterruptionRequested():
                 self.completed.emit({path: record}, {}, None)
+
+    def _run_parallel_prefetch(self):
+        stamps = {}
+        delivered = set()
+
+        def deliver(record):
+            if self.isInterruptionRequested():
+                return
+
+            path = record.path
+            if path in delivered:
+                return
+
+            stamp = stamps.get(path)
+
+            try:
+                if not record.error and (
+                    _record_stamp(path, record.sidecars) != stamp
+                ):
+                    raise ValueError(tr(
+                        'Source or sidecars changed while reading metadata. '
+                        'Select the image again to retry.'
+                    ))
+            except Exception as exc:
+                record = MetadataRecord(path, error=str(exc))
+                stamp = None
+
+            self.stamps[path] = stamp
+            self.weights[path] = _record_bytes(record)
+            delivered.add(path)
+
+            if not self.isInterruptionRequested():
+                self.completed.emit({path: record}, {}, None)
+
+        pending = []
+
+        for path in self.paths:
+            if self.isInterruptionRequested():
+                return
+
+            try:
+                identity(path)
+                stamps[path] = _record_stamp(
+                    path, associated_xmp_sidecars(path)
+                )
+                pending.append(path)
+            except Exception as exc:
+                deliver(MetadataRecord(path, error=str(exc)))
+
+        if not pending:
+            return
+
+        try:
+            with inspection_context(
+                cancelled=self.isInterruptionRequested
+            ):
+                records = read_metadata(
+                    pending,
+                    fields=self.fields,
+                    image_ready=deliver,
+                )
+
+            for path in pending:
+                if self.isInterruptionRequested():
+                    return
+                if path not in delivered:
+                    deliver(records[path])
+
+        except Exception:
+            if self.isInterruptionRequested():
+                return
+
+            # Preserve per-image error isolation if a batch-level
+            # reader failure prevents completion of remaining inputs.
+            for path in pending:
+                if self.isInterruptionRequested():
+                    return
+                if path in delivered:
+                    continue
+
+                try:
+                    with inspection_context(
+                        cancelled=self.isInterruptionRequested
+                    ):
+                        record = read_metadata(
+                            [path], fields=self.fields
+                        )[path]
+                except Exception as exc:
+                    record = MetadataRecord(path, error=str(exc))
+
+                deliver(record)
 
 
 class TagFilterWorker(QThread):

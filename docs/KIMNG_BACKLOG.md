@@ -1,6 +1,6 @@
 # KIMng development backlog
 
-Last reconciled: December 30, 2026
+Last reconciled: December 31, 2026
 
 ## Scope
 
@@ -38,9 +38,10 @@ does not authorize implementation, commits or pushes.
 
 - **Performance**: Investigate new measured cross-stage redundancies only.
   Preserve necessary source and output verification.
-- **KDE-001**: Measure native Dolphin menu construction, KIO argument
-  expansion and Wayland first paint for disposable large selections.
-  Keep dispatch and inspection timings separate.
+- **KDE-001**: Measure Dolphin menu construction and KIO argument
+  expansion before dispatcher entry, and native Wayland startup for
+  disposable large selections. Distinguish Qt paint milestones from
+  compositor presentation.
 
 ### Outstanding regression maintenance
 
@@ -48,8 +49,6 @@ does not authorize implementation, commits or pushes.
   cancellation and teardown.
 - Extend bounded interactive acceptance beyond the covered core paths,
   including destination recovery, source changes and late collisions.
-- Confirm Resize and Rotate review-actionable milestones and Metadata
-  Browser first-preview milestones in a native Wayland session.
 
 ## 3. Shared architecture and infrastructure
 
@@ -60,11 +59,9 @@ does not authorize implementation, commits or pushes.
 - Complete outstanding native Video Conversion acceptance.
 
 ### GPS Viewer capacity
-- Complete native Dolphin/Wayland qualification with 10,000+ genuine
-  image entries, including inspection throughput, memory consumption,
-  queued presentation work, selection responsiveness and cancellation.
-  Read-only report admission is now separate from executable GPS editing
-  limits; the implementation and synthetic scaling tests are complete.
+- Complete remaining native Dolphin/Wayland UI qualification with
+  10,000+ genuine image entries (Dolphin launch, first window paint,
+  queued GUI presentation work and live selection responsiveness).
 
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
@@ -84,18 +81,16 @@ does not authorize implementation, commits or pushes.
 ## 5. Future functionality
 
 ### CONVERT-ENCODERS
-- Qualify additional TIFF compression and raster representations
-  (such as bilevel Group4, predictors where supported by libtiff, and
-  floating-point/32-bit TIFF).
+- Qualify multipage bilevel TIFF Group4 and additional predictors (Zstd/LZMA/float).
+- Qualify additional 32-bit TIFF layouts (RGB, alpha, multipage and
+  non-default orientation) and additional compression settings.
 - Qualify remaining AVIF transparency conversions (`8/16-bit → 10/12-bit`
   blocked by `libheif 1.23.4` shift scaling), independent HEIC alpha
   (blocked because installed `x265` lacks `lossless-alpha` and alters
-  alpha even at quality 100), and profiled grayscale with alpha.
+  alpha even at quality 100), and profiled grayscale with alpha
+  for WebP, AVIF and HEIC.
 - Qualify animation interoperability and remaining JPEG XL layouts.
-- Radiance HDR (`.hdr`) output (blocked on non-HDRI
-  `ImageMagick 7.1.2-31 Q16`, which hard-clips linear float values
-  above `1.0` and mis-transforms linear inputs); revisit only if an HDRI
-  build or qualified float backend is approved.
+- Qualify genuine HDR source conversion without clipping or unintended transfer-function changes.
 - DDS block-compressed modes `dxt3`, `bc4`, `bc5`, and `bc7` (blocked
   because `ImageMagick 7.1.2-31` silently falls back to `DXT1`/`DXT5`).
 - DDS Recipe integration (low priority): extend the existing qualified

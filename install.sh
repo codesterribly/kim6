@@ -351,6 +351,7 @@ kimng_report_dependencies() {
       apt:magick) echo imagemagick-7.q16 ;;
       apt:exiftool) echo libimage-exiftool-perl ;;
       apt:jpeg-xl) echo libjxl-tools ;;
+      apt:vips) echo libvips-tools ;;
       apt:gimp-xcf) echo gimp ;;
       apt:jpegtran) echo libjpeg-turbo-progs ;;
       apt:kdialog) echo kdialog ;;
@@ -547,6 +548,7 @@ kimng_report_dependencies() {
         jpegtran) purpose='Lossless JPEG rotation and flipping' ;;
         gimp-xcf) purpose='Optional GIMP 3 renderer for XCF files' ;;
         jpeg-xl) purpose='Optional JPEG XL reference codec backend' ;;
+        vips) purpose='Native 32-bit TIFF recompression' ;;
         kbuildsycoca6) purpose='Automatic Dolphin menu refresh' ;;
         *) purpose='Associated KIMng functionality' ;;
       esac

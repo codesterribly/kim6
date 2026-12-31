@@ -2959,6 +2959,27 @@ class RecipeWidget(QWidget):
                               'capture':'Image capture date only','all':'Image capture, creation and modification dates'} if step['op'] == 'metadata.set_capture' or key == 'fields' else {}
                     if key in ('webp_mode', 'jxl_mode'):
                         labels = {'auto': 'Automatic'}
+                    if key == 'format':
+                        labels = {
+                            'jpeg': 'JPEG', 'png': 'PNG', 'webp': 'WebP',
+                            'avif': 'AVIF', 'heic': 'HEIC', 'heif': 'HEIF',
+                            'tiff': 'TIFF', 'gif': 'GIF', 'bmp': 'BMP',
+                            'pdf': 'PDF', 'jp2': 'JPEG 2000',
+                            'jxl': 'JPEG XL', 'hdr': 'Radiance HDR',
+                            'exr': 'OpenEXR', 'dds': 'DDS',
+                        }
+                    elif key == 'tiff_compression':
+                        from kim_image_encoding import TIFF_COMPRESSION_CHOICES
+                        labels = {
+                            value: label
+                            for label, value in TIFF_COMPRESSION_CHOICES
+                        }
+                    elif key == 'tiff_predictor':
+                        from kim_image_encoding import TIFF_PREDICTOR_CHOICES
+                        labels = {
+                            value: label
+                            for label, value in TIFF_PREDICTOR_CHOICES
+                        }
                     widget.addItem(labels.get(choice,str(choice).replace('_',' ').capitalize()), choice)
                 if key == 'timezone':
                     widget.setEditable(True)
@@ -3082,7 +3103,7 @@ class RecipeWidget(QWidget):
             self.capture_options.fields_changed.connect(lambda v,r=row:self.parameter(r,'fields',v))
             self.form.addRow(self.capture_options)
         topics = {'metadata.set_capture':(), 'metadata.shift_capture':('capture','dates'),
-                  'image.convert':('quality','color'), 'image.compress':('quality',), 'image.color':('color',),
+                  'image.convert':(), 'image.compress':(), 'image.color':('color',),
                   'image.resize':('resize',), 'image.resize_exact':('resize',), 'image.resize_geometry':('resize',),
                   'metadata.strip_all':('strip',), 'file.rename_output':(), 'file.name_transform':('output',)}
         for topic in topics.get(step['op'],()):
@@ -3260,10 +3281,16 @@ class RecipeWidget(QWidget):
                 self.parameter_widgets[key].setEnabled(step['preset'] == 'custom')
         if step['op'] != 'image.convert' or row != self.steps.currentRow(): return
         fmt = step['format']
-        for key, formats in {'jpeg_progressive':('jpeg',), 'jpeg_optimize':('jpeg',), 'jp2_mode':('jp2',), 'tiff_compression':('tiff',), 'depth':('png','jp2','tiff')}.items():
+        for key, formats in {'jpeg_progressive':('jpeg',), 'jpeg_optimize':('jpeg',), 'jp2_mode':('jp2',), 'tiff_compression':('tiff',), 'tiff_predictor':('tiff',), 'depth':('png','jp2','tiff')}.items():
             if key in self.parameter_widgets:
                 row_widget = self.field_row_widgets.get(key, self.parameter_widgets[key])
-                self.form.setRowVisible(row_widget, fmt in formats)
+                visible = fmt in formats
+                if key == 'tiff_predictor':
+                    visible = visible and (
+                        step.get('tiff_compression') in ('lzw', 'zip')
+                        or 'tiff_compression' in bound_fields
+                    )
+                self.form.setRowVisible(row_widget, visible)
         self.parameter_widgets['quality'].setEnabled(fmt in ('jpeg','webp','avif','heic','heif','jxl') or (fmt=='jp2' and step.get('jp2_mode','lossless')=='lossy'))
         self.parameter_resets['quality'].setVisible(
             quality_visible and fmt in ('jpeg','webp','avif') and 'quality' not in bound_fields

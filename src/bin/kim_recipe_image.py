@@ -84,6 +84,7 @@ def recipe_jxl_settings(step, quality):
 
 
 CONVERT_OPTIONS = {'jp2_mode': 'lossless', 'tiff_compression': 'zip',
+                   'tiff_predictor': 'auto',
                    'depth': 'preserve', 'jpeg_progressive': False, 'jpeg_optimize': False}
 CATEGORIES = ('Geometry & Orientation', 'Format & Color', 'Metadata & Copyright', 'Filenames & Dates')
 AI_TAGS = ('XMP-iptcExt:AIPromptInformation', 'XMP-iptcExt:AIPromptWriterName',
@@ -813,21 +814,83 @@ def planned_source_icc(path):
 
 
 def remaining_stripped_metadata(output, state):
-    """Identify metadata prohibited by the removal policy."""
-    tags = ['-EXIF:all', '-XMP:all', '-IPTC:all']
+    """Identify metadata prohibited by the removal policy.
+
+    TIFF stores essential raster structure in the EXIF IFD0 group.
+    Permit only explicitly recognized structural fields.
+    """
+    tags = ['-FileType', '-EXIF:all', '-XMP:all', '-IPTC:all']
 
     if not state.get('retain_icc'):
         tags.append('-ICC_Profile:all')
 
     observation = json.loads(run([
-        'exiftool', '-json', '-G1', '-a',
+        'exiftool', '-json', '-G1', '-a', '-n',
         *tags, str(output),
     ]))[0]
 
-    return [
-        key for key in observation
-        if key != 'SourceFile'
-    ]
+    structural = frozenset((
+        'ImageWidth', 'ImageHeight',
+        'BitsPerSample', 'Compression',
+        'PhotometricInterpretation',
+        'FillOrder', 'StripOffsets',
+        'SamplesPerPixel', 'RowsPerStrip',
+        'StripByteCounts', 'PlanarConfiguration',
+        'Predictor', 'ExtraSamples', 'SampleFormat',
+        'TileWidth', 'TileLength',
+        'TileOffsets', 'TileByteCounts',
+        'ColorMap', 'T4Options', 'T6Options',
+        'XResolution', 'YResolution', 'ResolutionUnit',
+    ))
+
+    is_tiff = (
+        state.get('format') == 'tiff'
+        and observation.get('File:FileType') == 'TIFF'
+    )
+
+    remaining = []
+    for key in observation:
+        if key in ('SourceFile', 'File:FileType'):
+            continue
+        group, _, tag = key.partition(':')
+        if is_tiff and group == 'IFD0':
+            if tag in structural:
+                continue
+
+            # TIFF encoder-generated raster placement and orientation.
+            defaults = {
+                'Orientation': 1,
+                'XPosition': 0,
+                'YPosition': 0,
+                'PageNumber': '0 1',
+            }
+            if tag in defaults and observation[key] == defaults[tag]:
+                continue
+
+            # TIFF color interpretation, independent of descriptive EXIF.
+            chromaticities = {
+                'WhitePoint': (0.3127, 0.3290),
+                'PrimaryChromaticities': (
+                    0.64, 0.33, 0.30, 0.60, 0.15, 0.06,
+                ),
+            }
+            if tag in chromaticities:
+                try:
+                    values = tuple(
+                        float(value)
+                        for value in str(observation[key]).split()
+                    )
+                    expected = chromaticities[tag]
+                    if len(values) == len(expected) and all(
+                        abs(actual - target) <= 0.000001
+                        for actual, target in zip(values, expected)
+                    ):
+                        continue
+                except (TypeError, ValueError):
+                    pass
+        remaining.append(key)
+
+    return remaining
 
 
 def icc_digest(payload):
@@ -1866,8 +1929,9 @@ class ImageHandler:
                    'format': tuple(FORMATS), 'mode': ('preserve', 'srgb'), 'jp2_mode': ('lossless', 'lossy'),
                    'tiff_compression': tuple(
                        value for _, value in encoding.TIFF_COMPRESSION_CHOICES
-                       if value not in ('auto', 'jpeg')
+                       if value not in ('auto', 'jpeg', 'group4')
                    ),
+                   'tiff_predictor': tuple(value for _, value in encoding.TIFF_PREDICTOR_CHOICES),
                    'depth': ('preserve', '8', '16'),
                    'grid': ('100', '1000', '5000', '10000')}
         limits = {'jxl_effort': (1, 9), 'max_width': (1, 100000), 'max_height': (1, 100000),
@@ -1885,7 +1949,7 @@ class ImageHandler:
                 spec = {'default': default, 'type': 'text', 'label': {
                     'jxl_mode': 'JPEG XL encoding mode', 'jxl_effort': 'JPEG XL encoder effort',
                     'webp_mode': 'WebP encoding mode',
-                    'jp2_mode':'JPEG 2000 mode', 'tiff_compression':'TIFF compression', 'depth':'Output bit depth', 'jpeg_progressive':'Progressive JPEG',
+                    'jp2_mode':'JPEG 2000 mode', 'tiff_compression':'TIFF compression', 'tiff_predictor':'TIFF predictor', 'depth':'Output bit depth', 'jpeg_progressive':'Progressive JPEG',
                     'max_width': 'Maximum width', 'max_height': 'Maximum height',
                     'pattern':'Output filename pattern', 'upscale': 'Allow upscaling', 'creator': 'Creator / Artist',
                     'notice': 'Copyright notice', 'rights': 'Usage rights',
@@ -2029,6 +2093,8 @@ class ImageHandler:
                       'single frame, palette' if fmt == 'gif' else 'lossless' if fmt == 'png' else
                       'lossless' if fmt == 'webp' and step.get('webp_mode') == 'lossless' else
                       'quality ' + quality_label)
+            if fmt == 'tiff' and step.get('tiff_predictor', 'auto') != 'auto':
+                detail += ', predictor ' + step['tiff_predictor']
             if fmt == 'jxl':
                 mode = self.parameter_value(step, 'jxl_mode')
                 detail = 'lossy quality ' + quality_label if mode == 'lossy' else 'lossless'
@@ -2263,10 +2329,17 @@ class ImageHandler:
                 raise RecipeError('KIMng Settings has no quality default for ' + step['format'].upper() + '. Enter a quality override.')
             tiff_choices = tuple(
                 value for _, value in encoding.TIFF_COMPRESSION_CHOICES
-                if value not in ('auto', 'jpeg')
+                if value not in ('auto', 'jpeg', 'group4')
             )
             for key, choices in (('jp2_mode', ('lossless','lossy')), ('tiff_compression', tiff_choices), ('depth', ('preserve','8','16'))):
                 if step.get(key, CONVERT_OPTIONS[key]) not in choices: raise RecipeError('Invalid conversion ' + key)
+            try:
+                encoding.tiff_predictor_options(
+                    step.get('tiff_compression', 'zip'),
+                    step.get('tiff_predictor', 'auto'),
+                )
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
             if type(step.get('jpeg_progressive', False)) is not bool: raise RecipeError('jpeg_progressive must be boolean')
             if type(step.get('jpeg_optimize', False)) is not bool: raise RecipeError('jpeg_optimize must be boolean')
             if step.get('depth') == '16' and step['format'] not in ('png','tiff','jp2'):
@@ -2961,10 +3034,10 @@ class ImageHandler:
                     'requires an encoding operation.'
                 )
 
-            if fmt not in ('jpeg', 'png', 'webp', 'avif'):
+            if fmt not in ('jpeg', 'png', 'webp', 'avif', 'tiff'):
                 raise RecipeError(
                     'ICC-retaining metadata removal is currently '
-                    'qualified for JPEG, PNG, WebP and AVIF.'
+                    'qualified for JPEG, PNG, WebP, AVIF and TIFF.'
                 )
 
             if omit_source_metadata:
@@ -3385,7 +3458,12 @@ else [])
             if fmt == 'gif': args += ['-depth','8']
             if fmt == 'jp2':
                 args += encoder_definition('jp2-lossless') if options.get('jp2_mode','lossless') == 'lossless' else ['-quality',str(state['quality'] or 90)]
-            if fmt == 'tiff': args += tiff_options(options.get('tiff_compression','zip'))
+            if fmt == 'tiff':
+                tiff_mode = options.get('tiff_compression', 'zip')
+                args += tiff_options(tiff_mode)
+                args += encoding.tiff_predictor_options(
+                    tiff_mode, options.get('tiff_predictor', 'auto')
+                )
             if options.get('depth','preserve') != 'preserve':
                 args += png_depth_options(options['depth']) if fmt == 'png' else ['-depth', options['depth']]
             if fmt == 'pdf': args += ['-depth','8','-compress','Zip','-units','PixelsPerInch','-density','72']
@@ -3704,9 +3782,12 @@ else [])
                 allow_icc_removal=args == ['-all='],
                 allow_png_iptc=state['format'] == 'png' and any(arg.startswith('-IPTC:') for arg in args))
             if args == ['-all=']:
-                remaining = json.loads(run(['exiftool', '-json', '-EXIF:all', '-XMP:all', '-IPTC:all', '-ICC_Profile:all', str(output)]))[0]
-                if len(remaining) > 1:
-                    raise RecipeError('Metadata stripping verification failed')
+                remaining = remaining_stripped_metadata(output, state)
+                if remaining:
+                    raise RecipeError(
+                        'Metadata stripping verification failed: '
+                        + ', '.join(remaining)
+                    )
         if state.get('gps_reduce_args'):
             run(['exiftool', '-overwrite_original'] + state['gps_reduce_args'] + [str(output)],
                 allow_png_iptc=state['format'] == 'png' and any(arg.startswith('-IPTC:') for arg in state['gps_reduce_args']))
@@ -3774,6 +3855,18 @@ else [])
 
     def verify(self, output, state):
         stage('Verifying output')
+
+        if state.get('encode') and state['format'] == 'tiff':
+            options = state.get('conversion') or {}
+            try:
+                encoding.verify_tiff_compression(
+                    output, options.get('tiff_compression', 'zip')
+                )
+                encoding.verify_tiff_predictor(
+                    output, options.get('tiff_predictor', 'auto')
+                )
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
 
         if state.get('descriptive_sef_sha256'):
             from kim_jpeg_gainmap import GainMapError, protected_read, scan
@@ -3920,16 +4013,11 @@ else [])
                         + ', '.join(remaining)
                     )
             else:
-                remaining = json.loads(run([
-                    'exiftool', '-json',
-                    '-EXIF:all', '-XMP:all',
-                    '-IPTC:all', '-ICC_Profile:all',
-                    str(output),
-                ]))[0]
-
-                if len(remaining) > 1:
+                remaining = remaining_stripped_metadata(output, state)
+                if remaining:
                     raise RecipeError(
-                        'Metadata stripping verification failed'
+                        'Metadata stripping verification failed: '
+                        + ', '.join(remaining)
                     )
 
         if state.get('retain_icc'):

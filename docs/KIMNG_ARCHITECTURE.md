@@ -1823,6 +1823,21 @@ publication. Reject subordinate images, ambiguous alpha and unqualified
 sample representations. Automatic same-format conversion stays a no-op;
 originals remain untouched. Other TIFF metadata is not guaranteed.
 
+Single-page opaque 32-bit grayscale TIFF with normal orientation
+supports unsigned integer, signed integer and floating-point samples
+through optional libvips. Qualified output compression is uncompressed,
+LZW or Deflate with automatic predictor selection.
+
+The shared TIFF recompression path uses protected source snapshots,
+cancellable subprocesses and bounded-memory SHA-256 verification of
+decoded native samples. Native directory verification includes sample
+format, geometry, orientation and exact embedded ICC bytes. Publication
+continues through the existing reviewed create-only workflow.
+
+The established unsigned 8/16-bit TIFF path remains unchanged.
+Unqualified 32-bit layouts and compression combinations are refused
+before execution.
+
 ### Stored geometry and displayed orientation
 
 Image geometry observations must distinguish:
@@ -3964,6 +3979,16 @@ and verifies source identity.
 Native JPEG XL reference decoding reuses the same PAM validator
 with independently supplied representation expectations.
 
+Profiled grayscale-plus-alpha conversion is qualified for PNG,
+LZW TIFF and lossless JPEG XL at both 8-bit and 16-bit precision.
+Convert reviewed publication and Recipe execution preserve exact
+decoded samples, native grayscale-plus-alpha channel representation,
+sample precision and embedded grayscale ICC profile bytes.
+
+Qualification covers twelve workflow and representation combinations
+with independent output verification and original-file integrity checks.
+WebP, AVIF and HEIC remain outside this qualified scope.
+
 PAM does not preserve embedded metadata or ICC profiles. Review
 discloses these limitations before publication.
 
@@ -4242,6 +4267,69 @@ and 13 ms for the Journey inventory, compared with approximately
 sorting, not complete collection inspection or application startup.
 
 ### Protected inspection and progressive delivery
+
+#### Metadata Browser background inspection
+
+Selected-image inspection retains immediate single-image admission.
+Idle background overview inspection uses batches of up to eight
+images through the shared bounded inspection scheduler and its
+completion-order metadata delivery interface.
+
+Navigation interrupts obsolete background work. Existing generation
+checks, source and sidecar identity validation, cache budgets and
+full metadata request behavior remain applicable.
+
+Incremental nearest-first traversal visits each candidate once
+during uninterrupted inspection. Selection changes, inventory
+replacement, refresh and interrupted batches reset traversal
+priority as necessary.
+
+Native qualification using 167 images measured inspection wall
+time decreasing from 16.138 to 2.859 seconds (5.64x faster,
+82.3 percent reduction), with 167 ExifTool invocations in both runs.
+First-preview milestones were 427 and 462 ms respectively.
+Navigation, background inspection and All Tags received native
+acceptance on December 31, 2026.
+
+Production traversal qualification covered 100, 1,000 and 10,000
+entries with first, middle and last selection positions, establishing
+exact nearest-first ordering, complete coverage and linear candidate
+visits. This does not constitute native 10,000-image GUI qualification.
+
+
+#### Native execution qualification
+
+Native Wayland tracing of six workflows measured first-window paint
+between 287 and 395 ms after Python activation. Resize and Rotate
+review-actionable milestones and Metadata Browser first-preview
+milestones were successfully recorded. Metadata Browser first preview
+was 427 ms; GPS first preview was 527 ms.
+
+These measurements do not establish Dolphin pre-dispatch latency,
+compositor presentation latency or native 10,000-image responsiveness.
+
+#### GPS protected inspection qualification
+
+The original genuine 10,000-image report-planning qualification
+measured 191.054 seconds, 52.3 images/s, first result at 0.523 seconds,
+3.84 MiB cache usage against a 64 MiB budget, 98.1 MiB peak Python RSS,
+0.069 seconds cancellation latency and no lingering ExifTool workers.
+
+GPS-only inspection admits the exact structured Canon autofocus
+MakerNotes advisory on successful ExifTool execution. The advisory
+remains visible. Complete inspection and unrelated diagnostic
+refusals remain restrictive.
+
+Following native acceptance of this correction, protected inspection
+of the same 10,000 images completed in 160.859 seconds, recovering
+4,143 previously refused images, including 827 geotagged images.
+Inspection errors decreased from 4,174 to 31. Source identity and
+timestamps were preserved for every inspected image.
+
+The latter measurement covers inspection and classification rather
+than complete report planning and is not a direct throughput
+comparison with the original qualification.
+
 
 Collection metadata inspection retains protected source access,
 identity verification and sidecar association. Completion-order

@@ -675,7 +675,7 @@ while (d.worker is not None or not d.review_rows) and time.monotonic()<end:
 web = first_dir/'Web'; web.mkdir()
 occupied = web/(('long_descriptive_source_filename_' * 4) + '0_crop.png')
 occupied.write_bytes(b'occupied')
-d.destination_entry.setText(str(web)); d.submit_destination()
+d.destination_entry.setText(str(web)); d.destination_controls.submit()
 end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
@@ -684,7 +684,7 @@ assert '5 Ready; 0 Blocked' in d.status.text()
 assert Path(d.review_rows[0].output).name == occupied.stem + '_1' + occupied.suffix
 assert occupied.read_bytes() == b'occupied'
 web2 = first_dir/'Web2'
-d.destination_entry.setText(str(web2)); d.submit_destination()
+d.destination_entry.setText(str(web2)); d.destination_controls.submit()
 end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)
@@ -786,7 +786,7 @@ assert d.apply_button.isEnabled(), d.status.text()
 
 # Manually entered symbolic destination.
 d.destination_entry.setText(str(alias))
-d.submit_destination()
+d.destination_controls.submit()
 wait_for_review()
 
 assert d.apply_button.isEnabled(), d.status.text()
@@ -843,7 +843,7 @@ shared_outputs = [row.output for row in d.review_rows]
 assert len(set(shared_outputs)) == 2
 assert all(Path(path).parent == shared for path in shared_outputs)
 assert not any(row.problems for row in d.review_rows)
-d.destination_entry.clear(); d.submit_destination()
+d.destination_entry.clear(); d.destination_controls.submit()
 end = time.monotonic()+15
 while d.worker is not None and time.monotonic()<end:
     app.processEvents(); time.sleep(.005)

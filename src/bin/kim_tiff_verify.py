@@ -19,7 +19,7 @@ def encoded_payloads(path):
     return _inspect_directories(lambda pos, length: data[pos:pos + length], len(data))
 
 
-def recompression_pages(path, expected_identity):
+def recompression_pages(path, expected_identity, *, allow_high_precision=False):
     """Inspect qualified raster-page representations through protected reads."""
     import os
     from kim_process import check_source, checkpoint, open_inspection_fd, source_token
@@ -34,6 +34,7 @@ def recompression_pages(path, expected_identity):
         result = _inspect_directories(
             lambda pos, length: os.pread(fd, length, pos), before.st_size,
             recompression=True, checkpoint=checkpoint,
+            allow_high_precision=allow_high_precision,
         )
         if source_token(os.fstat(fd)) != expected_identity:
             raise UnsupportedTIFF("TIFF source changed during directory inspection")
@@ -43,7 +44,8 @@ def recompression_pages(path, expected_identity):
     return result
 
 
-def _inspect_directories(reader, file_size, *, recompression=False, checkpoint=lambda: None):
+def _inspect_directories(reader, file_size, *, recompression=False,
+                         checkpoint=lambda: None, allow_high_precision=False):
     def read(pos, length):
         if pos < 0 or length < 0 or pos + length > file_size:
             raise UnsupportedTIFF("out-of-bounds TIFF field")
@@ -223,15 +225,26 @@ def _inspect_directories(reader, file_size, *, recompression=False, checkpoint=l
                 extra = values(338) if 338 in tags else ()
                 sample_format = values(339) if 339 in tags else (1,)
                 color_samples = {1: 1, 2: 3}.get(photometric, 0)
+                ordinary_precision = (
+                    bits[0] in (8, 16) and set(sample_format) == {1}
+                )
+                high_precision = (
+                    allow_high_precision
+                    and bits == (32,)
+                    and samples == 1
+                    and photometric == 1
+                    and not extra
+                    and orientation == 1
+                    and sample_format in ((1,), (2,), (3,))
+                )
 
                 if (
                     not width or not height or not color_samples
                     or samples not in (color_samples, color_samples + 1)
                     or len(bits) != samples or len(set(bits)) != 1
-                    or bits[0] not in (8, 16)
+                    or not (ordinary_precision or high_precision)
                     or extra != (() if samples == color_samples else (2,))
                     or len(sample_format) not in (1, samples)
-                    or set(sample_format) != {1}
                     or orientation not in range(1, 9)
                     or scalar(284, 1) != 1
                     or scalar(254, 0) not in (0, 2)
@@ -252,6 +265,8 @@ def _inspect_directories(reader, file_size, *, recompression=False, checkpoint=l
                     profile = read(inline if length <= offset_width else address, length)
 
                 page = (width, height, bits[0], photometric, samples, orientation, profile)
+                if high_precision:
+                    page += (sample_format[0],)
 
             tiled = 324 in tags or 325 in tags
             stripped = 273 in tags or 279 in tags
@@ -339,6 +354,11 @@ def _inspect_directories(reader, file_size, *, recompression=False, checkpoint=l
             "no TIFF image directories"
         )
 
+    if recompression and allow_high_precision:
+        if any(len(page) == 8 for page in images) and len(images) != 1:
+            raise UnsupportedTIFF(
+                "32-bit TIFF recompression requires a single page."
+            )
     return images
 
 

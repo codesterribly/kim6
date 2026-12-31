@@ -503,7 +503,7 @@ def conversion_rules(input_format,frames,apng,webp_animation,config,extension):
     # Same-format conversion without explicit processing is unnecessary.
     # Keep processing if the extension does not describe the actual format.
     if (not is_xcf and source==format_class(fmt) and format_class(extension)==source and
-        not heif and not tiff_recompression and config.get('tiff_compression', 'auto') != 'jpeg' and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
+        not heif and not tiff_recompression and config.get('tiff_compression', 'auto') not in ('jpeg', 'group4') and png_depth == 'auto' and webp_mode == 'auto' and jxl_mode == 'auto' and
         not config.get('jpeg_scan') and
         config.get('jpeg_optimize')!='true' and
         config.get('bmp5')!='true' and
@@ -905,6 +905,30 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
             'Embedded photographic metadata may not be retained.'
         )
 
+    if output == 'HDR':
+        from kim_image_encoding import hdr_encoder_available
+        if not hdr_encoder_available():
+            raise InapplicableConversion(
+                'The installed FFmpeg build does not provide the Radiance HDR encoder.'
+            )
+    if output == 'HDR' and not xcf:
+        from kim_image_encoding import qualify_hdr_source
+        try:
+            qualify_hdr_source(
+                Path(entry['source']), tuple(entry['identity'][:5]),
+                input_format)
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+
+        entry['warnings'].append(
+            'Radiance HDR: linear-light RGBE (32-bit_rle_rgbe) without alpha. '
+            'Color conversion may round samples. SDR conversion does not create '
+            'HDR detail. Embedded photographic metadata may not be retained.'
+        )
+
     if output == 'DDS' and not xcf:
         from kim_image_encoding import qualify_dds_source
         try:
@@ -929,7 +953,7 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
             'metadata is not guaranteed to survive.'
         )
 
-    from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested, qualify_tiff_jpeg
+    from kim_image_encoding import qualify_tiff_recompression, tiff_recompression_requested, qualify_tiff_jpeg, qualify_tiff_group4
     if config.get('tiff_compression') == 'jpeg' and not xcf:
         try:
             qualify_tiff_jpeg(Path(entry['source']), tuple(entry['identity'][:5]))
@@ -942,11 +966,35 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
             'JPEG-compressed TIFF: lossy encoding at quality 90. '
             'Decoded color samples may change. The original is preserved.'
         )
+    if config.get('tiff_compression') == 'group4' and not xcf:
+        try:
+            qualify_tiff_group4(Path(entry['source']), tuple(entry['identity'][:5]))
+        except ValueError as exc:
+            from kim_process import ProcessError
+            if isinstance(exc, ProcessError):
+                raise
+            raise InapplicableConversion(str(exc)) from exc
+        entry['warnings'].append(
+            'CCITT Group4 TIFF: lossless 1-bit bilevel compression. '
+            'The original is preserved.'
+        )
     if tiff_recompression_requested(config, input_format, frames, animated):
         facts = entry['preview_source']
         try:
-            qualify_tiff_recompression(Path(entry['source']), tuple(entry['identity'][:5]),
-                                       frames, (facts['width'], facts['height']))
+            pages = qualify_tiff_recompression(
+                Path(entry['source']), tuple(entry['identity'][:5]),
+                frames, (facts['width'], facts['height']), config=config,
+            )
+            if len(pages[0]) == 8:
+                representation = {
+                    1: 'unsigned integer',
+                    2: 'signed integer',
+                    3: 'floating-point',
+                }[pages[0][7]]
+                entry['warnings'].append(
+                    f'Native 32-bit {representation} TIFF: '
+                    'exact sample preservation using libvips.'
+                )
         except ValueError as exc:
             from kim_process import ProcessError
             if isinstance(exc, ProcessError):
@@ -2615,6 +2663,7 @@ def conversion_display_format(value):
 def conversion_encoder_suffix(config):
     from kim_image_encoding import (
         TIFF_COMPRESSION_CHOICES, conversion_png_depth, conversion_tiff_mode,
+        TIFF_PREDICTOR_CHOICES, conversion_tiff_predictor,
         conversion_webp_settings, conversion_jxl_settings,
     )
 
@@ -2645,6 +2694,13 @@ def conversion_encoder_suffix(config):
             return ' (Uncompressed)'
         return ''
     label = next(label for label, value in TIFF_COMPRESSION_CHOICES if value == mode)
+    predictor = conversion_tiff_predictor(config)
+    if predictor != 'auto':
+        predictor_label = next(
+            title for title, value in TIFF_PREDICTOR_CHOICES
+            if value == predictor
+        )
+        label += ', predictor: ' + predictor_label
     return ' (' + label + ')'
 
 

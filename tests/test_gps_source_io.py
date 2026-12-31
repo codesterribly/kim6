@@ -284,6 +284,80 @@ class GPSSourceIOTests(unittest.TestCase):
                 self.assertEqual(0, published.returncode, published.stderr)
                 self.assertEqual(before, signature(source))
 
+    def test_canon_autofocus_warning_is_gps_report_only(self):
+        import json
+        from unittest.mock import patch
+        from kim_location import inspect_location_metadata
+
+        source, _ = self.fixture()
+        before = signature(source)
+
+        warning = '[minor] Invalid CanonAFInfo data'
+        maker_key = (
+            'ExifTool:Main:JPEG-APP1-IFD0-ExifIFD-MakerNotes:Warning'
+        )
+        gps_key = 'ExifTool:Main:JPEG-APP1-IFD0-GPS:Warning'
+
+        cases = (
+            (False, 0, {maker_key: warning}, '', True),
+            (True, 0, {maker_key: warning}, '', False),
+            (False, 1, {maker_key: warning}, '', False),
+            (False, 0, {gps_key: warning}, '', False),
+            (False, 0, {
+                maker_key: warning,
+                gps_key: warning,
+            }, '', False),
+            (False, 0, {
+                maker_key: '[minor] Unrelated warning',
+            }, '', False),
+            (False, 0, {
+                maker_key: warning,
+                gps_key: '[minor] Invalid GPS data',
+            }, '', False),
+            (False, 0, {
+                maker_key: warning,
+            }, 'Error: Invalid GPS data', False),
+        )
+
+        for complete, code, diagnostics, stderr, admitted in cases:
+            with self.subTest(
+                complete=complete, code=code,
+                diagnostics=diagnostics, stderr=stderr,
+            ):
+                record = {
+                    'SourceFile': '-',
+                    'Composite:Location:Main:Composite:GPSLatitude': 40.25,
+                    'Composite:Location:Main:Composite:GPSLongitude': -71.5,
+                    **diagnostics,
+                }
+
+                response = subprocess.CompletedProcess(
+                    args=['exiftool'],
+                    returncode=code,
+                    stdout=json.dumps([record]),
+                    stderr=stderr,
+                )
+
+                with patch(
+                    'kim_location.location_process',
+                    return_value=response,
+                ):
+                    result = inspect_location_metadata(
+                        str(source), complete=complete,
+                    )
+
+                if admitted:
+                    self.assertNotIn('error', result, result)
+                    self.assertEqual(
+                        result['inspection_warnings'],
+                        ['Warning: ' + warning],
+                    )
+                    self.assertEqual(result['raw'], record)
+                else:
+                    self.assertIn('error', result, result)
+
+                self.assertEqual(signature(source), before)
+
     def test_opaque_makernotes_advisory_is_admitted_and_bound_to_reduction(self):
         import struct
         from kim_location import OPAQUE_MAKERNOTES_KEY, preserved_metadata
