@@ -13,11 +13,6 @@ does not authorize implementation, commits or pushes.
 
 ## 1. Camera and preservation qualification
 
-- **C07**: Qualify genuine DJI Osmo Action 6 D-Log M footage.
-  Faithful remuxing of DJI telemetry and timecode remains blocked by
-  backend capability.
-- **C07-GPS**: Qualify coarse-coordinate Reduce using capture-native
-  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes.
 - **C08**: Qualify genuine Samsung signed Content Credentials media
   when a suitable fixture and supported verifier are available.
 - **C09**: Qualify unsupported dependent-thumbnail MPF layouts and
@@ -95,6 +90,8 @@ requires explicit approval.
 | F02 | Extended batch metadata qualification |
 | F03 | RAW and XMP sidecar writing |
 | F04 | Safe overwrite originals |
+| C07 | DJI Osmo Action 6 D-Log M qualification; no suitable footage available |
+| C07-GPS | DJI Osmo Action 6 GPS reduction qualification; no onboard GPS or suitable fixture |
 
 Shelved items are inactive and excluded from development planning.
 Do not recommend or revisit them unless explicitly requested.
