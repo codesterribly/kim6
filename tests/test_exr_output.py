@@ -146,6 +146,9 @@ class EXROutputTests(unittest.TestCase):
             sources=[str(source)],
             config=copy.deepcopy(config),
             destination="",
+            reviewed_targets={
+                str(source): str(source.with_suffix(".exr")),
+            },
         )
 
         result = enc.execute_reviewed_image_batch(
@@ -172,7 +175,7 @@ class EXROutputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "geometry differs"):
             enc.verify_exr_output(target, (68, 49))
 
-    def test_unqualified_sources_excluded(self):
+    def test_alpha_and_high_bit_depth_publication(self):
         for source, expected_channels in (
             (self.source("alpha.png", alpha=True), "srgba"),
             (self.source("high.png", depth=16), "srgb"),
@@ -189,7 +192,11 @@ class EXROutputTests(unittest.TestCase):
                 approved = preview.convert_approval_plan(plan)
                 request = dict(
                     operation="convert", policy="create",
-                    sources=[str(source)], config=copy.deepcopy(config), destination="",
+                    sources=[str(source)],
+                    config=copy.deepcopy(config), destination="",
+                    reviewed_targets={
+                        str(source): str(source.with_suffix(".exr")),
+                    },
                 )
                 result = enc.execute_reviewed_image_batch(approved, expected_request=request)
                 self.assertTrue(result[0]["ok"], result)

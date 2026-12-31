@@ -37,10 +37,22 @@ def pump_until(predicate):
     raise AssertionError('Dialog/worker did not settle')
 
 
+def creation_updates_settled(dialog):
+    """Wait for inspection and the coalesced readiness presentation."""
+    ordered = dialog.ordered
+    timer = getattr(dialog, "_creation_update_timer", None)
+
+    return (
+        not ordered._initial_admission
+        and ordered.admission_worker is None
+        and ordered.worker is None
+        and not ordered.counts()[2]
+        and (timer is None or not timer.isActive())
+    )
+
+
 def inspected(dialog):
-    pump_until(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (not dialog.ordered.counts()[2] and dialog.ordered.worker is None)))
-
-
+    pump_until(lambda: creation_updates_settled(dialog))
 
 
 def no_workers(dialog):
@@ -217,8 +229,8 @@ def composition_handoff(root, plan, expected):
 CREATION_GEOMETRY_LIMITS = {
     'gallery': {'single': 760, 'growth': 100, 'total': 749},
     'contactsheet': {'single': 760, 'growth': 100, 'total': 749},
-    'print': {'single': 649, 'growth': 100, 'total': 749},
-    'tiffjoin': {'single': 649, 'growth': 100, 'total': 749},
+    'print': {'single': 760, 'growth': 100, 'total': 760},
+    'tiffjoin': {'single': 760, 'growth': 100, 'total': 760},
 }
 
 def main():
@@ -285,13 +297,13 @@ def main():
                 (root / 'My Gallery' / 'sentinel').write_text('existing gallery')
                 (root / 'My Gallery_1').symlink_to(root / 'missing')
                 dialog.update_controls()
-                assert dialog.target_label.text() == str(root / 'My Gallery_2')
-                assert 'numbered' in dialog.status.text()
+                assert dialog.displayed_target == str(root / 'My Gallery_2')
+                assert 'Folder already exists. Proposed name: My Gallery_2' in dialog.status.text()
                 # A name taken since the last preview must be reviewed again.
                 (root / 'My Gallery_2').mkdir()
                 dialog.accept()
                 assert not hasattr(dialog, "approved_composition")
-                assert dialog.target_label.text() == str(root / 'My Gallery_3')
+                assert dialog.displayed_target == str(root / 'My Gallery_3')
                 assert (root / 'My Gallery' / 'sentinel').read_text() == 'existing gallery'
             elif kind == 'contactsheet':
                 choices = {

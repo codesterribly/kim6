@@ -280,11 +280,30 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(d.fields['date_format'].currentData(),'camera'); d.reject()
 
     def test_filters_use_readable_inputs_not_writers(self):
+        import kim_image_encoding
         listing='JPEG* JPEG r-- description\nPNG* PNG rw- description\nPSD* PSD r-- description\nJXL JXL -w- description\nHEIC HEIC rw+ description\nHEIF HEIC rw+ description\n'
         image._input_name_filters.cache_clear()
         try:
-            with patch.object(image,'run',return_value=listing) as command:
-                filters=image.input_name_filters(); image.input_name_filters(); self.assertEqual(command.call_count,1)
+            import subprocess
+            import kim_process
+
+            backend = kim_image_encoding.magick_backend_identity()
+            self.assertIsNotNone(backend)
+
+            result = subprocess.CompletedProcess(
+                [backend[0], '-list', 'format'],
+                0, stdout=listing, stderr='',
+            )
+
+            with patch.object(kim_process, 'run_process', return_value=result) as command, \
+                 patch.object(kim_image_encoding, 'reference_jxl_available', return_value=False):
+                filters = image.input_name_filters()
+                self.assertEqual(image.input_name_filters(), filters)
+                command.assert_called_once()
+                self.assertEqual(
+                    command.call_args.args[0],
+                    [backend[0], '-list', 'format'],
+                )
             self.assertTrue(filters[0].startswith('All Supported Images ('))
             self.assertIn('JPEG Images (*.jpg *.jpeg *.jpe *.jfif)',filters)
             self.assertIn('Photoshop Documents (*.psd)',filters); self.assertEqual(filters[-1],'All Files (*)')

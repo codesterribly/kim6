@@ -93,6 +93,7 @@ def frame_review(records, destination, contact_config=None, *,
 
     table = QTableWidget(len(records), len(columns))
     table.setHorizontalHeaderLabels(columns)
+    table.setAccessibleName("Reviewed video frame outputs")
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)

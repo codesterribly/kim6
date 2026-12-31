@@ -132,19 +132,7 @@ def parse_header(data):
     return width, height, version, precision
 
 
-def identity(info):
-    return (
-        info.st_dev,
-        info.st_ino,
-        info.st_mode,
-        info.st_nlink,
-        info.st_uid,
-        info.st_gid,
-        info.st_size,
-        info.st_atime_ns,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-    )
+identity = process.full_stat_identity
 
 
 def inspect(path):

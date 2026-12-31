@@ -68,7 +68,40 @@ class GPSFormatTests(unittest.TestCase):
                 draft = Draft('Replace', 'Retain blocked description')
                 editor.drafts[path] = {'title': draft}
                 mixed = editor._combined_plan()
-                self.assertTrue(any(row['field'] == 'Image eligibility' and row['status'] == 'blocked' for row in mixed))
+                title_rows = [
+                    row for row in mixed if row['field'] == 'Title'
+                ]
+                self.assertEqual(len(title_rows), 1)
+                self.assertEqual(title_rows[0]['status'], 'blocked')
+                self.assertEqual(
+                    title_rows[0]['targets'], 'No target selected'
+                )
+                self.assertEqual(
+                    title_rows[0]['result'], 'No output planned'
+                )
+                self.assertIn(
+                    'source policy', title_rows[0]['warning']
+                )
+                gps_rows = [
+                    row for row in mixed
+                    if row['field'] == 'GPS location' and row.get('gps')
+                ]
+                self.assertEqual(len(gps_rows), 1)
+                self.assertEqual(gps_rows[0]['status'], 'valid')
+                self.assertEqual(
+                    gps_rows[0]['targets'], 'Embedded EXIF GPS'
+                )
+                sidecar_rows = [
+                    row for row in mixed
+                    if row['field'].startswith('Unchanged sidecar:')
+                ]
+                self.assertTrue(sidecar_rows)
+                self.assertTrue(all(
+                    row['status'] == 'unchanged'
+                    and row['before'] == row['after']
+                    and row['targets'] == 'Unchanged sidecar'
+                    for row in sidecar_rows
+                ))
                 self.assertTrue(any(row.get('gps') and row['status'] == 'valid' for row in mixed))
                 self.assertIs(draft, editor.drafts[path]['title'])
             self.assertIs(proposal, editor.gps_drafts[path])

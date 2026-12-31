@@ -59,10 +59,10 @@ class WidgetTests(unittest.TestCase):
             self.assertIn('-EXIF:DateTimeOriginal='+value[:19].replace('-',':'),assignments(date,fraction))
         for value in ('','2023-02-29 12:00:00','2024-02-29','2024-02-29 00:00:00.abc'):
             with self.assertRaises(RecipeError): specific(value,'unknown')
-        with self.assertRaisesRegex(RecipeError,'Choose a capture date and time'): specific('','')
+        with self.assertRaisesRegex(RecipeError,'Choose an image capture date and time to continue.'): specific('','')
 
-    def test_ten_help_topics_click_only_and_dismissible(self):
-        self.assertEqual(len(HELP),10)
+    def test_help_topics_click_only_and_dismissible(self):
+        self.assertEqual(len(HELP),13)
         for topic in HELP:
             button=HelpButton(topic); self.assertEqual(button.toolTip(),''); self.assertEqual(button.focusPolicy(),Qt.StrongFocus)
             QApplication.sendEvent(button,QEvent(QEvent.Enter)); self.app.processEvents(); self.assertIsNone(button.help_dialog)

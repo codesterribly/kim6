@@ -21,7 +21,12 @@ import subprocess
 import time
 from typing import Any, Iterable
 
-from kim_process import open_inspection_fd, run_process, trace_phase_scope
+from kim_process import (
+    full_stat_identity as _source_identity,
+    open_inspection_fd,
+    run_process,
+    trace_phase_scope,
+)
 
 
 @dataclass(frozen=True)
@@ -648,8 +653,13 @@ def staged_metadata_session():
 
 
 @_trace_span("metadata.embedded_fields", detail=False)
-def embedded_fields(path, tags, *, warnings=None, staged_output=False):
-    """Read one embedded document from verified no-atime stdin."""
+def embedded_fields(path, tags, *, warnings=None, staged_output=False,
+                    structured=True):
+    """Read embedded metadata from verified no-atime stdin.
+
+    Structured extraction is the default. Flattened extraction is
+    required when verifying removal of individual structured XMP members.
+    """
     from kim_process import open_inspection_fd
 
     directory = Path(path).parent
@@ -693,7 +703,8 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
         persistent = _staged_reader.get()
 
         use_persistent = (
-            persistent is not None
+            structured
+            and persistent is not None
             and private_stage
             and _authorized_stage_path(path)
             and tuple(tags) == _PERSISTENT_TAGS
@@ -714,7 +725,8 @@ def embedded_fields(path, tags, *, warnings=None, staged_output=False):
             expected_record = os.fspath(path)
         else:
             result = run_process(
-                ['exiftool', '-j', '-a', '-G1:4', '-struct', *tags,
+                ['exiftool', '-j', '-a', '-G1:4',
+                 '-struct' if structured else '--struct', *tags,
                  '-Error', '-Warning', '--', '-'],
                 stdin=stream,
             )
@@ -870,12 +882,6 @@ def _source_path(path: str | Path) -> str:
     # Canonicalize the parent, but let O_NOFOLLOW reject a final symlink.
     source = Path(os.path.abspath(path))
     return str(source.parent.resolve(strict=False) / source.name)
-
-
-def _source_identity(info: os.stat_result) -> tuple[int, ...]:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_uid, info.st_gid, info.st_size,
-            info.st_atime_ns, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def read_metadata(paths: Iterable[str | Path], *, executable: str = "exiftool",

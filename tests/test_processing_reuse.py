@@ -92,7 +92,7 @@ class GeneratedImages(unittest.TestCase):
             return run(args, *a, **kw)
         with patch.object(image, 'run', counted), ops.logo_inspections():
             records = [ops.overlay_plan(self.source, 40+i, 30+i, step) for i in range(10)]
-            self.assertEqual(calls, {'exiftool': 2, 'magick': 3})
+            self.assertEqual(calls, {'exiftool': 2, 'magick': 1})
             self.assertEqual(records[-1]['width'], 49)
             self.assertTrue(records[0]['warnings'])  # Opaque logo notice retained.
             old = records[0]
@@ -103,7 +103,7 @@ class GeneratedImages(unittest.TestCase):
                 ops.overlay_arguments(self.source, {'overlays': [old], 'profile_srgb': True}, self.root)
         with patch.object(image, 'run', counted), ops.logo_inspections():
             ops.overlay_plan(self.source, 40, 30, step)
-        self.assertEqual(calls, {'exiftool': 6, 'magick': 9})
+        self.assertEqual(calls, {'exiftool': 6, 'magick': 3})
         logo.unlink(); logo.symlink_to(self.source)
         with self.assertRaisesRegex(core.RecipeError, 'symlink'):
             ops.inspect_logo(logo)
@@ -121,81 +121,194 @@ class GeneratedImages(unittest.TestCase):
             ops.inspect_logo(logo)
             self.assertEqual(run.call_count, initial * 2)
 
-    def test_gps_combined_phase_counts_and_exact_destination(self):
+    def execute_gps(self, plan, *, authorize_original=False):
+        return location.execute_location(
+            plan,
+            cancelled=lambda: False,
+            progress=lambda *_: None,
+            finished=lambda *_: None,
+            original_update_authorized=authorize_original,
+        )
+
+    def test_gps_reviewed_execution_and_exact_destination(self):
         plan, path, target = self.location_plan()
-        stage = self.root/'stage.jpg'; counts = collections.Counter()
-        read, digest = Path.read_text, location.approval_digest
-        def read_count(p, *a, **kw):
-            if p == path: counts['loads'] += 1
-            return read(p, *a, **kw)
-        def digest_count(*a):
-            counts['digests'] += 1
-            return digest(*a)
         original = self.source.read_bytes()
-        with patch.object(Path, 'read_text', read_count), patch.object(location, 'approval_digest', digest_count):
-            self.invoke(approval, 'entry', path, self.source)
-            self.invoke(location, 'stage', path, self.source, stage)
-            self.invoke(approval, 'guard', path, target)
-            self.invoke(approval, 'guard', path, target)
-        self.assertEqual(counts, {'loads': 4, 'digests': 4})
-        self.assertEqual(self.source.read_bytes(), original)
+
         self.assertFalse(target.exists())
         self.assertEqual(plan['entries'][0]['target'], str(target))
-        location.verify_output(plan, str(self.source), str(stage))
-        wrong = self.root/'wrong.jpg'; shutil.copyfile(self.source, wrong)
-        with self.assertRaisesRegex(ValueError, 'differs'): location.verify_output(plan, str(self.source), str(wrong))
+
+        results = self.execute_gps(plan)
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(results[0]['output'], str(target))
+        self.assertTrue(target.is_file())
+        self.assertEqual(self.source.read_bytes(), original)
+
+        # Publication changes the approved destination snapshot.
+        # Inspect the resulting metadata without reusing the
+        # pre-publication destination validator.
+        entry = plan['entries'][0]
+        wrong = self.root/'wrong.jpg'
+        shutil.copyfile(self.source, wrong)
+
+        records = location.read_many([str(target), str(wrong)])
+
+        for output, expected in ((target, True), (wrong, False)):
+            record = records[str(output)]
+            self.assertFalse(record.get('error'), record)
+            raw = record['raw']
+            self.assertEqual(
+                location.matches_approved(
+                    location.summarize(raw),
+                    raw,
+                    entry['approved_location'],
+                    allow_dji_xmp=bool(entry.get('dji_mpf_apply')),
+                ),
+                expected,
+            )
+
+        self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
 
     def test_gps_rejects_changed_plan_source_dependency_and_destination(self):
-        for change in ('plan', 'source', 'dependency', 'destination', 'hardlink', 'symlink'):
+        for change in (
+            'plan', 'source', 'dependency',
+            'destination', 'hardlink', 'symlink',
+        ):
             with self.subTest(change=change):
-                # Each scenario gets an independent current approval.
                 plan, path, target = self.location_plan()
-                dep = self.root/'track.gpx'; dep.write_text('track before')
-                if change == 'dependency':
-                    plan['dependencies'] = [{'path': str(dep), 'identity': approval.identity(dep)}]
-                    plan['approval_digest'] = location.approval_digest(plan)
-                    path.write_text(json.dumps(plan)); dep.write_text('track after')
-                elif change == 'plan':
-                    plan['entries'][0]['args'][-1] = '-GPSLongitude=1'
-                    path.write_text(json.dumps(plan))
-                elif change == 'source':
-                    stamp = self.source.stat().st_mtime_ns
-                    self.command('exiftool', '-overwrite_original', '-Artist=changed', self.source)
-                    os.utime(self.source, ns=(stamp, stamp))
-                elif change == 'destination': target.write_text('occupied')
-                elif change == 'hardlink': os.link(self.source, target)
-                elif change == 'symlink': target.symlink_to(self.source)
-                with self.assertRaises(ValueError): self.invoke(approval, 'entry', path, self.source)
-                if target.is_symlink() or target.exists(): target.unlink()
-        # Authorized overwrite still verifies the selected source as destination.
-        plan, path, target = self.location_plan('overwrite')
-        self.invoke(location, 'stage', path, self.source, self.root/'overwrite-stage.jpg')
-        self.invoke(approval, 'guard', path, target)
+                dep = self.root/'track.gpx'
+                dep.write_text('track before')
 
-    def test_missing_gps_plan_cannot_reuse_previous_skip(self):
-        shell = (base.ROOT/'src/bin/kim_all').read_text()
-        begin = re.search(r'^progress_begin_item\(\) \{\n.*?^\}', shell, re.M | re.S)[0]
-        script = begin + '''
-preview_active() { [ -f "$KIMDIR/preview.approved" ]; }
-progress_cancelled() { exit 90; }
-location_plan="$KIMDIR/preview.approved"
-PREVIEW_ITEM_STATE=skip
-progress_begin_item ref source
-'''
-        result = subprocess.run(['bash', '-c', script], capture_output=True,
-                                env=dict(os.environ, KIMDIR=str(self.root)), timeout=5)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, b'')
+                try:
+                    if change == 'dependency':
+                        plan['dependencies'] = [{
+                            'path': str(dep),
+                            'identity': approval.identity(dep),
+                        }]
+                        plan['approval_digest'] = location.approval_digest(plan)
+                        dep.write_text('track after')
+
+                    elif change == 'plan':
+                        plan['entries'][0]['args'][-1] = '-GPSLongitude=1'
+
+                    elif change == 'source':
+                        stamp = self.source.stat().st_mtime_ns
+                        self.command(
+                            'exiftool', '-overwrite_original',
+                            '-Artist=changed', self.source,
+                        )
+                        os.utime(self.source, ns=(stamp, stamp))
+
+                    elif change == 'destination':
+                        target.write_text('occupied')
+
+                    elif change == 'hardlink':
+                        os.link(self.source, target)
+
+                    elif change == 'symlink':
+                        target.symlink_to(self.source)
+
+                    before = self.source.read_bytes()
+                    target_before = (
+                        target.lstat() if target.exists()
+                        or target.is_symlink() else None
+                    )
+
+                    expected_errors = {
+                        'source': 'Source changed after preview',
+                        'destination': 'Destination changed after preview',
+                        'hardlink': 'has 2 hard links',
+                        'symlink': 'is a symbolic link',
+                    }
+
+                    if change in expected_errors:
+                        with self.assertRaisesRegex(
+                            ValueError, expected_errors[change]
+                        ):
+                            self.execute_gps(plan)
+                    else:
+                        with self.assertRaises(ValueError):
+                            self.execute_gps(plan)
+
+                    self.assertEqual(self.source.read_bytes(), before)
+
+                    if target_before is None:
+                        self.assertFalse(target.exists())
+                        self.assertFalse(target.is_symlink())
+                    else:
+                        after = target.lstat()
+                        self.assertEqual(
+                            (after.st_dev, after.st_ino, after.st_size,
+                             after.st_mtime_ns, after.st_ctime_ns),
+                            (target_before.st_dev, target_before.st_ino,
+                             target_before.st_size, target_before.st_mtime_ns,
+                             target_before.st_ctime_ns),
+                        )
+
+                    if change == 'destination':
+                        self.assertEqual(target.read_text(), 'occupied')
+                    elif change == 'hardlink':
+                        self.assertTrue(os.path.samefile(self.source, target))
+                    elif change == 'symlink':
+                        self.assertTrue(target.is_symlink())
+                        self.assertEqual(target.readlink(), self.source)
+
+                    self.assertFalse(
+                        list(self.root.rglob('.kimng-stage.*'))
+                    )
+                finally:
+                    if target.is_symlink() or target.exists():
+                        target.unlink()
+
+        plan, path, target = self.location_plan('overwrite')
+        before = self.source.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, 'explicit authorization'):
+            self.execute_gps(plan)
+
+        self.assertEqual(self.source.read_bytes(), before)
+
+        results = self.execute_gps(plan, authorize_original=True)
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]['ok'], results)
+        self.assertEqual(results[0]['output'], str(self.source))
+
+    def test_missing_gps_plan_cannot_authorize_execution(self):
+        original = self.source.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, 'approved GPS plan'):
+            self.execute_gps({})
+
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
 
     def test_gps_live_checks_run_again_during_combined_stage(self):
         plan, path, target = self.location_plan()
+        original = self.source.read_bytes()
         process = location.location_process
-        def replace_destination(*a, **kw):
-            result = process(*a, **kw)
-            target.write_text('occupied during staging')
+        injected = []
+
+        def replace_destination(args, *a, **kw):
+            result = process(args, *a, **kw)
+
+            if '-overwrite_original' in args and not injected:
+                target.write_text('occupied during staging')
+                injected.append(True)
+
             return result
-        with patch.object(location, 'location_process', replace_destination), self.assertRaisesRegex(ValueError, 'Destination changed'):
-            self.invoke(location, 'stage', path, self.source, self.root/'stage.jpg')
+
+        with patch.object(
+            location, 'location_process', replace_destination
+        ):
+            results = self.execute_gps(plan)
+
+        self.assertEqual(injected, [True])
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]['ok'], results)
+        self.assertEqual(target.read_text(), 'occupied during staging')
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
 
     def test_batched_metadata_publication_preserves_source_pixels_profile_and_collision(self):
         import kim_metadata_workflow as workflow
@@ -232,70 +345,148 @@ progress_begin_item ref source
             self.assertFalse(list(workspace.root.rglob('.kimng-stage.*')))
 
     def test_removal_union_equivalence_and_actual_exiftool_counts(self):
-        shell = (base.ROOT/'src/bin/kim_all').read_text()
-        def function(name):
-            return re.search(r'^'+name+r'\(\) \{\n.*?^\}', shell, re.M | re.S)[0]
-        helpers = function('metadata_query')+'\n'+function('metadata_verify_expected')
-        wrapper = self.root/'bin'; wrapper.mkdir(); log = self.root/'calls'
-        executable = wrapper/'exiftool'
-        executable.write_text('#!/bin/sh\nprintf x >> "$COUNT_LOG"\nexec '+shlex.quote(shutil.which('exiftool'))+' "$@"\n')
-        executable.chmod(0o700)
-        tags = ['-GPS:all', '-XMP-exif:GPS*', '-XMP:GPS*'] + [
-            '-XMP-iptcExt:'+place+field for place in ('LocationShown', 'LocationCreated', 'RatingRegion')
-            for field in ('GPSLatitude', 'GPSLongitude', 'GPSAltitude', 'GPSAltitudeRef')]
-        pairs = [tag+'\034' for tag in tags]
-        def check(batched, expected=pairs):
-            log.write_text('')
-            script = helpers+'\nexpected=('+ ' '.join(map(shlex.quote, expected))+')\n'
-            if batched: script += 'metadata_verify_expected "$1" expected\n'
-            else:
-                script += '''rc=0
-for pair in "${expected[@]}"; do
- tag="${pair%%$'\\034'*}"; value="${pair#*$'\\034'}"
- actual="$(metadata_query "$1" "$tag")" || rc=1
- [ "$actual" = "$value" ] || rc=1
-done
-exit "$rc"
-'''
-            result = subprocess.run(['bash', '-c', script, 'check', str(self.source)], capture_output=True,
-                                    env=dict(os.environ, KIMDIR=str(self.root), COUNT_LOG=str(log),
-                                             PATH=str(wrapper)+os.pathsep+os.environ['PATH']), timeout=30)
-            return result.returncode, len(log.read_text())
-        self.assertEqual(check(False), (0, 15))
-        self.assertEqual(check(True), (0, 1))
-        self.command('exiftool', '-overwrite_original', '-XMP-iptcExt:LocationShownCity=Retained city', self.source)
-        self.assertEqual(check(False), (0, 15))
-        self.assertEqual(check(True), (0, 1))
-        for tag in ('-GPSLatitude=40', '-XMP-exif:GPSLatitude=41', '-XMP-iptcExt:LocationShownGPSLatitude=42'):
-            self.command('exiftool', '-overwrite_original', tag, self.source)
-            self.assertEqual(check(False), (1, 15))
-            self.assertEqual(check(True), (1, 1))
-        # Scalar and list print conversion stays equivalent, including empty values.
-        self.command('exiftool', '-overwrite_original', '-XMP-dc:Creator=One', '-SubSecTimeOriginal=', self.source)
-        expected = ['-XMP-dc:Creator\034One', '-SubSecTimeOriginal\034']
-        self.assertEqual(check(False, expected), (0, 2))
-        self.assertEqual(check(True, expected), (0, 2))
+        import kim_metadata_reader as reader
+        from kim_metadata_workflow import _assert_removed
+
+        tags = ['-' + tag for tag in image.GPS_TAGS]
+
+        def check(expected_removed):
+            before = self.source.stat()
+
+            with patch.object(
+                reader, 'run_process', wraps=reader.run_process
+            ) as run:
+                if expected_removed:
+                    _assert_removed(self.source, tags)
+                else:
+                    with self.assertRaisesRegex(
+                        ValueError, 'reviewed metadata removal'
+                    ):
+                        _assert_removed(self.source, tags)
+
+                self.assertEqual(run.call_count, 1)
+                args = run.call_args.args[0]
+                self.assertEqual(args[0], 'exiftool')
+                self.assertIn('--struct', args)
+                self.assertNotIn('-struct', args)
+                for tag in tags:
+                    self.assertIn(tag, args)
+                self.assertEqual(args[-2:], ['--', '-'])
+                self.assertIsNotNone(run.call_args.kwargs['stdin'])
+
+            after = self.source.stat()
+            for field in (
+                'st_dev', 'st_ino', 'st_size',
+                'st_atime_ns', 'st_mtime_ns', 'st_ctime_ns',
+            ):
+                self.assertEqual(
+                    getattr(before, field), getattr(after, field), field
+                )
+
+        check(True)
+
+        self.command(
+            'exiftool', '-overwrite_original',
+            '-XMP-iptcExt:LocationShownCity=Retained city',
+            self.source,
+        )
+        check(True)
+
+        for tag in (
+            '-GPSLatitude=40',
+            '-XMP-exif:GPSLatitude=41',
+            '-XMP-iptcExt:LocationShownGPSLatitude=42',
+        ):
+            with self.subTest(tag=tag):
+                self.command(
+                    'exiftool', '-overwrite_original',
+                    *[query + '=' for query in tags],
+                    self.source,
+                )
+                check(True)
+
+                self.command(
+                    'exiftool', '-overwrite_original',
+                    tag, self.source,
+                )
+
+                # Establish that the backend actually wrote the
+                # requested coordinate before testing its rejection.
+                query = tag.split('=', 1)[0]
+                observed = reader.embedded_fields(
+                    self.source, [query], structured=False
+                )
+                self.assertTrue(observed, query)
+                check(False)
+
+        # Preserve scalar/list distinctions and absent values.
+        self.command(
+            'exiftool', '-overwrite_original',
+            '-XMP-dc:Creator=One', '-SubSecTimeOriginal=',
+            self.source,
+        )
+        with patch.object(
+            reader, 'run_process', wraps=reader.run_process
+        ) as run:
+            fields = reader.embedded_fields(
+                self.source,
+                ['-XMP-dc:Creator', '-SubSecTimeOriginal'],
+            )
+            self.assertEqual(run.call_count, 1)
+            self.assertIn('-struct', run.call_args.args[0])
+            self.assertNotIn('--struct', run.call_args.args[0])
+
+        creators = [
+            value for key, value in fields
+            if key.split(':')[-1] == 'Creator'
+        ]
+        self.assertEqual(creators, [['One']])
+        self.assertFalse(any(
+            key.split(':')[-1] == 'SubSecTimeOriginal'
+            for key, value in fields
+        ))
 
     def test_removal_rejects_malformed_duplicate_and_structured_responses(self):
-        shell = (base.ROOT/'src/bin/kim_all').read_text()
-        helper = re.search(r'^metadata_verify_expected\(\) \{\n.*?^\}', shell, re.M | re.S)[0]
+        import kim_metadata_reader as reader
+        from kim_metadata_workflow import _assert_removed
+
         responses = [
-            ('[]', 1), ('{}', 1), ('not JSON', 1),
-            ('[{"SourceFile":"fixture","GPS:Latitude":0}]', 1),
-            ('[{"SourceFile":"fixture","XMP:Location":{"GPSLatitude":40}}]', 1),
-            ('[{"SourceFile":"fixture","GPS:Latitude":[]}]', 1),
-            ('[{"SourceFile":"fixture","GPS:Latitude":"","GPS:Latitude":""}]', 1),
-            ('[{"SourceFile":"fixture","Error":"inspection failed"}]', 1),
-            ('[{"SourceFile":"fixture"}]', 0),
-            ('[{"SourceFile":"fixture","GPS:Latitude":""}]', 0),
+            ('[]', False),
+            ('{}', False),
+            ('not JSON', False),
+            ('[{"SourceFile":"-","GPS:Latitude":0}]', False),
+            ('[{"SourceFile":"-","XMP:Location":{"GPSLatitude":40}}]', False),
+            ('[{"SourceFile":"-","GPS:Latitude":[]}]', False),
+            ('[{"SourceFile":"-","GPS:Latitude":"","GPS:Latitude":""}]', False),
+            ('[{"SourceFile":"-","Error":"inspection failed"}]', False),
+            ('[{"SourceFile":"-","Warning":"inspection warning"}]', False),
+            ('[{"SourceFile":"wrong source"}]', False),
+            ('[{"SourceFile":"-","SourceFile":"-"}]', False),
+            ('[{"SourceFile":"-","GPS:Latitude":""}]', False),
+            ('[{"SourceFile":"-"}]', True),
         ]
-        for response, expected in responses:
+
+        for response, expected_removed in responses:
             with self.subTest(response=response):
-                script = helper + '\nexiftool() { printf \'%s\\n\' ' + shlex.quote(response) + '; }\n'
-                script += "expected=('-GPS:all'" + "$'\\034'" + ")\nmetadata_verify_expected fixture expected\n"
-                result = subprocess.run(['bash', '-c', script], capture_output=True,
-                                        env=dict(os.environ, KIMDIR=str(self.root)), timeout=5)
-                self.assertEqual(result.returncode, expected)
+                result = subprocess.CompletedProcess(
+                    args=['exiftool'],
+                    returncode=0,
+                    stdout=response.encode(),
+                    stderr=b'',
+                )
+
+                with patch.object(
+                    reader, 'run_process', return_value=result
+                ) as run:
+                    if expected_removed:
+                        _assert_removed(self.source, ['-GPS:all'])
+                    else:
+                        with self.assertRaises(ValueError):
+                            _assert_removed(
+                                self.source, ['-GPS:all']
+                            )
+
+                    self.assertEqual(run.call_count, 1)
 
 
 class PresentationReuse(unittest.TestCase):
@@ -327,16 +518,69 @@ class PresentationReuse(unittest.TestCase):
                             self.assertFalse(w.run_button.isEnabled())
                         self.assertEqual(w.rows.visits, 0)
                         self.assertEqual(fields.call_count, 1)
-                        w.reviewed_generation = w.generation; w.update_summary()
-                        self.assertTrue(w.run_button.isEnabled())
-                        self.assertIn(f'{n} ready; 0 problems', w.summary.text())
-                        w.inspected(core.PreviewRow('bad', problems=['first issue']), 1)
-                        self.assertFalse(w.run_button.isEnabled()); self.assertIn('first issue', w.diagnostics.toPlainText())
-                        w.inspected(core.PreviewRow('cancelled', properties={'_cancelled': True}), 1)
-                        self.assertFalse(w.run_button.isEnabled()); self.assertNotIn('first issue', w.diagnostics.toPlainText())
+                        # A matching generation alone must not authorize execution.
+                        w.reviewed_generation = w.generation
+                        w.update_summary()
+                        self.assertIsNone(w.approved_plan)
+                        self.assertFalse(w.run_button.isEnabled())
+                        self.assertEqual(w.summary.text(), f'0 Full; {n} Partial; 0 Blocked.')
+                        source_path = '/synthetic/source.jpg'
+
+                        # A current-generation result for the wrong source
+                        # must not replace the existing inventory row.
+                        previous = w.rows[1]
+                        w.inspected(
+                            core.PreviewRow('bad', problems=['wrong source']),
+                            1,
+                        )
+                        self.assertIs(w.rows[1], previous)
+                        self.assertNotIn(
+                            'wrong source', w.diagnostics.toPlainText()
+                        )
+
+                        # A matching source and generation may update
+                        # the row and its diagnostics.
+                        w.inspected(
+                            core.PreviewRow(
+                                source_path, problems=['first issue']
+                            ),
+                            1,
+                        )
+                        self.assertFalse(w.run_button.isEnabled())
+                        self.assertIn(
+                            'first issue', w.diagnostics.toPlainText()
+                        )
+                        self.assertEqual(w.problem_count, 1)
+
+                        w.inspected(
+                            core.PreviewRow(
+                                source_path,
+                                properties={'_cancelled': True},
+                            ),
+                            1,
+                        )
+                        self.assertFalse(w.run_button.isEnabled())
+                        self.assertNotIn(
+                            'first issue', w.diagnostics.toPlainText()
+                        )
+                        self.assertTrue(
+                            w.rows[1].properties.get('_cancelled')
+                        )
+
+                        # Isolate generation rejection: the source matches,
+                        # but the result belongs to an obsolete generation.
+                        previous = w.rows[0]
                         sender.generation -= 1
-                        w.inspected(core.PreviewRow('stale', problems=['stale issue']), 0)
-                        self.assertEqual(w.rows[0].source, '/synthetic/source.jpg')
+                        w.inspected(
+                            core.PreviewRow(
+                                source_path, problems=['stale issue']
+                            ),
+                            0,
+                        )
+                        self.assertIs(w.rows[0], previous)
+                        self.assertNotIn(
+                            'stale issue', w.diagnostics.toPlainText()
+                        )
                     w.invalidate_preflight()
                     self.assertEqual(w.ready_count, 0); self.assertFalse(w.run_button.isEnabled())
                     w.deleteLater(); self.app.processEvents()

@@ -31,11 +31,6 @@ does not authorize implementation, commits or pushes.
 
 ## 2. Execution and acceptance
 
-- **KDE-001**: Measure Dolphin menu construction and KIO argument
-  expansion before dispatcher entry, and native Wayland startup for
-  disposable large selections. Distinguish Qt paint milestones from
-  compositor presentation.
-
 ### Outstanding regression maintenance
 
 - Qualify remaining legacy interactive publication drivers with bounded
@@ -43,19 +38,7 @@ does not authorize implementation, commits or pushes.
 - Extend bounded interactive acceptance beyond the covered core paths,
   including destination recovery, source changes and late collisions.
 
-## 3. Shared architecture and infrastructure
-
-### REVIEW-01: Shared review lifecycle
-- Complete native source-change and late-collision qualification for
-  specialized derivative reviews, including Video Frames, Video
-  Conversion and Story publication where applicable.
-- Complete outstanding native Video Conversion acceptance.
-
-### Inspection diagnostics
-- Classify the remaining Metadata Browser and GPS Viewer inspection
-  errors observed during native inventory qualification.
-
-## 4. UI and accessibility
+## 3. UI and accessibility
 
 - Shared review: Qualify remaining status presentation, warning
   accessibility, keyboard navigation and responsive geometry gaps.
@@ -64,7 +47,7 @@ does not authorize implementation, commits or pushes.
 - Geographic publishing: Complete outstanding cross-publication visual
   qualification where applicable.
 
-## 5. Future functionality
+## 4. Future functionality
 
 ### CONVERT-ENCODERS
 - Qualify multipage bilevel TIFF Group4 and additional predictors (Zstd/LZMA/float).
@@ -104,7 +87,7 @@ requires explicit approval.
 - Extend delivery compliance rules and explicit target creation where
   supported by qualified metadata writers.
 
-## 6. Deferred features
+## 5. Shelved features
 
 | ID | Description |
 | --- | --- |
@@ -116,9 +99,10 @@ requires explicit approval.
 | F03 | RAW and XMP sidecar writing |
 | F04 | Safe overwrite originals |
 
-Deferred items require explicit approval before implementation.
+Shelved items are inactive and excluded from development planning.
+Do not recommend or revisit them unless explicitly requested.
 
-## 7. Localization
+## 6. Localization
 
 Dedicated localization work is deferred until the end of development.
 Preserve the existing gettext infrastructure and catalog delivery.

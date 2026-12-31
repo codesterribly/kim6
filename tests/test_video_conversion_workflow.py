@@ -393,3 +393,20 @@ class ConversionWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_conversion_review_column_contract():
+    import kim_video_convert as convert
+
+    assert convert.CONVERSION_COLUMNS == (
+        "Source video",
+        "Original size",
+        "Output size",
+        "Codec",
+        "Audio streams",
+        "Output filename",
+        "Destination",
+        "Status",
+    )
+
+    assert len(convert.CONVERSION_WIDTHS) == 8

@@ -220,6 +220,146 @@ assert (
 )
 """, directory)
 
+    def test_interval_union_large_and_out_of_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import random
+import kim_trace as trace
+
+intervals = trace._IntervalUnion()
+for index in range(10000):
+    intervals.append((index * 20, index * 20 + 10))
+
+assert len(intervals) == 10000
+assert trace._merged_duration_ns(intervals) == 100000
+assert intervals.dropped == 0
+
+# A late enclosing operation must merge all prior intervals.
+intervals.append((0, 200000))
+assert list(intervals) == [(0, 200000)]
+
+# Compare against the independent existing batch merge algorithm.
+rng = random.Random(147)
+raw = []
+for index in range(10000):
+    start = rng.randrange(200000)
+    raw.append((start, start + rng.randrange(1, 200)))
+
+rng.shuffle(raw)
+intervals = trace._IntervalUnion()
+for interval in raw:
+    intervals.append(interval)
+
+assert list(intervals) == trace._merge_intervals(raw)
+assert intervals.dropped == 0
+
+# Adjacent, nested and reverse-order intervals.
+intervals = trace._IntervalUnion()
+for interval in [(20, 30), (0, 10), (10, 20), (5, 25), (8, 9)]:
+    intervals.append(interval)
+assert list(intervals) == [(0, 30)]
+""", directory)
+
+    def test_interval_accounting_independent_of_detail_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+from unittest.mock import patch
+import kim_trace as trace
+
+trace.MAX_EVENTS = 3
+base = trace._activation_ns
+unit = 1000000
+
+for index in range(10000):
+    start = base + index * 2 * unit
+    end = start + unit
+    token = (
+        start, "execution", "execution", "magick",
+        "unknown", 1,
+    )
+    with patch.object(trace.time, "perf_counter_ns", return_value=end):
+        trace.end_process(token)
+    trace.record_dialog_interval(start, end)
+
+report = trace.snapshot()
+assert report["subprocess_count"] == 10000
+assert report["subprocess_wall_seconds"] == 10.0
+assert abs(report["subprocess_cumulative_seconds"] - 10.0) < 1e-9
+assert report["subprocess_overlapped"] is False
+assert report["interval_accounting"]["complete"]
+assert len(report["traceEvents"]) <= 3
+
+phase = next(p for p in report["phases"] if p["phase"] == "execution")
+assert phase["wall_seconds"] == 10.0
+assert phase["interval_accounting_complete"]
+
+dialog = report["dialog_activity"]
+assert dialog["dialog_lifetime_seconds"] == 10.0
+assert dialog["active_work_during_dialogs_seconds"] == 10.0
+assert dialog["idle_wait_seconds"] == 0
+assert dialog["interval_accounting_complete"]
+
+trace._milestone_times["gui.first_review_actionable"] = base + 20000 * unit
+review = trace.snapshot()["review_timing"]
+assert review["active_work_before_actionable_seconds"] == 10.0
+assert review["pre_review_dialog_seconds"] == 10.0
+assert review["interval_accounting_complete"]
+""", directory)
+
+    def test_interval_accounting_capacity_disclosed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+from unittest.mock import patch
+import kim_trace as trace
+
+trace.MAX_ACCOUNTING_INTERVALS = 3
+trace.MAX_EVENTS = 2048
+
+base = trace._activation_ns
+unit = 1000000
+
+for index in range(5):
+    start = base + index * 2 * unit
+    end = start + unit
+    token = (
+        start, "execution", "execution", "magick",
+        "unknown", 1,
+    )
+    with patch.object(trace.time, "perf_counter_ns", return_value=end):
+        trace.end_process(token)
+    trace.record_dialog_interval(start, end)
+
+report = trace.snapshot()
+assert report["subprocess_count"] == 5
+assert report["subprocess_wall_seconds"] == 0.003
+assert abs(report["subprocess_cumulative_seconds"] - 0.005) < 1e-9
+assert report["subprocess_overlapped"] is None
+
+accounting = report["interval_accounting"]
+assert not accounting["complete"]
+assert accounting["dropped_intervals"]["subprocess"] == 2
+assert accounting["dropped_intervals"]["dialog"] == 2
+assert accounting["dropped_intervals"]["work"] == 2
+assert accounting["dropped_intervals"]["phases"]["execution"] == 2
+assert not report["dialog_activity"]["interval_accounting_complete"]
+
+phase = next(p for p in report["phases"] if p["phase"] == "execution")
+assert not phase["interval_accounting_complete"]
+assert phase["overlapped"] is None
+
+assert "WARNING: Interval accounting incomplete" in trace.summary(report)
+
+# Capacity exhaustion must not prevent merging retained intervals.
+intervals = trace._IntervalUnion()
+for interval in [(0, 10), (20, 30), (40, 50), (60, 70)]:
+    intervals.append(interval)
+assert len(intervals) == 3
+assert intervals.dropped == 1
+intervals.append((0, 100))
+assert list(intervals) == [(0, 100)]
+assert intervals.dropped == 1
+""", directory)
+
     def test_launch_accounting_and_detail_sampling(self):
         with tempfile.TemporaryDirectory() as directory:
             self.run_python("""
@@ -691,6 +831,16 @@ with trace_phase_scope("inspection", default_only=True):
     pass
 assert "kim_trace" not in sys.modules
 """, directory, enabled=False)
+
+    def test_kim_cli_application_attribution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_python("""
+import sys
+import kim_trace
+
+sys.argv = ["/opt/kimng/bin/kim_cli.py", "--json", "doctor"]
+assert kim_trace.application_name() == "kim_cli"
+""", directory)
 
 
 if __name__ == "__main__":

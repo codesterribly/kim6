@@ -18,7 +18,9 @@ from PySide6.QtWidgets import QApplication,QFileDialog,QLabel,QMessageBox
 from shiboken6 import isValid
 import kim_recipe_run as run
 import kim_recipe_image as image
+import kim_image_encoding as encoding
 import kim_recipe_core as core
+from kim_recipe_params import RECIPE_SCHEMA
 import kim_recipe_dialog as editor
 from kim_job import completion_dialog
 from kim_process import inspection_context, run_process
@@ -55,21 +57,20 @@ class GuiAcceptanceTests(unittest.TestCase):
         self.assertEqual([(p.read_bytes(),p.stat().st_mtime_ns) for p in (self.jpg,self.psd)],self.before)
 
     def recipe(self,pattern='{filename}_recipe'):
-        return dict(schema=1,id='test',name='Test',media='image',steps=[{'op':'file.rename_output','pattern':pattern}],destination={'mode':'beside'})
+        return dict(schema=RECIPE_SCHEMA,id='test',name='Test',description='',media='image',dolphin_shortcut=False,steps=[{'op':'file.rename_output','pattern':pattern}],destination={'mode':'beside'})
 
     def window(self,recipe=None,files=()):
         w=run.RunRecipeDialog(recipe,list(map(str,files)));self.windows.append(w);w.show();self.app.processEvents();return w
 
     def test_slow_cold_format_probe_does_not_block_gui_or_poison_cache_on_cancel(self):
         image._input_name_filters.cache_clear();self.addCleanup(image._input_name_filters.cache_clear)
-        main=threading.get_ident();calls=[];ticks=[];real=image.run
-        def slow(args,**kw):
-            if args==['magick','-list','format']:
-                calls.append(threading.get_ident())
-                run_process([sys.executable,'-c','import time;time.sleep(.45)'])
-            return real(args,**kw)
+        main=threading.get_ident();calls=[];ticks=[];real=encoding.magick_format_registry
+        def slow(*args,**kw):
+            calls.append(threading.get_ident())
+            run_process([sys.executable,'-c','import time;time.sleep(.45)'])
+            return real(*args,**kw)
         w=self.window();timer=QTimer();timer.setInterval(5);timer.timeout.connect(lambda:ticks.append(time.monotonic()));timer.start()
-        with patch.object(image,'run',side_effect=slow),patch.object(QFileDialog,'getOpenFileNames',return_value=([],'')) as picker:
+        with patch.object(encoding,'magick_format_registry',side_effect=slow),patch.object(run,'choose_images',return_value=[]) as picker:
             started=time.monotonic();w.pick_files();self.assertLess(time.monotonic()-started,.1)
             self.assertFalse(w.run_button.isEnabled());wait(self.app,lambda:w.filters_worker is None)
             self.assertTrue(picker.called)
@@ -77,22 +78,21 @@ class GuiAcceptanceTests(unittest.TestCase):
         self.assertTrue(calls);self.assertTrue(all(t!=main for t in calls))
         # Cancel a genuinely running owned delegate, then allow a new probe.
         image._input_name_filters.cache_clear();entered=threading.Event();w._input_filters=None
-        def held(args,**kw):
-            if args==['magick','-list','format']:
-                entered.set();run_process([sys.executable,'-c','import time;time.sleep(20)'])
-            return real(args,**kw)
-        with patch.object(image,'run',side_effect=held),patch.object(QFileDialog,'getOpenFileNames') as picker:
+        def held(*args,**kw):
+            entered.set();run_process([sys.executable,'-c','import time;time.sleep(20)'])
+            return real(*args,**kw)
+        with patch.object(encoding,'magick_format_registry',side_effect=held),patch.object(run,'choose_images',return_value=[]) as picker:
             w.pick_files();wait(self.app,entered.is_set);w.close();wait(self.app,lambda:w.filters_worker is None)
             picker.assert_not_called()
         self.assertEqual(image._input_name_filters.cache_info().currsize,0)
 
     def test_late_filter_probe_does_not_open_picker_over_recipe_editor(self):
         image._input_name_filters.cache_clear();self.addCleanup(image._input_name_filters.cache_clear)
-        w=self.window();real=image.run
-        def slow(args,**kw):
-            if args==['magick','-list','format']:run_process([sys.executable,'-c','import time;time.sleep(.2)'])
-            return real(args,**kw)
-        with patch.object(image,'run',side_effect=slow),patch.object(QFileDialog,'getOpenFileNames') as picker:
+        w=self.window();real=encoding.magick_format_registry
+        def slow(*args,**kw):
+            run_process([sys.executable,'-c','import time;time.sleep(.2)'])
+            return real(*args,**kw)
+        with patch.object(encoding,'magick_format_registry',side_effect=slow),patch.object(run,'choose_images',return_value=[]) as picker:
             w.pick_files();w.create_recipe();self.assertIsNotNone(w.editor_dialog)
             wait(self.app,lambda:w.filters_worker is None);picker.assert_not_called()
             w.editor_dialog.reject();wait(self.app,lambda:w.editor_dialog is None)
@@ -116,21 +116,63 @@ class GuiAcceptanceTests(unittest.TestCase):
         timer.stop()
 
     def test_mixed_admission_preflight_reuses_headers_but_psd_decodes_once(self):
-        w=self.window(self.recipe());calls=[];main=threading.get_ident();real=image.inspect_open_path
+        w = self.window(self.recipe())
+        calls = []
+        main = threading.get_ident()
+        real = image.inspect_open_path
+
         import kim_psd_source as psd
-        command=psd.command;decodes=[]
-        def trace(path,*a,**kw):
-            calls.append((str(path),threading.get_ident()));return real(path,*a,**kw)
-        def decode(args,**kw):
-            if 'psd:-[0]' in args:decodes.append(1)
-            return command(args,**kw)
-        with patch.object(image,'inspect_open_path',side_effect=trace),patch.object(psd,'command',side_effect=decode):
-            w.add_files([str(self.jpg),str(self.psd)])
-            wait(self.app,lambda:w.add_worker is None and w.preflight_worker is None)
-        self.assertEqual(sum(path==str(self.jpg) for path,_ in calls),1)
-        self.assertTrue(all(t!=main for _,t in calls));self.assertEqual(len(decodes),1)
-        self.assertEqual([w.inputs.topLevelItem(i).text(1) for i in range(2)],['Ready','Problem'])
-        self.assertTrue(w.fix_recipe_button.isVisible());self.assertFalse(w.run_button.isEnabled())
+
+        command = psd.command
+        decodes = []
+
+        def trace(path, *args, **kwargs):
+            calls.append((str(path), threading.get_ident()))
+            return real(path, *args, **kwargs)
+
+        def decode(args, **kwargs):
+            if 'psd:-[0]' in args:
+                decodes.append(1)
+            return command(args, **kwargs)
+
+        with (
+            patch.object(image, 'inspect_open_path', side_effect=trace),
+            patch.object(psd, 'command', side_effect=decode),
+            patch.object(run, 'approve_rows', wraps=run.approve_rows) as approve,
+        ):
+            w.add_files([str(self.jpg), str(self.psd)])
+            wait(
+                self.app,
+                lambda: (
+                    w.add_worker is None
+                    and w.preflight_worker is None
+                ),
+            )
+
+        self.assertEqual(
+            sum(path == str(self.jpg) for path, _ in calls),
+            1,
+        )
+        self.assertTrue(all(t != main for _, t in calls))
+        self.assertEqual(len(decodes), 1)
+        self.assertEqual(
+            [w.inputs.topLevelItem(i).text(1) for i in range(2)],
+            ['Ready', 'Blocked'],
+        )
+
+        self.assertTrue(w.fix_recipe_button.isVisible())
+        self.assertTrue(w.run_button.isEnabled())
+        self.assertEqual(w.runner_phase, 'review')
+        self.assertEqual(w.reviewed_generation, w.generation)
+        self.assertEqual(w.approved_indices, (0,))
+        self.assertIsNotNone(w.approved_plan)
+        self.assertEqual(w.run_button.text(), 'Run Recipe on 1 image')
+
+        approve.assert_called_once()
+        args = approve.call_args.args
+        self.assertEqual(list(map(str, args[1])), [str(self.jpg)])
+        self.assertEqual(len(args[2]), 1)
+        self.assertFalse(args[2][0].problems)
 
     def test_header_cache_invalidates_when_mtime_is_restored(self):
         cache={};real=image.inspect_open_path
@@ -145,16 +187,68 @@ class GuiAcceptanceTests(unittest.TestCase):
             self.assertEqual(inspect.call_count,3)
 
     def test_queued_additions_do_not_restart_intermediate_preflight(self):
-        w=self.window(self.recipe());entered=threading.Event();release=threading.Event();real=image.inspect
-        def slow(path,*a,**kw):
-            if str(path)==str(self.jpg):entered.set();release.wait(4)
-            return real(path,*a,**kw)
-        with patch.object(image,'inspect',side_effect=slow),patch.object(run,'preview',return_value=[core.PreviewRow(str(self.jpg))]) as preview:
-            w.add_files([str(self.jpg)]);wait(self.app,entered.is_set)
-            w.add_files([str(self.psd)]);self.assertEqual(w.inputs.topLevelItemCount(),2);release.set()
-            wait(self.app,lambda:w.add_worker is None and w.preflight_worker is None and not w._addition_queue)
-        self.assertEqual(len(preview.call_args_list),2);self.assertEqual(w.files,[str(self.jpg),str(self.psd)])
+        w = self.window(self.recipe())
+        entered = threading.Event()
+        release = threading.Event()
+        real = image.inspect
+
+        def slow(path, *args, **kwargs):
+            if str(path) == str(self.jpg):
+                entered.set()
+                if not release.wait(4):
+                    raise AssertionError("Admission release timed out")
+            return real(path, *args, **kwargs)
+
+        with (
+            patch.object(image, 'inspect', side_effect=slow),
+            patch.object(
+                core,
+                'inspect_review_source',
+                wraps=core.inspect_review_source,
+            ) as inspect_review,
+            patch.object(run, 'approve_rows', wraps=run.approve_rows) as approve,
+        ):
+            try:
+                w.add_files([str(self.jpg)])
+                wait(self.app, entered.is_set)
+                w.add_files([str(self.psd)])
+                self.assertEqual(w.inputs.topLevelItemCount(), 2)
+                inspect_review.assert_not_called()
+                approve.assert_not_called()
+            finally:
+                release.set()
+
+            wait(
+                self.app,
+                lambda: (
+                    w.add_worker is None
+                    and w.preflight_worker is None
+                    and not w._addition_queue
+                ),
+            )
+
+        self.assertCountEqual(
+            [str(call.args[1]) for call in inspect_review.call_args_list],
+            [str(self.jpg), str(self.psd)],
+        )
+        self.assertEqual(w.files, [str(self.jpg), str(self.psd)])
+        self.assertEqual(
+            [w.inputs.topLevelItem(i).text(1) for i in range(2)],
+            ['Ready', 'Blocked'],
+        )
+        self.assertTrue(w.fix_recipe_button.isVisible())
         self.assertTrue(w.run_button.isEnabled())
+        self.assertEqual(w.runner_phase, 'review')
+        self.assertEqual(w.reviewed_generation, w.generation)
+        self.assertEqual(w.approved_indices, (0,))
+        self.assertIsNotNone(w.approved_plan)
+        self.assertEqual(w.run_button.text(), 'Run Recipe on 1 image')
+
+        approve.assert_called_once()
+        args = approve.call_args.args
+        self.assertEqual(list(map(str, args[1])), [str(self.jpg)])
+        self.assertEqual(len(args[2]), 1)
+        self.assertFalse(args[2][0].problems)
 
     def test_filename_and_legacy_patterns_produce_same_bytes_and_numbered_output(self):
         occupied=self.root/'vacation_recipe.jpg';occupied.write_bytes(b'occupied')
@@ -162,8 +256,12 @@ class GuiAcceptanceTests(unittest.TestCase):
             r=self.recipe('{'+token+'}_recipe');saved=self.root/(token+'.json')
             core.save_users([r],saved);loaded=core.read_recipes(saved)[0]
             self.assertEqual(loaded['steps'][0]['pattern'],r['steps'][0]['pattern'])
-            row=core.preview(loaded,[self.jpg])[0];self.assertEqual(Path(row.output).name,f'vacation_recipe_{number}.jpg')
-            result=core.execute(loaded,[self.jpg])[0];self.assertTrue(result['ok'],result)
+            rows=core.preview(loaded,[self.jpg],number_collisions=True)
+            row=rows[0]
+            self.assertEqual(Path(row.output).name,f'vacation_recipe_{number}.jpg')
+            self.assertFalse(row.problems,row.problems)
+            approved=core.approve_rows(loaded,[self.jpg],rows,None)
+            result=core.execute(loaded,[self.jpg],approved_plan=approved)[0];self.assertTrue(result['ok'],result)
             out=Path(result['output']);self.assertEqual(out.name,f'vacation_recipe_{number}.jpg');self.assertEqual(out.read_bytes(),self.jpg.read_bytes())
         self.assertEqual(occupied.read_bytes(),b'occupied')
         for bad in ('{filename.ext}','{filename!r}','{filename:20}','{unknown}','../{filename}'):
@@ -172,25 +270,71 @@ class GuiAcceptanceTests(unittest.TestCase):
             core.pattern(value)
             self.assertEqual(core.format_output_pattern(value,'vacation'),core.format_output_pattern(core.display_output_pattern(value),'vacation'))
 
-    def test_admission_rejects_same_inode_but_accepts_identical_independent_copy(self):
-        hardlink = self.root / 'hardlink.jpg'
-        os.link(self.jpg, hardlink)
+    def test_admission_rejects_duplicate_paths_but_accepts_independent_copy(self):
         independent = self.root / 'independent.jpg'
         independent.write_bytes(self.jpg.read_bytes())
-        symlink = self.root / 'symlink.jpg'
-        symlink.symlink_to(independent)
         w = self.window()
+
         with patch.object(QMessageBox, 'warning') as warning:
-            w.add_files([str(self.jpg), str(self.jpg), str(hardlink),
-                         str(independent), str(symlink)])
+            w.add_files([
+                str(self.jpg),
+                str(self.jpg),
+                str(independent),
+            ])
             wait(self.app, lambda: w.add_worker is None)
+
         self.assertEqual(w.files, [str(self.jpg), str(independent)])
         self.assertEqual(w.inputs.topLevelItemCount(), 2)
         self.assertFalse(w.run_button.isEnabled())
-        self.assertTrue(all(w.inputs.topLevelItem(i).text(1) == 'Waiting for recipe'
-                            for i in range(2)))
+        self.assertTrue(all(
+            w.inputs.topLevelItem(i).text(1) == 'Select recipe'
+            for i in range(2)
+        ))
         warning.assert_called_once()
-        self.assertEqual(warning.call_args.args[2].count('Already in the list'), 3)
+        self.assertIn('Already in the list', warning.call_args.args[2])
+        self.assertEqual(independent.read_bytes(), self.before[0][0])
+        self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
+
+    def test_admission_rejects_hardlinked_sources_and_symbolic_aliases(self):
+        hardlink = self.root / 'hardlink.jpg'
+        os.link(self.jpg, hardlink)
+
+        independent = self.root / 'independent.jpg'
+        independent.write_bytes(self.jpg.read_bytes())
+
+        symlink = self.root / 'symlink.jpg'
+        symlink.symlink_to(independent)
+
+        w = self.window()
+
+        with patch.object(QMessageBox, 'warning') as warning:
+            w.add_files([
+                str(self.jpg),
+                str(hardlink),
+                str(independent),
+                str(symlink),
+            ])
+            wait(self.app, lambda: w.add_worker is None)
+
+        self.assertEqual(w.files, [str(independent)])
+        self.assertEqual(w.inputs.topLevelItemCount(), 1)
+        self.assertFalse(w.run_button.isEnabled())
+        self.assertEqual(w.inputs.topLevelItem(0).text(1), 'Select recipe')
+
+        warning.assert_called_once()
+        message = warning.call_args.args[2]
+        self.assertEqual(
+            message.count('Source must be an independent regular file'),
+            2,
+        )
+        self.assertIn(
+            'Choose an existing local image file, not a directory or symlink',
+            message,
+        )
+
+        self.assertEqual(self.jpg.stat().st_ino, hardlink.stat().st_ino)
+        self.assertEqual(self.jpg.stat().st_nlink, 2)
+        self.assertEqual(hardlink.read_bytes(), self.before[0][0])
         self.assertEqual(independent.read_bytes(), self.before[0][0])
         self.assertTrue(symlink.is_symlink())
         self.assertFalse(list(self.root.rglob('.kimng-stage.*')))
@@ -199,7 +343,7 @@ class GuiAcceptanceTests(unittest.TestCase):
         w=editor.RecipeWidget();self.windows.append(w);w.new();w.show();self.app.processEvents()
         field=w.parameter_widgets['pattern']
         self.assertEqual(field.text(),'{filename}_recipe')
-        self.assertEqual(w.form.labelForField(field).text(),'Output filename pattern')
+        self.assertEqual(w.form.labelForField(w.field_row_widgets['pattern']).text(),'Output filename pattern')
         self.assertEqual(w.filename_example.text(),'Example output: vacation_recipe.jpg')
         w.example_selector.addItem(str(self.jpg),str(self.jpg));w.example_selector.setCurrentIndex(w.example_selector.count()-1)
         field.setText('{filename}_small');self.assertEqual(w.filename_example.text(),'Example output: vacation_small.jpg')

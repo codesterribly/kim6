@@ -1,6 +1,7 @@
 """Opt-in, privacy-preserving runtime performance tracing."""
 
 import atexit
+import bisect
 import collections
 import contextvars
 import json
@@ -26,6 +27,10 @@ ENABLED = execution_tracing_enabled()
 # Bound detailed events independently of complete aggregate counts.
 MAX_EVENTS = 2048
 MAX_EVENTS_PER_GROUP = 64
+
+# Aggregate timing is independent of sampled timeline events.
+# Bound disjoint merged intervals per accounting collection.
+MAX_ACCOUNTING_INTERVALS = 32768
 MAX_REPORTS = 50
 _REPORT_FILES = frozenset({
     "report.json", "report.txt", "timeline.json",
@@ -36,6 +41,7 @@ _APPLICATIONS = frozenset({
     'kim_action_dialog',
     'kim_album_dialog',
     'kim_annotations',
+    'kim_cli',
     'kim_collage_dialog',
     'kim_collection_ui',
     'kim_composition',
@@ -185,10 +191,54 @@ _span_totals = {}
 _counters = {}
 _milestones = set()
 _milestone_times = {}
-_process_spans = []
-_dialog_spans = []
-_work_spans = []
-_phase_spans = collections.defaultdict(list)
+class _IntervalUnion:
+    """Bounded union of completed intervals.
+
+    Callers serialize updates using the existing trace lock.
+    Intervals may complete out of chronological order.
+    """
+
+    def __init__(self):
+        self.intervals = []
+        self.dropped = 0
+
+    def append(self, interval):
+        start, end = interval
+        if end <= start:
+            return
+
+        intervals = self.intervals
+        index = bisect.bisect_left(intervals, (start,))
+
+        if index and intervals[index - 1][1] >= start:
+            index -= 1
+
+        stop = index
+        while stop < len(intervals):
+            old_start, old_end = intervals[stop]
+            if old_start > end:
+                break
+            start = min(start, old_start)
+            end = max(end, old_end)
+            stop += 1
+
+        if stop == index and len(intervals) >= MAX_ACCOUNTING_INTERVALS:
+            self.dropped += 1
+            return
+
+        intervals[index:stop] = [(start, end)]
+
+    def __iter__(self):
+        return iter(self.intervals)
+
+    def __len__(self):
+        return len(self.intervals)
+
+
+_process_spans = _IntervalUnion()
+_dialog_spans = _IntervalUnion()
+_work_spans = _IntervalUnion()
+_phase_spans = collections.defaultdict(_IntervalUnion)
 _phase_totals = {}
 
 _IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,63}\Z')
@@ -508,9 +558,7 @@ def _record_phase(phase, started, ended):
     duration = max(0, ended - started)
     count, total, maximum = _phase_totals.get(phase, (0, 0, 0))
     _phase_totals[phase] = (count + 1, total + duration, max(maximum, duration))
-    spans = _phase_spans[phase]
-    if len(spans) < MAX_EVENTS:
-        spans.append((started, ended))
+    _phase_spans[phase].append((started, ended))
 
 
 class phase_scope:
@@ -543,12 +591,13 @@ def record_dialog_interval(started, ended=None):
     if ended < started:
         ended = started
     with _lock:
-        if len(_dialog_spans) < MAX_EVENTS:
-            _dialog_spans.append((started, ended))
+        _dialog_spans.append((started, ended))
     _finish_span("gui.dialog_lifetime", started, "completed", ended=ended)
 
 
 def _merge_intervals(intervals):
+    if isinstance(intervals, _IntervalUnion):
+        return list(intervals.intervals)
     if not intervals:
         return []
     ordered = sorted(intervals)
@@ -635,7 +684,6 @@ def _finish_span(name, started, outcome, ended=None, *, detail=True):
             name not in _POINT_MILESTONES
             and not name.startswith("gui.")
             and not name.startswith("startup.")
-            and len(_work_spans) < MAX_EVENTS
         ):
             _work_spans.append((started, ended))
 
@@ -711,10 +759,8 @@ def end_process(token, outcome="completed"):
             total + duration,
             max(maximum, duration),
         )
-        if len(_process_spans) < MAX_EVENTS:
-            _process_spans.append((started, ended))
-        if len(_work_spans) < MAX_EVENTS:
-            _work_spans.append((started, ended))
+        _process_spans.append((started, ended))
+        _work_spans.append((started, ended))
         if phase != "unclassified":
             _record_phase(phase, started, ended)
 
@@ -1033,6 +1079,23 @@ def snapshot():
             for (stage, tool), count in sorted(_launches.items())
         ]
 
+        accounting_drops = {
+            "subprocess": _process_spans.dropped,
+            "dialog": _dialog_spans.dropped,
+            "work": _work_spans.dropped,
+            "phases": {
+                phase: intervals.dropped
+                for phase, intervals in sorted(_phase_spans.items())
+                if intervals.dropped
+            },
+        }
+        accounting_complete = not (
+            accounting_drops["subprocess"]
+            or accounting_drops["dialog"]
+            or accounting_drops["work"]
+            or accounting_drops["phases"]
+        )
+
         process_wall_ns = _merged_duration_ns(_process_spans)
         dialog_merged = _merge_intervals(_dialog_spans)
         work_merged = _merge_intervals(_work_spans)
@@ -1040,6 +1103,9 @@ def snapshot():
         dialog_work_ns = _intersect_duration_ns(dialog_merged, work_merged)
         dialog_idle_ns = max(0, dialog_wall_ns - dialog_work_ns)
         dialog_activity = {
+            "interval_accounting_complete": not (
+                accounting_drops["dialog"] or accounting_drops["work"]
+            ),
             "dialog_lifetime_seconds": dialog_wall_ns / 1e9,
             "active_work_during_dialogs_seconds": dialog_work_ns / 1e9,
             "idle_wait_seconds": dialog_idle_ns / 1e9,
@@ -1057,6 +1123,11 @@ def snapshot():
             review_prep_ns = _intersect_duration_ns(window, review_phase_merged)
             pre_dialog_ns = _intersect_duration_ns(window, dialog_merged)
             review_timing = {
+                "interval_accounting_complete": not (
+                    accounting_drops["dialog"]
+                    or accounting_drops["work"]
+                    or accounting_drops["phases"].get("review_readiness")
+                ),
                 "activation_to_first_actionable_seconds": elapsed_to_actionable_ns / 1e9,
                 "active_work_before_actionable_seconds": active_pre_ns / 1e9,
                 "review_preparation_work_seconds": review_prep_ns / 1e9,
@@ -1077,7 +1148,13 @@ def snapshot():
                 "wall_seconds": wall_ns / 1e9,
                 "cumulative_seconds": total_ns / 1e9,
                 "maximum_seconds": max_ns / 1e9,
-                "overlapped": total_ns > wall_ns + 1_000_000,
+                "interval_accounting_complete": not (
+                    accounting_drops["phases"].get(phase)
+                ),
+                "overlapped": (
+                    None if accounting_drops["phases"].get(phase)
+                    else total_ns > wall_ns + 1_000_000
+                ),
             })
 
         # Open intervals are deliberately excluded: a stage
@@ -1126,7 +1203,15 @@ def snapshot():
         "subprocess_launches_by_stage": launches,
         "subprocess_wall_seconds": process_wall_ns / 1e9,
         "subprocess_cumulative_seconds": cumulative_seconds,
-        "subprocess_overlapped": cumulative_seconds > (process_wall_ns / 1e9) + 0.001,
+        "subprocess_overlapped": (
+            None if accounting_drops["subprocess"]
+            else cumulative_seconds > (process_wall_ns / 1e9) + 0.001
+        ),
+        "interval_accounting": {
+            "complete": accounting_complete,
+            "capacity_per_collection": MAX_ACCOUNTING_INTERVALS,
+            "dropped_intervals": accounting_drops,
+        },
         "dialog_activity": dialog_activity,
         "review_timing": review_timing,
         "phases": phases,
@@ -1194,6 +1279,20 @@ def summary(document):
         f"{document['subprocess_cumulative_seconds']:.3f} s"
         + (" [overlapped]" if document.get("subprocess_overlapped") else ""),
     ]
+
+    accounting = document.get("interval_accounting")
+    if accounting is not None and not accounting["complete"]:
+        lines.insert(
+            2,
+            "WARNING: Interval accounting incomplete. Affected merged "
+            "durations and intersections are lower bounds; derived idle "
+            "or uninstrumented durations may be inaccurate. Counts and "
+            "cumulative durations remain complete.",
+        )
+        lines.append(
+            "Dropped accounting intervals: "
+            + json.dumps(accounting["dropped_intervals"], sort_keys=True)
+        )
 
     dialog = document.get("dialog_activity") or {}
     if dialog.get("dialog_lifetime_seconds", 0.0) > 0:

@@ -4341,6 +4341,34 @@ The latter measurement covers inspection and classification rather
 than complete report planning and is not a direct throughput
 comparison with the original qualification.
 
+In the subsequent 10,152-image inventory classification, all
+observed inspection errors were reproduced and classified with zero
+source identity or timestamp changes:
+
+- **Metadata Browser (1 error):** A genuine zero-byte empty file
+  (`Error: File is empty`, ExifTool
+  exit 1). Metadata Browser surfaced the remaining 36 files' `rc=0`
+  ExifTool warnings as non-fatal `record.warnings`.
+- **GPS Viewer (37 errors, 0 summarize errors):** 1 genuine zero-byte
+  empty file, 9 structural
+  IFD/MakerNotes warning files (`ExifIFD parsing aborted` [1],
+  `InteropIFD pointer ...; Bad IFD1 directory` [1],
+  `Bad IFD1 directory` [1, the only rejected file containing GPS
+  coordinates],
+  `Possibly incorrect maker notes offsets; Possibly corrupted
+  MoreInfo data` [1], multi-warning Canon MakerNotes +
+  `MicrosoftPhoto` URI [1], and `Adjusted MakerNotes base by N` [4]),
+  and 27 non-GPS backend/auxiliary warning files with `rc=0`, empty
+  `stderr`, and no GPS coordinates (`Fixed incorrect URI for
+  xmlns:MicrosoftPhoto` [8 + 1 `[x2]`], `Invalid EXIF text encoding
+  for UserComment` [7], `Non-standard header for APP1 XMP segment`
+  [7], and `IPTCDigest is not current. XMP may be out of sync` [4]).
+
+No KIMng inspection implementation defect was found. Both workflows
+preserve their intentional contracts: Metadata Browser attaches
+`rc=0` warnings to `record.warnings`, while GPS Viewer remains
+fail-closed on unrecognized warnings.
+
 
 Collection metadata inspection retains protected source access,
 identity verification and sidecar association. Completion-order
@@ -4483,6 +4511,28 @@ use their existing planning and review infrastructure for destination
 revalidation. Cancellation and destination changes must not silently
 restore an invalid Apply state.
 
+Automated REVIEW-01 publication safety qualification
+(`tests/test_specialized_review_safety.py`, alongside the existing
+video and story regression suites) covers Video Frames, Video
+Conversion and Story publication (folder and ZIP) for:
+
+- Source modification and source replacement (inode change) after
+  review, caught by `verify_entry` / `check_source` (video) and
+  `validate_prepared` / per-image identity checks (Story).
+- Destination disappearance and non-writable permission failures,
+  caught fail-closed before creating staging or target entries.
+- Late output collisions introduced after review, refused without
+  overwriting or silently renaming via `publish_completed_file` and
+  `rename_no_replace`.
+- Cancellation before and during execution, failure after partial
+  staging, and private staging cleanup (`private_stage_workspace` and
+  `_cleanup_publication_stage`).
+- `Back`, `Cancel`, and `Apply` contracts in `frame_review`,
+  `video_review`, and `StoryReviewDialog`.
+
+Native visual/interactive Video Conversion acceptance remains tracked
+separately in the backlog.
+
 ### GPS report capacity and observation ownership
 
 Read-only GPS reporting has a separate admission ceiling of 25,000
@@ -4536,6 +4586,45 @@ requirements remain unchanged.
 
 Native SVGZ acceptance: December 31, 2026.
 
+### Shared full-stat inspection identity
+
+Read-only ten-field source identity snapshots `(st_dev, st_ino,
+st_mode, st_nlink, st_uid, st_gid, st_size, st_atime_ns, st_mtime_ns,
+st_ctime_ns)` are owned by `kim_process.full_stat_identity`.
+`kim_metadata_reader` (`_source_identity` alias) and `kim_xcf_source`
+(`identity` alias) reuse this shared helper directly rather than
+maintaining duplicate implementations. Reviewed plan serialization
+retains `kim_process.stat_identity` (eight-field list).
+
+### Dolphin/KIO pre-dispatch and Wayland startup boundary (KDE-001)
+
+Native measurements on KDE Plasma `6.7.5`, Dolphin `26.08.1`,
+`kbuildsycoca6 6.29.0`, Wayland (`wayland-0`), Python `3.14.8`,
+and PySide6 `6.11.2` (`ARG_MAX = 2,097,152` bytes):
+
+- Installed KIMng service menus (`~/.local/share/kio/servicemenus/`):
+  12 `.desktop` files, 97 `Exec=` actions, 24,538 bytes total
+  (`0.287 ms` disk parse). All 12 invoke `python3` directly,
+  bypassing `kim_all` Bash dispatch.
+- Direct `python3` spawn to Python entry (`Exec=` path):
+  `16.069 ms` (1 file), `17.110 ms` (100), `18.905 ms` (1,000),
+  `42.992 ms` (10,000 files; 640,000 bytes, `30.52%` of `ARG_MAX`).
+- Thin Bash dispatcher (`kim_all` CLI path):
+  `0.014–0.018 ms` internal Bash dispatch time; total spawn to
+  Python entry `18.056 ms` (1 file) to `67.263 ms` (10,000 files;
+  ~24.3 ms extra kernel `execve` `argv` copy cost).
+- Client-side native Wayland Qt probe: `PySide6` import `84.274 ms`,
+  `QApplication` init `60.390 ms`, `w.show()` to `QEvent::Show`
+  `1.916 ms`, and to `QEvent::Paint` `4.058 ms`. These Qt events
+  measure client delivery only, not KWin compositor frame presentation.
+
+The measured KIMng-owned launch components showed no significant
+dispatch bottleneck. These independent probes did not directly
+measure Dolphin context-menu construction, KIO argument expansion,
+or compositor presentation. They do not establish the cause of any
+remaining pre-dispatch latency. No KIMng dispatch modification was
+justified by the measurements.
+
 ### Large-inventory viewport scheduling and qualification
 
 Metadata Browser schedules thumbnail decoding for visible inventory rows
@@ -4571,3 +4660,26 @@ Twenty-seven trace regression tests and seven subtests passed.
 
 These measurements cover application memory and Qt event-loop
 responsiveness, not aggregate subprocess memory or compositor presentation.
+
+### Metadata removal verification and inspection reuse
+
+Metadata removal verification explicitly requests flattened ExifTool
+fields. Structured extraction can suppress individually requested
+members of IPTC Extension location records, producing a false-negative
+removal result. The shared embedded metadata reader therefore retains
+structured extraction by default and supports explicit flattened
+extraction for removal verification. Flattened requests do not use the
+structured persistent-reader path. Protected stdin inspection, source
+identity checks, duplicate-field handling and diagnostic rejection
+remain in force.
+
+Recipe parallel inspection workers reuse compatible admission header
+observations through their private inspection caches. Existing identity
+validation and detached cache results remain authoritative. This avoids
+repeating compatible header inspection without sharing mutable worker
+cache state or copying the entire inventory into each worker.
+
+Execution tracing maintains interval-union accounting independently of
+the bounded detailed event list. Reports disclose interval-accounting
+capacity exhaustion and incomplete timing calculations rather than
+presenting truncated interval totals as complete measurements.

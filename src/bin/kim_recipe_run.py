@@ -626,6 +626,7 @@ class PreflightWorker(QThread):
             started=started,
             completed=completed,
             omit_overlay_metadata=self.omit_overlay_metadata,
+            checked_inputs=self.checked_inputs,
         ):
             yield index + 1, result
 

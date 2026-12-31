@@ -1259,6 +1259,7 @@ def video_review(
     table = QTableWidget(len(entries), len(columns))
 
     table.setHorizontalHeaderLabels(list(columns))
+    table.setAccessibleName(tr("Reviewed video outputs"))
 
     table.setSelectionBehavior(
         QAbstractItemView.SelectRows

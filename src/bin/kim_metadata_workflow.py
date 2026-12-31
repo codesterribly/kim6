@@ -35,7 +35,9 @@ _BMFF_FORMATS = {'HEIC', 'HEIF', 'AVIF'}
 def _assert_removed(output, queries):
     from kim_metadata_reader import embedded_fields
 
-    if embedded_fields(output, queries):
+    # ExifTool's structured mode suppresses explicitly requested
+    # flattened XMP members, including IPTC Extension GPS coordinates.
+    if embedded_fields(output, queries, structured=False):
         raise ValueError('Could not verify the reviewed metadata removal.')
 
 

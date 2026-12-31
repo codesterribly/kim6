@@ -1526,6 +1526,7 @@ def ordered_review_inspections(
     started=lambda *_: None,
     completed=lambda *_: None,
     omit_overlay_metadata=False,
+    checked_inputs=None,
 ):
     """Bound outstanding inspections and preserve selection order."""
     import threading
@@ -1568,6 +1569,16 @@ def ordered_review_inspections(
     def inspect_task(index, source):
         if not hasattr(local, 'headers'):
             local.headers = {}
+
+        # Seed the private worker cache with this source's admission
+        # observation. inspect() validates identity and detaches hits.
+        key = os.path.abspath(source)
+        if (
+            checked_inputs is not None
+            and key not in local.headers
+            and key in checked_inputs
+        ):
+            local.headers[key] = checked_inputs[key]
 
         with (
             checked_input_headers(local.headers),

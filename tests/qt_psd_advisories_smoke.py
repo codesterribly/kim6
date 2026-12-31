@@ -45,6 +45,20 @@ def pump(predicate):
     raise AssertionError('Qt did not settle')
 
 
+def creation_updates_settled(dialog):
+    """Wait for inspection and the coalesced readiness presentation."""
+    ordered = dialog.ordered
+    timer = getattr(dialog, "_creation_update_timer", None)
+
+    return (
+        not ordered._initial_admission
+        and ordered.admission_worker is None
+        and ordered.worker is None
+        and not ordered.counts()[2]
+        and (timer is None or not timer.isActive())
+    )
+
+
 def close(dialog):
     dialog.reject()
     pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None)))
@@ -307,7 +321,7 @@ def approve_review(dialog):
 
     assert not errors, errors
     assert applied == [True]
-    assert dialog.result() == QDialog.Accepted
+
 
 
 def ordered_dialogs(root, jpg, png, first, second):
@@ -323,14 +337,27 @@ def ordered_dialogs(root, jpg, png, first, second):
         with patch.dict(os.environ, KIM_SOURCE_ADVISORY_DIR=str(cache)):
             cancelled = factory()
             cancelled.show()
-            assert cancelled.source_notice.isHidden()
-            cancelled.ordered.add_paths([str(first)])
-            pump(lambda: not cancelled.ordered._initial_admission and cancelled.ordered.admission_worker is None)
-            assert not cancelled.source_notice.isHidden()
-            close(cancelled)
+            try:
+                pump(lambda: (
+                    not cancelled.ordered._initial_admission
+                    and cancelled.ordered.admission_worker is None
+                    and cancelled.ordered.worker is None
+                    and not cancelled.ordered.counts()[2]
+                ))
+                assert cancelled.source_notice.isHidden()
+                cancelled.ordered.add_paths([str(first)])
+                pump(lambda: (
+                    not cancelled.ordered._initial_admission
+                    and cancelled.ordered.admission_worker is None
+                    and cancelled.ordered.worker is None
+                    and not cancelled.ordered.counts()[2]
+                ))
+                assert not cancelled.source_notice.isHidden()
+            finally:
+                close(cancelled)
             assert not (cache / advisory.ACKNOWLEDGMENTS).exists()
             dialog = factory(); dialog.show()
-            pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])))
+            pump(lambda: creation_updates_settled(dialog))
             errors = []
             def pick():
                 try:
@@ -355,17 +382,13 @@ def ordered_dialogs(root, jpg, png, first, second):
             dialog.ordered.remove_button.click()
             assert second.name in dialog.source_notice.toolTip()
             assert first.name not in dialog.source_notice.toolTip()
-            pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])))
+            pump(lambda: creation_updates_settled(dialog))
             assert dialog.create.isEnabled(), getattr(dialog, 'status', dialog.summary if hasattr(dialog, 'summary') else None).text()
             dialog.layout().activate()
             assert dialog.source_notice.y() < dialog.create.parentWidget().y()
-            # Gallery and Contact Sheet use the committed
-            # 1120-pixel-wide splitter layout. Other dialogs
-            # retain their original compact width limit.
-            width_limit = (
-                1120 if name in ("Gallery", "Contact Sheet")
-                else 1000
-            )
+            # All five ordered creation dialogs use the
+            # established 1120-pixel-wide splitter layout.
+            width_limit = 1120
             assert dialog.width() <= width_limit, (
                 name, dialog.size()
             )
@@ -374,9 +397,11 @@ def ordered_dialogs(root, jpg, png, first, second):
             )
             assert dialog.ordered.images.height() > 0
             approved = dialog.ordered.ordered_paths()
+            print("Testing reviewed approval:", name, flush=True)
             approve_review(dialog)
             pump(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and dialog.ordered.thumbnail_worker is None
                  and not dialog.isVisible())))
+            assert dialog.result() == QDialog.Accepted
             records = json.loads((cache / advisory.ACKNOWLEDGMENTS).read_text())
             assert records == advisory.source_advisories([second])
             plan = dialog.approved_composition
@@ -393,10 +418,13 @@ def ordered_dialogs(root, jpg, png, first, second):
     with patch.dict(os.environ, KIM_SOURCE_ADVISORY_DIR=str(cache)):
         d = ui.SlideshowDialog(3, '1920x1080', 25, 'black', '', [str(jpg)])
         d.show()
-        d.ordered.add_paths([str(first)])
-        pump(lambda: not d.ordered._initial_admission and d.ordered.admission_worker is None)
-        assert first.name in d.source_notice.toolTip()
-        close(d)
+        try:
+            pump(lambda: creation_updates_settled(d))
+            d.ordered.add_paths([str(first)])
+            pump(lambda: creation_updates_settled(d))
+            assert first.name in d.source_notice.toolTip()
+        finally:
+            close(d)
         assert not (cache / advisory.ACKNOWLEDGMENTS).exists()
     print('PASS: Slideshow shared notice and cancellation; existing eligibility preserved')
 
@@ -427,6 +455,10 @@ def fixed_dialogs(root, jpg, first, app):
                     )
 
                     if dialog is None:
+                        QTimer.singleShot(20, click)
+                        return
+
+                    if not creation_updates_settled(dialog):
                         QTimer.singleShot(20, click)
                         return
 

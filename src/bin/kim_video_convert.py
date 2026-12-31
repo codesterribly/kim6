@@ -885,8 +885,6 @@ CONVERSION_COLUMNS = (
     "Original size",
     "Output size",
     "Codec",
-    "Pixel format",
-    "Quality",
     "Audio streams",
     "Output filename",
     "Destination",
@@ -894,7 +892,7 @@ CONVERSION_COLUMNS = (
 )
 
 CONVERSION_WIDTHS = (
-    215, 110, 110, 110, 130, 80, 125, 250, 210, 85,
+    215, 110, 110, 110, 125, 250, 210, 85,
 )
 
 
@@ -922,11 +920,6 @@ def conversion_review_values(entry, config):
             else "AV1 (SVT)"
             if settings.get("encoder") == "libsvtav1"
             else CODEC_NAMES.get(settings.get("codec"), "")
-        ),
-        settings.get("pixel_format", ""),
-        (
-            f"CRF {settings['crf']}"
-            if settings else ""
         ),
         (
             f"{len(info['audio'])} copied"

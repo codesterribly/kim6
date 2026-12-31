@@ -1607,6 +1607,15 @@ def stat_identity(info):
             info.st_mode, info.st_uid, info.st_gid]
 
 
+def full_stat_identity(info):
+    """Ten-field read-only inspection identity including nlink and atime."""
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+        info.st_uid, info.st_gid, info.st_size,
+        info.st_atime_ns, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
 def identity(path):
     info=os.lstat(path)
     if stat.S_ISLNK(info.st_mode): reason = 'is a symbolic link'

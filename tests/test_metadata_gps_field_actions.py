@@ -259,11 +259,21 @@ class EditorGPSFieldActionTests(unittest.TestCase):
         card_layout = widgets['card'].layout()
         heading = card_layout.itemAt(0).layout()
         self.assertIs(widgets['details'], heading.itemAt(1).widget())
-        self.assertIs(widgets['gps_actions'], heading.itemAt(2).layout())
+        pin = heading.itemAt(2).widget()
+        self.assertIsInstance(pin, QToolButton)
+        self.assertEqual(
+            'Unpin from Browser and Editor', pin.toolTip()
+        )
+        self.assertIs(widgets['gps_actions'], heading.itemAt(3).layout())
         self.assertIs(widgets['value'], card_layout.itemAt(1).widget())
+        editor.show()
+        self.app.processEvents()
+        value = widgets['value']
+        self.assertTrue(value.isVisible())
+        self.assertGreater(value.height(), 0)
         self.assertLessEqual(
-            widgets['value'].maximumHeight(),
-            widgets['value'].fontMetrics().lineSpacing() * 2 + 8,
+            value.height(),
+            value.fontMetrics().lineSpacing() * 2 + 8,
         )
         self.assertEqual(0, widgets['gps_actions'].count())
         self.assertEqual('', editor.view_gps_button.text())

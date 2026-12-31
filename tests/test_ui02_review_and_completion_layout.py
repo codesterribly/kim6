@@ -27,21 +27,36 @@ def _ensure_app():
 
 
 def _content_gaps(dialog, *, exclude_bottom_spacer_before_buttons=False):
-    """Measure vertical gaps between visible widget bands inside a dialog."""
+    """Measure visible top-level sections, excluding internal padding."""
+    layout = dialog.layout()
     bands = []
-    widgets = []
-    for cls in (QLabel, QPlainTextEdit, QPushButton):
-        for widget in dialog.findChildren(cls):
-            if widget.isVisible():
-                pos = widget.mapTo(dialog, widget.rect().topLeft())
-                widgets.append((pos.y(), pos.y() + widget.height()))
-    widgets.sort()
-    for top, bottom in widgets:
-        if bands and top <= bands[-1][1] + 2:
-            bands[-1] = (bands[-1][0], max(bands[-1][1], bottom))
-        else:
-            bands.append((top, bottom))
-    gaps = [bands[i + 1][0] - bands[i][1] for i in range(len(bands) - 1)]
+
+    def contains_visible_widget(item):
+        widget = item.widget()
+        if widget is not None:
+            return widget.isVisible()
+        nested = item.layout()
+        if nested is not None:
+            return any(
+                contains_visible_widget(nested.itemAt(index))
+                for index in range(nested.count())
+            )
+        return False
+
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if not contains_visible_widget(item):
+            continue
+        rect = item.geometry()
+        if rect.height() > 0:
+            bands.append((rect.y(), rect.y() + rect.height()))
+
+    bands.sort()
+    gaps = [
+        bands[index + 1][0] - bands[index][1]
+        for index in range(len(bands) - 1)
+    ]
+
     if exclude_bottom_spacer_before_buttons and gaps:
         return gaps[:-1]
     return gaps
@@ -175,6 +190,14 @@ class UI02CompletionDialogLayoutTests(unittest.TestCase):
             dialog.details_button.setChecked(False)
             self.app.processEvents()
             self.assertFalse(dialog.details.isVisible())
+            # Native window geometry may settle asynchronously.
+            from PySide6.QtTest import QTest
+
+            for _ in range(50):
+                if abs(dialog.height() - collapsed_h) <= 12:
+                    break
+                QTest.qWait(20)
+
             self.assertLessEqual(abs(dialog.height() - collapsed_h), 12)
         finally:
             dialog.close()

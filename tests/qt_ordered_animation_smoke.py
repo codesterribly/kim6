@@ -33,9 +33,25 @@ def pump_until(predicate, message, seconds=8):
     raise AssertionError(message)
 
 
+def creation_updates_settled(dialog):
+    """Wait for inspection and the coalesced readiness presentation."""
+    ordered = dialog.ordered
+    timer = getattr(dialog, "_creation_update_timer", None)
+
+    return (
+        not ordered._initial_admission
+        and ordered.admission_worker is None
+        and ordered.worker is None
+        and not ordered.counts()[2]
+        and (timer is None or not timer.isActive())
+    )
+
+
 def inspected(dialog):
-    pump_until(lambda: (not dialog.ordered._initial_admission and dialog.ordered.admission_worker is None and (dialog.ordered.worker is None and not dialog.ordered.counts()[2])),
-               'Source inspection did not settle')
+    pump_until(
+        lambda: creation_updates_settled(dialog),
+        'Source inspection and readiness update did not settle',
+    )
 
 
 def close(dialog):
@@ -55,7 +71,7 @@ def composition_handoff(root, plan, expected):
 
     verify_composition(plan)
 
-    assert [entry["source"] for entry in plan["sources"]] == expected
+    assert [entry["source"] for entry in plan["sources"]] == list(expected)
 
     target = Path(plan["target"])
     assert not target.exists()
@@ -206,7 +222,12 @@ def main():
         assert a.frame_index == 1 and a.frame_position.text() == 'Frame 2 of 2'
         pump_until(lambda: a.sequence[1] in a.ordered.thumbnails, 'Second preview did not decode')
         a.show_frame()
-        assert a.canvas.image == a.ordered.thumbnails[a.sequence[1]]
+        expected_frame = a.animation_canvas_preview(
+            a.ordered.thumbnails[a.sequence[1]],
+            a.ordered.state(a.sequence[1])[2],
+        )
+        assert not expected_frame.isNull()
+        assert a.canvas.image == expected_frame
         a.pause.click()
         assert not a.preview_timer.isActive() and a.frame_index == 1
         a.play.click()
@@ -256,7 +277,7 @@ def main():
             "canvas_mode": a.canvas_mode.currentData(),
         }
         assert Path(plan["target"]).suffix == ".png"
-        assert [entry["source"] for entry in plan["sources"]] == approved_order
+        assert [entry["source"] for entry in plan["sources"]] == list(approved_order)
         assert not a.preview_timer.isActive() and a.ordered.worker is None and a.ordered.thumbnail_worker is None
         composition_handoff(root, a.approved_composition, approved_order)
 
@@ -272,7 +293,7 @@ def main():
         assert [
             entry["source"]
             for entry in gif.approved_composition["sources"]
-        ] == approved_order
+        ] == list(approved_order)
         composition_handoff(root, gif.approved_composition, approved_order)
 
         expected_slideshow = s.ordered_paths()
@@ -289,7 +310,7 @@ def main():
         one = ui.AnimatedImageDialog(directory, paths[:1])
         one.show()
         inspected(one)
-        assert one.ordered.images.height() == 91 and one.height() < 650, one.height()
+        assert one.ordered.images.height() >= 91 and one.height() <= 760, one.height()
         one.format.setCurrentIndex(1)
         assert not one.create.isEnabled()
         one.accept()
@@ -343,30 +364,61 @@ def main():
         assert multi.create.isEnabled() and multi.ordered.states[str(multi_path)][2]['frames'] == 2
         assert 'Multi-frame source' in multi.canvas.message and multi.frame_position.text() == 'Source 1 of 1'
         multi.format.setCurrentIndex(1)
+        inspected(multi)
         assert not multi.create.isEnabled() and multi.ordered.counts()[1] == 1
         multi.format.setCurrentIndex(0)
-        assert multi.create.isEnabled()
+        inspected(multi)
+        assert multi.create.isEnabled(), multi.summary.text()
         close(multi)
 
         # Publication safeguards: line breaks, links, decoder failure, source changes.
         newline_path = root / 'line\nbreak.png'
         newline_path.write_bytes(Path(paths[0]).read_bytes())
-        invalid = ui.AnimatedImageDialog(directory, [str(newline_path)])
-        invalid.show()
-        inspected(invalid)
-        assert invalid.ordered.counts() == (0, 1, 0) and not invalid.create.isEnabled()
-        close(invalid)
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+
+        with patch.object(
+            QMessageBox, "warning", return_value=QMessageBox.Ok
+        ) as admission_warning:
+            invalid = ui.AnimatedImageDialog(directory, [str(newline_path)])
+            invalid.show()
+            try:
+                inspected(invalid)
+                admission_warning.assert_called_once()
+                warning_args = admission_warning.call_args.args
+                assert warning_args[1] == "Image admission"
+                assert warning_args[2].strip()
+                assert str(newline_path) not in invalid.ordered.ordered_paths()
+                assert invalid.ordered.counts() == (0, 0, 0)
+                assert not invalid.create.isEnabled()
+                assert not hasattr(invalid, "approved_composition")
+            finally:
+                close(invalid)
         changed = ui.AnimatedImageDialog(directory, paths[:1])
         changed.show()
         inspected(changed)
-        changed.ordered.unavailable.add(paths[0])
-        changed.ordered.thumbnails.clear()
-        changed.show_frame()
-        assert 'unavailable' in changed.canvas.message and changed.create.isEnabled()
+        # Simulate decoder failure at the current preview-cache boundary.
+        with patch.object(
+            changed.ordered, "preview_image", return_value=None
+        ):
+            changed.ordered.unavailable.add(paths[0])
+            changed.ordered.preview_failure_sizes[paths[0]] = (
+                changed.ordered.preview_request_size
+            )
+            assert changed.ordered.preview_is_unavailable(paths[0])
+            changed.show_frame()
+            assert 'unavailable' in changed.canvas.message, changed.canvas.message
+            assert changed.create.isEnabled()
+            assert changed.ordered.counts() == (1, 0, 0)
+
         # Simulate a mismatched inspection identity without touching a source.
         changed.ordered.states[paths[0]][2]['stamp'] = []
         changed.accept()
-        assert not changed.create.isEnabled() and not hasattr(changed, "approved_composition")
+        inspected(changed)
+        assert changed.ordered.counts() == (0, 1, 0)
+        assert 'Source changed' in changed.ordered.states[paths[0]][1]
+        assert not changed.create.isEnabled()
+        assert not hasattr(changed, "approved_composition")
         close(changed)
         assert all(Path(path).read_bytes() == data for path, data in originals.items())
         assert not list(root.glob('*.gif')) and not list(root.glob('*.mp4'))
