@@ -57,14 +57,14 @@ def automatic_watermark_metadata_fallback(enabled=False):
 
 
 FORMATS = {'jpeg': 'jpg', 'png': 'png', 'webp': 'webp', 'avif': 'avif',
-           'bmp': 'bmp', 'gif': 'gif', 'heic': 'heic', 'heif': 'heif',
+           'bmp': 'bmp', 'dds': 'dds', 'gif': 'gif', 'heic': 'heic', 'heif': 'heif',
            'jp2': 'jp2', 'jxl': 'jxl', 'pdf': 'pdf', 'tiff': 'tiff'}
 CODERS = {fmt: fmt.upper() for fmt in FORMATS}
 CODERS.update(jpeg='JPEG', heif='HEIC')
 # These containers cannot safely carry the engine's full EXIF/IPTC/XMP contract.
 # Export pixels, optionally stripping metadata in the encoder, rather than
 # pretending an ExifTool write succeeded or retaining hidden PDF revisions.
-PIXEL_EXPORTS = {'bmp', 'gif', 'pdf'}
+PIXEL_EXPORTS = {'bmp', 'dds', 'gif', 'pdf'}
 # ExifTool can write EXIF/XMP here, but not legacy IPTC-IIM.
 NO_LEGACY_IPTC = {'webp', 'heic', 'heif', 'avif', 'jxl'}
 ENCODER_OPTIONS = {'webp_mode': 'auto', 'jxl_mode': 'auto',
@@ -84,7 +84,7 @@ def recipe_jxl_settings(step, quality):
 
 
 CONVERT_OPTIONS = {'jp2_mode': 'lossless', 'tiff_compression': 'zip',
-                   'tiff_predictor': 'auto',
+                   'tiff_predictor': 'auto', 'dds_compression': 'dxt',
                    'depth': 'preserve', 'jpeg_progressive': False, 'jpeg_optimize': False}
 CATEGORIES = ('Geometry & Orientation', 'Format & Color', 'Metadata & Copyright', 'Filenames & Dates')
 AI_TAGS = ('XMP-iptcExt:AIPromptInformation', 'XMP-iptcExt:AIPromptWriterName',
@@ -1932,6 +1932,7 @@ class ImageHandler:
                        if value not in ('auto', 'jpeg', 'group4')
                    ),
                    'tiff_predictor': tuple(value for _, value in encoding.TIFF_PREDICTOR_CHOICES),
+                   'dds_compression': tuple(value for _, value in encoding.DDS_COMPRESSION_CHOICES),
                    'depth': ('preserve', '8', '16'),
                    'grid': ('100', '1000', '5000', '10000')}
         limits = {'jxl_effort': (1, 9), 'max_width': (1, 100000), 'max_height': (1, 100000),
@@ -1949,7 +1950,7 @@ class ImageHandler:
                 spec = {'default': default, 'type': 'text', 'label': {
                     'jxl_mode': 'JPEG XL encoding mode', 'jxl_effort': 'JPEG XL encoder effort',
                     'webp_mode': 'WebP encoding mode',
-                    'jp2_mode':'JPEG 2000 mode', 'tiff_compression':'TIFF compression', 'tiff_predictor':'TIFF predictor', 'depth':'Output bit depth', 'jpeg_progressive':'Progressive JPEG',
+                    'jp2_mode':'JPEG 2000 mode', 'tiff_compression':'TIFF compression', 'tiff_predictor':'TIFF predictor', 'dds_compression':'DDS compression', 'depth':'Output bit depth', 'jpeg_progressive':'Progressive JPEG',
                     'max_width': 'Maximum width', 'max_height': 'Maximum height',
                     'pattern':'Output filename pattern', 'upscale': 'Allow upscaling', 'creator': 'Creator / Artist',
                     'notice': 'Copyright notice', 'rights': 'Usage rights',
@@ -2089,6 +2090,7 @@ class ImageHandler:
             except (OSError,RecipeError): quality_label = 'Settings unavailable'
             detail = ('lossless' if fmt == 'jp2' and step.get('jp2_mode','lossless') == 'lossless' else
                       step.get('tiff_compression','zip').upper() if fmt == 'tiff' else
+                      ('uncompressed (lossless)' if step.get('dds_compression', 'dxt') == 'none' else 'DXT1/DXT5 (lossy)') if fmt == 'dds' else
                       'single page, 8-bit' if fmt == 'pdf' else '8-bit' if fmt == 'bmp' else
                       'single frame, palette' if fmt == 'gif' else 'lossless' if fmt == 'png' else
                       'lossless' if fmt == 'webp' and step.get('webp_mode') == 'lossless' else
@@ -2340,6 +2342,18 @@ class ImageHandler:
                 )
             except ValueError as exc:
                 raise RecipeError(str(exc)) from exc
+            dds_choices = tuple(value for _, value in encoding.DDS_COMPRESSION_CHOICES)
+            dds_mode = step.get('dds_compression', 'dxt')
+            if dds_mode not in dds_choices:
+                raise RecipeError('Invalid conversion dds_compression')
+            if step['format'] == 'dds':
+                try:
+                    encoding.conversion_dds_compression({
+                        'format': 'dds',
+                        'dds_compression': dds_mode,
+                    })
+                except ValueError as exc:
+                    raise RecipeError(str(exc)) from exc
             if type(step.get('jpeg_progressive', False)) is not bool: raise RecipeError('jpeg_progressive must be boolean')
             if type(step.get('jpeg_optimize', False)) is not bool: raise RecipeError('jpeg_optimize must be boolean')
             if step.get('depth') == '16' and step['format'] not in ('png','tiff','jp2'):
@@ -2932,7 +2946,7 @@ class ImageHandler:
             quality = compression['quality'] if compression['preset'] == 'custom' else 70 if compression['preset'] == 'maximum' else 85
         if webp_mode == 'lossless':
             quality = None
-        encode = bool(pixel_args or overlays or quality is not None or webp_mode != 'auto')
+        encode = bool(pixel_args or overlays or quality is not None or webp_mode != 'auto' or fmt == 'dds')
 
         # Re-encoded pixels already include any container transforms
         # applied by the decoder. Do not restore stale EXIF orientation.
@@ -2950,6 +2964,23 @@ class ImageHandler:
         if fmt not in FORMATS:
             raise RecipeError('Choose an available output format in Convert Format')
         jxl_settings = None
+        dds_settings = None
+        if fmt == 'dds' and encode:
+            if (conversion or {}).get('depth', 'preserve') != 'preserve':
+                raise RecipeError('DDS output requires preserved input depth.')
+            try:
+                dds_mode = encoding.conversion_dds_compression({
+                    'format': 'dds',
+                    'dds_compression': (conversion or {}).get('dds_compression', 'dxt'),
+                })
+                _profile, _bits, dds_alpha = encoding.qualify_dds_source(
+                    Path(source), source_token(Path(source).lstat()),
+                    info.get('FileType', ''), timeout=TOOL_TIMEOUT,
+                )
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
+            dds_settings = (dds_mode, bool(dds_alpha))
+            quality = None
         if fmt == 'jxl' and encode:
             if orientation != 1:
                 raise RecipeError('Add Auto-Orient before JPEG XL encoding.')
@@ -3323,7 +3354,7 @@ else [])
 ,
                 'retain_icc': retain_icc,
                 'retained_icc_sha256': retained_icc_sha256,
-                'jxl_settings': jxl_settings, 'sample_depth': max(8, source_depth),
+                'jxl_settings': jxl_settings, 'dds_settings': dds_settings, 'sample_depth': max(8, source_depth),
                 'webp_mode': webp_mode, 'encoder_icc': encoder_icc,
                 'compression': compression, 'compression_label': compression_label,
                 'conversion': conversion, 'pixel_export': pixel_export, 'force_srgb': force_srgb, 'profile_srgb': srgb_pixels,
@@ -3464,6 +3495,14 @@ else [])
                 args += encoding.tiff_predictor_options(
                     tiff_mode, options.get('tiff_predictor', 'auto')
                 )
+            if fmt == 'dds':
+                dds_mode, dds_alpha = state['dds_settings']
+                dds_comp = 'none' if dds_mode == 'none' else ('dxt5' if dds_alpha else 'dxt1')
+                args += [
+                    '-depth', '8',
+                    '-define', f'dds:compression={dds_comp}',
+                    '-define', 'dds:mipmaps=0',
+                ]
             if options.get('depth','preserve') != 'preserve':
                 args += png_depth_options(options['depth']) if fmt == 'png' else ['-depth', options['depth']]
             if fmt == 'pdf': args += ['-depth','8','-compress','Zip','-units','PixelsPerInch','-density','72']
@@ -3471,7 +3510,7 @@ else [])
             # Strip before encoding too: otherwise IM can carry a legacy IPTC
             # chunk into WebP/HEIC that ExifTool cannot subsequently remove.
             # Its ICC has already been used for the required sRGB transform.
-            if state['strip_all'] or fmt in ('bmp','pdf'): args += ['-strip']
+            if state['strip_all'] or fmt in ('bmp','dds','pdf'): args += ['-strip']
             from kim_image_ops import overlay_arguments
             with tempfile.TemporaryDirectory(prefix='.kimng-overlay.', dir=output.parent) as workspace:
                 composites = overlay_arguments(source, state, workspace)
@@ -3855,6 +3894,22 @@ else [])
 
     def verify(self, output, state):
         stage('Verifying output')
+
+        if state.get('encode') and state['format'] == 'dds':
+            dds_mode, dds_alpha = state['dds_settings']
+            dimensions = (state['properties']['width'], state['properties']['height'])
+            try:
+                encoding._verify_encoded_frames(
+                    output, 'dds', [dimensions], timeout=TOOL_TIMEOUT,
+                )
+                encoding.verify_dds_output(
+                    output, dimensions,
+                    alpha=dds_alpha,
+                    compression=dds_mode,
+                )
+            except ValueError as exc:
+                raise RecipeError(str(exc)) from exc
+            return
 
         if state.get('encode') and state['format'] == 'tiff':
             options = state.get('conversion') or {}

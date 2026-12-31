@@ -1432,7 +1432,7 @@ def verify_metadata_scope(
 
     creates_exif = (
         not removal
-        and encoded_format == 'JPEG'
+        and encoded_format in ('JPEG', 'PNG', 'WEBP', 'AVIF', 'HEIC')
         and any(
             (assignment.startswith('EXIF:') or assignment in _qualified_exact_exif_tags()) and value
             for assignment, value in edits.items()
@@ -1445,7 +1445,8 @@ def verify_metadata_scope(
 
     # ExifTool initializes mandatory directory fields when
     # creating EXIF. Permit only the observed defaults,
-    # including resolution values copied from existing JFIF.
+    # including resolution values copied from existing JFIF
+    # for JPEG images.
     exif_initialization = {}
 
     if creates_exif:
@@ -1456,35 +1457,36 @@ def verify_metadata_scope(
             'EXIF:IFD0:YCbCrPositioning': ['Centered'],
         })
 
-        for name in (
-            'ResolutionUnit',
-            'XResolution',
-            'YResolution',
-        ):
-            original = before.get('JFIF:' + name)
+        if encoded_format == 'JPEG':
+            for name in (
+                'ResolutionUnit',
+                'XResolution',
+                'YResolution',
+            ):
+                original = before.get('JFIF:' + name)
 
-            if original is not None and len(original) == 1:
-                exif_initialization[
-                    'EXIF:IFD0:' + name
-                ] = original
+                if original is not None and len(original) == 1:
+                    exif_initialization[
+                        'EXIF:IFD0:' + name
+                    ] = original
 
-        creates_exif_ifd = any(
-            field.startswith('EXIF:')
-            and field.split(':', 1)[1] not in (
-                'Artist', 'Copyright', 'ModifyDate',
+            creates_exif_ifd = any(
+                field.startswith('EXIF:')
+                and field.split(':', 1)[1] not in (
+                    'Artist', 'Copyright', 'ModifyDate',
+                )
+                and value
+                for field, value in edits.items()
             )
-            and value
-            for field, value in edits.items()
-        )
 
-        if creates_exif_ifd:
-            exif_initialization.update({
-                'EXIF:ExifIFD:ColorSpace': ['Uncalibrated'],
-                'EXIF:ExifIFD:ComponentsConfiguration': [
-                    'Y, Cb, Cr, -'
-                ],
-                'EXIF:ExifIFD:ExifVersion': ['0232'],
-            })
+            if creates_exif_ifd:
+                exif_initialization.update({
+                    'EXIF:ExifIFD:ColorSpace': ['Uncalibrated'],
+                    'EXIF:ExifIFD:ComponentsConfiguration': [
+                        'Y, Cb, Cr, -'
+                    ],
+                    'EXIF:ExifIFD:ExifVersion': ['0232'],
+                })
 
     # ExifTool family-4 CopyN identifiers distinguish observations
     # with the same tag name, including observations from different
@@ -1676,13 +1678,14 @@ def verify_metadata_scope(
                         continue
 
                 if decoded_only and encoded_format == "WEBP":
-                    if (
-                        key == "RIFF:WebP_Flags"
-                        and previous is None
-                        and current == ["XMP"]
-                        and creates_xmp
-                    ):
-                        continue
+                    if key == "RIFF:WebP_Flags":
+                        if (
+                            (previous is None and current == ["XMP"] and creates_xmp)
+                            or (previous is None and current == ["EXIF"] and creates_exif and not creates_xmp)
+                            or (previous == ["XMP"] and current == ["XMP, EXIF"] and creates_exif)
+                            or (previous is None and current == ["XMP, EXIF"] and creates_exif and creates_xmp)
+                        ):
+                            continue
 
                     if (
                         key in (

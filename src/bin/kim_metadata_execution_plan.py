@@ -26,7 +26,9 @@ QUALIFIED_EXACT_EXIF_TAGS = (
     "IFD0:HostComputer",
     "IFD0:ProcessingSoftware",
 )
-QUALIFIED_EXACT_EXIF_CONTAINERS = frozenset({"JPEG", "TIFF"})
+QUALIFIED_EXACT_EXIF_CONTAINERS = frozenset({
+    "JPEG", "TIFF", "PNG", "WEBP", "AVIF", "HEIC",
+})
 
 
 @dataclass(frozen=True)
@@ -254,7 +256,7 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
                 or fmt not in QUALIFIED_EXACT_EXIF_CONTAINERS
             ):
                 errors.append(
-                    f"Exact {spec.exact_exif or 'EXIF'} editing requires a qualified JPEG or TIFF"
+                    f"Exact {spec.exact_exif or 'EXIF'} editing requires a qualified JPEG, TIFF, PNG, WebP, AVIF, or HEIC"
                 )
             if target.language is not None:
                 errors.append(f"{spec.exact_exif} cannot have a language target")

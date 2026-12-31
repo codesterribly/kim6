@@ -7364,7 +7364,7 @@ def _encode_high_precision_tiff(source, identity, destination, pages,
                     break
                 result.update(chunk)
                 length += len(chunk)
-        expected_length = pages[0][0] * pages[0][1] * 4
+        expected_length = pages[0][0] * pages[0][1] * pages[0][4] * 4
         if length != expected_length:
             raise ValueError("Decoded 32-bit TIFF sample length differs.")
         return result.digest()

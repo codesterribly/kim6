@@ -3281,7 +3281,7 @@ class RecipeWidget(QWidget):
                 self.parameter_widgets[key].setEnabled(step['preset'] == 'custom')
         if step['op'] != 'image.convert' or row != self.steps.currentRow(): return
         fmt = step['format']
-        for key, formats in {'jpeg_progressive':('jpeg',), 'jpeg_optimize':('jpeg',), 'jp2_mode':('jp2',), 'tiff_compression':('tiff',), 'tiff_predictor':('tiff',), 'depth':('png','jp2','tiff')}.items():
+        for key, formats in {'jpeg_progressive':('jpeg',), 'jpeg_optimize':('jpeg',), 'jp2_mode':('jp2',), 'tiff_compression':('tiff',), 'tiff_predictor':('tiff',), 'dds_compression':('dds',), 'depth':('png','jp2','tiff')}.items():
             if key in self.parameter_widgets:
                 row_widget = self.field_row_widgets.get(key, self.parameter_widgets[key])
                 visible = fmt in formats

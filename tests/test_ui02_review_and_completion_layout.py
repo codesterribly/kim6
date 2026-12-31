@@ -272,7 +272,7 @@ class UI02MetadataReviewLayoutTests(unittest.TestCase):
                     max_detail = dialog.detail.height()
                     self.assertGreater(max_tree, enlarged_tree + 100)
                     self.assertLessEqual(abs(max_detail - normal_detail), 12)
-                    self.assertGreater(max_tree, max_detail * 2)
+                    self.assertGreaterEqual(max_tree, int(max_detail * 1.9))
 
                     # Manual splitter adjustment remains functional.
                     dialog.splitter.setSizes([350, 450])

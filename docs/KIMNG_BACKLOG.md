@@ -20,9 +20,11 @@ does not authorize implementation, commits or pushes.
   preservation contract become available.
 - **PRES02**: Decide whether informational MPF disclosures should
   affect the shared preservation classification.
-- **VIDEO-PRESERVATION**: Qualify remaining HDR mastering metadata and
-  container-specific chroma-location behavior with genuine camera HDR
-  media. Track AV1 mastering-display precision separately.
+- **VIDEO-PRESERVATION**: Static HDR10, AV1 mastering-display fixed-point quantization,
+  and container chroma-location behavior are qualified; HDR10+ and Dolby Vision
+  (Profiles 5, 8.1, 8.4) conversion fail closed before review. Remaining open work:
+  preserving (rather than refusing) HDR10+ / Dolby Vision dynamic metadata if
+  supported by future backends, and verifying VFR iPhone PQ `.mov` excerpt timing.
 
 ## 2. Execution and acceptance
 

@@ -1438,11 +1438,25 @@ def metadata_profile_audit(profile, operation):
             operator = "required"
             expected = None
 
+        rule_field = field["selector"]
+        rule_language = ""
+        if rule_field.casefold().endswith("-x-default"):
+            base = rule_field[:-len("-x-default")]
+            if base.casefold() in {
+                "xmp-dc:title",
+                "xmp-dc:description",
+                "xmp-dc:rights",
+                "xmp-xmprights:usageterms",
+            }:
+                rule_field = base
+                rule_language = "x-default"
+
         rules.append(Rule(
             label=field["selector"],
-            field=field["selector"],
+            field=rule_field,
             operator=operator,
             expected=expected,
+            language=rule_language,
         ))
 
     if not rules:

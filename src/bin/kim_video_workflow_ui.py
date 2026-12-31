@@ -1338,7 +1338,20 @@ def video_review(
 
     from kim_video_process import video_omission_warning
 
-    omission_warning_text = video_omission_warning(entries)
+    omission_warning_text = "\\n".join(
+        dict.fromkeys(
+            warning
+            for warning in (
+                video_omission_warning(entries),
+                *(
+                    entry.get("warning", "")
+                    for entry in entries
+                    if entry.get("status") == "change"
+                ),
+            )
+            if warning
+        )
+    )
     warning_banner = QLabel(omission_warning_text)
     warning_banner.setWordWrap(True)
     warning_banner.setTextFormat(Qt.PlainText)

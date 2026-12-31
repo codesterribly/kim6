@@ -361,8 +361,8 @@ class TiffNativeTests(unittest.TestCase):
                     self.assertEqual(snapshot(self.source), before)
 
     def test_unqualified_tiff_precision_blocked(self):
-        self.source = self.root / 'float.tiff'
-        subprocess.run(['magick', '-size', '19x13', 'gradient:red-blue', '-depth', '32',
+        self.source = self.root / 'float64.tiff'
+        subprocess.run(['magick', '-size', '19x13', 'gradient:red-blue', '-depth', '64',
                         '-define', 'quantum:format=floating-point', str(self.source)], check=True)
         before = snapshot(self.source)
         target = self.root / 'converted.tiff'

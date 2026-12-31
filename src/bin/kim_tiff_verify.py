@@ -230,12 +230,15 @@ def _inspect_directories(reader, file_size, *, recompression=False,
                 )
                 high_precision = (
                     allow_high_precision
-                    and bits == (32,)
-                    and samples == 1
-                    and photometric == 1
-                    and not extra
-                    and orientation == 1
-                    and sample_format in ((1,), (2,), (3,))
+                    and bool(color_samples)
+                    and len(bits) == samples
+                    and set(bits) == {32}
+                    and samples in (color_samples, color_samples + 1)
+                    and extra == (() if samples == color_samples else (2,))
+                    and orientation in range(1, 9)
+                    and len(sample_format) in (1, samples)
+                    and len(set(sample_format)) == 1
+                    and sample_format[0] in (1, 2, 3)
                 )
 
                 if (

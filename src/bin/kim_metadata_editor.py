@@ -332,6 +332,7 @@ _METADATA_WRITE_EXTENSIONS = {
     "JPEG": frozenset({'.jpe', '.jpeg', '.jpg'}),
     "PNG": frozenset({'.png'}),
     "TIFF": frozenset({'.tif', '.tiff'}),
+    "HEIC": frozenset({'.heic', '.heif'}),
     "HEIF": frozenset({'.heic', '.heif'}),
     "AVIF": frozenset({'.avif'}),
     "JP2": frozenset({'.jp2'}),
@@ -425,7 +426,7 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
         if spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS or target.qualified_tag != spec.exact_exif:
             issue = tr("This EXIF field has no approved editable mapping")
         elif metadata_write_format(record) not in QUALIFIED_EXACT_EXIF_CONTAINERS:
-            issue = tr("Exact {tag} editing is currently qualified for JPEG and TIFF images").format(tag=spec.exact_exif)
+            issue = tr("Exact {tag} editing is currently qualified for JPEG, TIFF, PNG, WebP, AVIF, and HEIC images").format(tag=spec.exact_exif)
         elif target.language is not None:
             issue = tr("{tag} cannot have an XMP language target").format(tag=spec.exact_exif)
         elif not draft.value.isascii():

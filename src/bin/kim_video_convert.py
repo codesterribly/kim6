@@ -181,6 +181,62 @@ def resolve_settings(config, capabilities):
     }
 
 
+_DOVI_CODEC_TAGS = frozenset({"dvhe", "dvh1", "dvav", "dva1", "dav1"})
+_HDR10PLUS_SIDE_DATA = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"
+_DOVI_CONFIG_SIDE_DATA = "DOVI configuration record"
+_DOVI_FRAME_SIDE_DATA = frozenset({"Dolby Vision RPU Data", "Dolby Vision Metadata"})
+
+
+def _stream_dolby_vision_profile(video):
+    for item in video.get("side_data_list") or ():
+        if item.get("side_data_type") == _DOVI_CONFIG_SIDE_DATA:
+            profile = item.get("dv_profile")
+            return int(profile) if profile is not None else -1
+    if str(video.get("codec_tag_string") or "").lower() in _DOVI_CODEC_TAGS:
+        return -1
+    return None
+
+
+def dynamic_hdr_warning(video):
+    """Disclose dynamic HDR preservation limits without reopening sources."""
+    profile = _stream_dolby_vision_profile(video)
+
+    if profile is not None:
+        label = (
+            f"Dolby Vision Profile {profile}"
+            if profile >= 0 else "Dolby Vision"
+        )
+        warning = (
+            f"{label}: Dynamic Dolby Vision metadata "
+            "will not be preserved."
+        )
+        if profile == 5:
+            warning += (
+                " Correct conversion of the proprietary color "
+                "representation has not been qualified."
+            )
+        return warning
+
+    side_data = {
+        item.get("side_data_type")
+        for item in video.get("side_data_list") or ()
+    }
+
+    if _HDR10PLUS_SIDE_DATA in side_data:
+        return "HDR10+ dynamic metadata will not be preserved."
+
+    if _DOVI_FRAME_SIDE_DATA.intersection(side_data):
+        return "Dynamic Dolby Vision metadata will not be preserved."
+
+    if video.get("color_transfer") in ("smpte2084", "arib-std-b67"):
+        return (
+            "Dynamic HDR metadata, if present, may not be preserved. "
+            "Dynamic metadata throughout the source has not been verified."
+        )
+
+    return ""
+
+
 def resolve_source_representation(video, settings, config, formats):
     """Select an encoder without reducing the source pixel format."""
     pixel_format = video.get("pix_fmt")
@@ -462,6 +518,13 @@ def build_conversion_plan(sources, config, destination):
             info = entry["info"]
             video = info["video"][0]
 
+            hdr_warning = dynamic_hdr_warning(video)
+            if _stream_dolby_vision_profile(video) == 5:
+                raise ValueError(
+                    "Dolby Vision Profile 5 color conversion "
+                    "has not been qualified."
+                )
+
             source_settings = resolve_source_representation(
                 video, settings, config, formats
             )
@@ -515,7 +578,7 @@ def build_conversion_plan(sources, config, destination):
                     "may not be retained by this AV1 encoder."
                 )
 
-            warning = ""
+            warning = hdr_warning
             if omitted:
                 from kim_video_process import (
                     omitted_stream_labels,
@@ -527,9 +590,15 @@ def build_conversion_plan(sources, config, destination):
                 detail += (
                     f" Omitted auxiliary streams: {kinds}."
                 )
-                warning = video_omission_warning(
+                omission_warning = video_omission_warning(
                     [{"status": "change", "omitted_streams": omitted}],
                     video_copied=False,
+                )
+                warning = "\n".join(
+                    dict.fromkeys(
+                        value for value in (warning, omission_warning)
+                        if value
+                    )
                 )
 
             stem = Path(entry["source"]).stem

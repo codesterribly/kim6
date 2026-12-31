@@ -2378,6 +2378,7 @@ class RunRecipeDialog(QDialog):
                         'jxl_effort': ('jxl',),
                         'tiff_compression': ('tiff',),
                         'tiff_predictor': ('tiff',),
+                        'dds_compression': ('dds',),
                         'depth': ('png', 'jp2', 'tiff'),
                         'quality': (
                             'jpeg', 'webp', 'avif',

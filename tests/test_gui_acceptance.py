@@ -353,17 +353,37 @@ class GuiAcceptanceTests(unittest.TestCase):
         self.assertEqual(w.recipe,r)
         self.assertEqual(core.builtins()[0]['steps'][-1]['pattern'],'{filename}_web')
 
+    def _settle_size(self, widget, *, timeout_ms=1000):
+        from PySide6.QtTest import QTest
+
+        elapsed = 0
+        previous = None
+        stable = 0
+        while elapsed < timeout_ms:
+            self.app.processEvents()
+            current = widget.size()
+            if current == previous:
+                stable += 1
+                if stable >= 3:
+                    return current
+            else:
+                stable = 0
+                previous = current
+            QTest.qWait(20)
+            elapsed += 20
+        return widget.size()
+
     def test_details_count_and_compact_initial_geometry_repeat_exactly(self):
         d=completion_dialog('PDF Album',['/photos/album.pdf'],[('Photoshop','source.psd\n'+('Technical details\n'*100)),('Color profiles','source.psd\nProfile details')])
-        self.windows.append(d);d.show();self.app.processEvents();initial=d.size()
+        self.windows.append(d);d.show();initial=self._settle_size(d)
         self.assertFalse(d.isModal());self.assertEqual(d.details_button.text(),'Details (2)')
         self.assertFalse(any('processing notices' in label.text() for label in d.findChildren(QLabel)))
         self.assertFalse(d.details.isVisible());self.assertFalse(d.copy.isVisible())
         for _ in range(3):
-            d.details_button.click();self.app.processEvents();self.assertGreater(d.height(),initial.height())
+            d.details_button.click();self._settle_size(d);self.assertGreater(d.height(),initial.height())
             self.assertGreater(d.details.verticalScrollBar().maximum(),0)
             d.copy.click();self.assertIn('Technical details',self.app.clipboard().text())
-            d.details_button.click();self.app.processEvents();self.assertEqual(d.size(),initial)
+            d.details_button.click();self.assertEqual(self._settle_size(d),initial)
         self.assertLess(initial.height(),6*QFontMetrics(self.app.font()).lineSpacing()+d.done_button.sizeHint().height())
         d.done_button.click();self.assertFalse(d.isVisible())
 
