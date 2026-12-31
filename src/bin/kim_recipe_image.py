@@ -1864,7 +1864,11 @@ class ImageHandler:
                    'webp_mode': tuple(value for _, value in encoding.WEBP_MODE_CHOICES),
                    'axis': ('horizontal', 'vertical'), 'preset': ('recommended', 'maximum', 'custom'),
                    'format': tuple(FORMATS), 'mode': ('preserve', 'srgb'), 'jp2_mode': ('lossless', 'lossy'),
-                   'tiff_compression': ('zip', 'lzw', 'none'), 'depth': ('preserve', '8', '16'),
+                   'tiff_compression': tuple(
+                       value for _, value in encoding.TIFF_COMPRESSION_CHOICES
+                       if value not in ('auto', 'jpeg')
+                   ),
+                   'depth': ('preserve', '8', '16'),
                    'grid': ('100', '1000', '5000', '10000')}
         limits = {'jxl_effort': (1, 9), 'max_width': (1, 100000), 'max_height': (1, 100000),
                   'width': (1, 100000), 'height': (1, 100000), 'percent': (1, 1000), 'quality': (1, 100),
@@ -2257,7 +2261,11 @@ class ImageHandler:
             if step['quality'] is not None: integer(step['quality'], 1, 100)
             elif step['format'] in ('heic','heif','jxl') or (step['format'] == 'jp2' and step.get('jp2_mode') == 'lossy'):
                 raise RecipeError('KIMng Settings has no quality default for ' + step['format'].upper() + '. Enter a quality override.')
-            for key, choices in (('jp2_mode', ('lossless','lossy')), ('tiff_compression', ('zip','lzw','none')), ('depth', ('preserve','8','16'))):
+            tiff_choices = tuple(
+                value for _, value in encoding.TIFF_COMPRESSION_CHOICES
+                if value not in ('auto', 'jpeg')
+            )
+            for key, choices in (('jp2_mode', ('lossless','lossy')), ('tiff_compression', tiff_choices), ('depth', ('preserve','8','16'))):
                 if step.get(key, CONVERT_OPTIONS[key]) not in choices: raise RecipeError('Invalid conversion ' + key)
             if type(step.get('jpeg_progressive', False)) is not bool: raise RecipeError('jpeg_progressive must be boolean')
             if type(step.get('jpeg_optimize', False)) is not bool: raise RecipeError('jpeg_optimize must be boolean')

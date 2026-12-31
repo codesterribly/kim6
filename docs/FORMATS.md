@@ -11,11 +11,11 @@ KIMng uses the installed ImageMagick 7 build, ExifTool, FFmpeg, and ffprobe. A r
 | PNG | ImageMagick PNG decoder | PNG encoder | Standard PNG conversion does not imply APNG animation support. Embedded ICC profiles are handled where supported. |
 | APNG | PNG animation control detection and FFmpeg/ffprobe inspection | FFmpeg APNG conversion and animation creation | The dedicated backend paths validate frames, timing, and looping. APNG availability is operation-specific; do not treat the presence of these paths as blanket support in the graphical interface. The creator requires 2–360 single-frame images and normalizes them to a transparent canvas. **Animated APNG input is refused by Resize and Web Export** because an ImageMagick decoder may expose only the first frame. Normal still PNG remains supported. |
 | GIF | ImageMagick GIF decoder | GIF encoder; `animate` creates GIF animations | Indexed color; frame count, delays, and looping are validated for animation operations. |
-| TIFF/TIF | ImageMagick TIFF decoder | TIFF encoder; `tiffjoin` creates multi-page files | Multiple pages are supported where the selected operation permits them. |
+| TIFF/TIF | ImageMagick TIFF decoder | TIFF encoder; `tiffjoin` creates multi-page files | Multiple pages are supported where the selected operation permits them. Qualified explicit lossless compression choices are Uncompressed (`none`), LZW (`lzw`), ZIP (`zip`), Zstd (`zstd`), LZMA (`lzma`), and RLE/PackBits (`rle`), covering unsigned 8/16-bit RGB and grayscale with optional unassociated alpha and ICC preservation. JPEG (`jpeg`) is lossy (quality 90) and limited to single opaque 8-bit images. BZip and JPEG2000 fall back to uncompressed in libtiff 4.7.1, WebP is lossy and 8-bit RGB/RGBA-only, Zstd ignores `tiff:predictor=2`, and Group4 is bilevel-only; these remain blocked from general Convert compression choices. |
 | BMP/DIB | ImageMagick BMP decoder | BMP encoder; menu selects BMP5 | Normally single-frame. DIB is treated as a BMP alias; no general ICC guarantee. |
 | WebP | ImageMagick WebP decoder when installed | Runtime-probed WebP encoder | May contain animation; frame and ICC handling depend on the coder and operation. |
-| AVIF | ImageMagick AVIF coder/delegate when installed | Runtime-probed AVIF encoder | Support depends on the installed AV1 delegate. Multi-frame and ICC handling are checked where applicable. |
-| HEIC/HEIF | ImageMagick HEIC/HEIF decoder when installed | Runtime-probed HEIC encoder | May contain multiple images. No silent substitution with AVIF or JPEG. |
+| AVIF | ImageMagick AVIF coder/delegate when installed | Runtime-probed AVIF encoder (`heif-enc` 1.23.4 for explicit controls) | Support depends on the installed AV1 delegate. Multi-frame and ICC handling are checked where applicable. Custom AVIF transparency with exact alpha verification is qualified for 8-bit or lower sources to 8-bit AVIF, 10-bit sources to 10- or 12-bit AVIF, and 12-bit sources to 12-bit AVIF. Other depth combinations (including 8-bit or 16-bit RGBA sources to 10- or 12-bit AVIF) remain blocked to preserve exact alpha values. Opaque grayscale inputs with matching grayscale ICC profiles are encoded as 8-, 10-, or 12-bit monochrome AVIF with exact ICC preservation. |
+| HEIC/HEIF | ImageMagick HEIC/HEIF decoder when installed | Runtime-probed HEIC encoder (`heif-enc` 1.23.4 / `x265` for explicit controls) | May contain multiple images. No silent substitution with AVIF or JPEG. Custom lossy HEIC transparency remains blocked because the installed `x265` encoder lacks independent `lossless-alpha` control and alters alpha samples even at quality 100. Opaque grayscale inputs with matching grayscale ICC profiles are encoded as 8-, 10-, or 12-bit monochrome HEIC with exact ICC preservation. |
 | JPEG XL (JXL) | Reference `djxl` decoder for supported conversions | Reference `cjxl` encoder for supported conversions | The reference codec path also requires `jxlinfo`. Codec tools are optional for general installation. Unsupported inputs and invalid outputs are rejected. |
 | JPEG 2000 (JP2/J2K/JPC/J2C) | ImageMagick JPEG 2000 coder/delegate | Runtime-probed JPEG 2000 encoder | JP2 offers lossless/lossy modes; lossless uses delegate `rate=1`. Lossy quality is codec-specific, not equivalent to JPEG quality. |
 | ICO/CUR | ImageMagick icon decoder when installed | Custom conversion if writing is supported | Files may contain several icon sizes or images. Do not assume a lossless single-image round trip. |
@@ -25,7 +25,8 @@ KIMng uses the installed ImageMagick 7 build, ExifTool, FFmpeg, and ffprobe. A r
 | XCF | Optional native GIMP 3 rendering | Raster conversion outputs | Visible composite only. Editable layers and document structure remain in the original. Output precision and transparency depend on the target. |
 | PSD | KIMng Photoshop source preparation for supported photo workflows | No PSD output | Supported 8- or 16-bit RGB, grayscale, or profiled CMYK PSD input, subject to canvas and decoding limits. Layers are rendered, not retained as an editable document. Recipes require a supported output format. |
 | PSB | Rejected | Not supported | Large Photoshop Document (PSB) files are explicitly refused; do not assume they are interchangeable with PSD. |
-| Radiance HDR / OpenEXR | Coder-dependent decoder | Coder-dependent encoder | Direct conversion and slideshow workflows reject HDR/OpenEXR input. No automatic HDR-to-SDR tone mapping is promised. |
+| DDS | ImageMagick DDS decoder (signature fallback where ExifTool does not recognize DDS) | ImageMagick DDS encoder (single surface, no mipmaps) | Convert writes lossy 8-bit `DXT1` (opaque) or `DXT5` (alpha) by default, or lossless uncompressed 24-bit RGB (`DDPF_RGB`) / 32-bit RGBA (`DDPF_RGB\|DDPF_ALPHAPIXELS`) via `--dds-compression none` / the Convert **DDS compression** selector. Odd dimensions are verified for both modes. `ImageMagick 7.1.2-31` silently falls back to `DXT1`/`DXT5` for `dxt3`, `bc4`, `bc5`, and `bc7`; those modes remain blocked. |
+| Radiance HDR / OpenEXR | Coder-dependent decoder | Coder-dependent encoder | Direct conversion and slideshow workflows reject HDR/OpenEXR input. No automatic HDR-to-SDR tone mapping is promised. Radiance RGBE (`.hdr`) output remains blocked on the installed non-HDRI `ImageMagick 7.1.2-31 Q16` build, which hard-clips values above nominal SDR white (`1.0`) to `1.0` and applies gamma linearization to linear float inputs (`0.18 → 0.02710`, `0.50 → 0.21387`) while writing `GAMMA=1` and zeroed `PRIMARIES`. |
 | Camera RAW (DNG, CR2/CR3, NEF, ARW, RAF, ORF, RW2, others) | Installed ImageMagick RAW delegate, if available | No dedicated RAW development or output workflow | Demosaicing and color depend on the delegate. RAW metadata editing is rejected; conversion must not overwrite RAW originals. Use a dedicated RAW processor for development. |
 
 ## Photoshop PSD Inputs
@@ -108,6 +109,19 @@ Color handling depends on the selected action, usable ICC profiles, and output c
 The default web-export color mode targets sRGB; `--web-color preserve` instead requests retention of a usable, compatible input profile. ICC validation cannot manufacture a profile that an encoder does not support, and color conversion may be rejected rather than silently drop a required profile. JPEG baseline/progressive scans and Huffman optimization are separate from ICC handling. KIMng does not promise automatic HDR-to-SDR tone mapping or universally lossless CMYK-to-RGB conversion. Metadata preservation also varies by format. GPS-only removal targets recognized coordinates but does not guarantee complete location anonymization. AI-only removal targets recognized AI-generation fields but may leave generator-specific metadata. Neither selective mode is equivalent to the full-strip operation. Full stripping removes ordinary metadata but intentionally retains ICC color profiles and EXIF Orientation to preserve essential image characteristics. Even full stripping cannot guarantee complete removal of signed C2PA / Content Credentials.
 
 See [Web export](commandconfig.md#webexport) for color options and [File handling](commandconfig.md#output-and-file-handling) for preservation behavior.
+
+### Exact-source EXIF IFD0 editing (F09)
+
+Exact-source ASCII `IFD0:Artist`, `IFD0:Copyright`, `IFD0:ImageDescription`,
+`IFD0:Software`, `IFD0:DocumentName`, `IFD0:HostComputer`, and
+`IFD0:ProcessingSoftware` editing is qualified for create-only **JPEG** and
+**TIFF** derivatives with strict encoded-data verification
+(`JPEGMetadataVerification` and TIFF compressed-payload equality). **PNG**
+remains blocked because creating a new `eXIf` chunk introduces
+`File:ExifByteOrder` under strict metadata-scope verification. **WebP**,
+**AVIF**, and **HEIC** remain blocked for exact-source `IFD0` editing because
+adding EXIF items/chunks changes container topology rejected by the strict
+payload verifiers.
 
 ### GPS metadata writer restrictions
 

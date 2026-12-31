@@ -131,7 +131,6 @@ class RouteTests(unittest.TestCase):
                 "about",
                 "inspectintegrity",
                 "license",
-                "live-photo",
                 "manual",
                 "settings",
             },
@@ -150,7 +149,7 @@ class RouteTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("49 actions", result.stdout)
+        self.assertIn("48 actions", result.stdout)
 
     def test_unified_dates_menu_has_installed_controller(self):
         path = ROOT / "src/kim_metadataorganize.desktop.in"

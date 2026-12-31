@@ -1236,27 +1236,33 @@ class AdaptiveReviewColumns(QObject):
         ):
             return
 
-        minimums = self.minimum_widths()
+        hidden = [self.table.isColumnHidden(index) for index in range(count)]
+        visible_indices = [index for index, is_hidden in enumerate(hidden) if not is_hidden]
+        if not visible_indices:
+            return
 
-        if available < sum(minimums):
+        minimums = self.minimum_widths()
+        visible_minimums = [0 if hidden[index] else minimum for index, minimum in enumerate(minimums)]
+
+        if available < sum(visible_minimums):
             # At an exceptionally narrow size, preserve readable
             # headings rather than conceal or crush columns.
-            widths = minimums
+            widths = visible_minimums
         else:
-            extra = available - sum(minimums)
+            extra = available - sum(visible_minimums)
             weights = [
-                0 if index in self.compact_columns else weight
+                0 if (hidden[index] or index in self.compact_columns) else weight
                 for index, weight in enumerate(self.weights)
             ]
 
             if not any(weights):
-                weights = list(self.weights)
+                weights = [0 if hidden[index] else weight for index, weight in enumerate(self.weights)]
 
             weight_total = sum(weights)
 
             widths = [
-                minimum + int(extra * weight / weight_total)
-                for minimum, weight in zip(minimums, weights)
+                0 if hidden[index] else (minimum + int(extra * weight / weight_total))
+                for index, (minimum, weight) in enumerate(zip(visible_minimums, weights))
             ]
 
             first_flexible = next(
@@ -1269,6 +1275,8 @@ class AdaptiveReviewColumns(QObject):
 
         try:
             for column, width in enumerate(widths):
+                if hidden[column]:
+                    continue
                 if self.table.columnWidth(column) != width:
                     self.table.setColumnWidth(column, width)
         finally:

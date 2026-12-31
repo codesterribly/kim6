@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QTableView, QHeaderView, QAbstractItemView,
 )
 
+from kim_translation import format_duration, format_number, tr, trn
 from kim_selection import selected_sources
 from kim_process import ProcessCancelled, inspection_context
 from kim_statistics import (
@@ -51,11 +52,11 @@ def camera_text(values):
     return " ".join(part for part in (make, model) if part)
 
 
-def storage_text(size):
+def storage_text(size, *, locale=None):
     value = float(size)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if value < 1024 or unit == "TiB":
-            return f"{value:,.1f} {unit}"
+            return f"{format_number(value, 1, locale=locale)} {unit}"
         value /= 1024
 
 
@@ -431,7 +432,7 @@ def build_inspection_page(
     startup_layout.setContentsMargins(8, 6, 8, 6)
     startup_layout.setSpacing(4)
 
-    self.startup_title = QLabel("Analyzing image collection")
+    self.startup_title = QLabel(tr("Analyzing image collection"))
     font = self.startup_title.font()
     font.setBold(True)
     self.startup_title.setFont(font)
@@ -442,7 +443,11 @@ def build_inspection_page(
     startup_layout.addWidget(self.startup_description)
 
     self.startup_count = QLabel(
-        f"{len(self.inputs):,} selected sources"
+        trn(
+            "{count:,} selected source",
+            "{count:,} selected sources",
+            len(self.inputs),
+        ).format(count=len(self.inputs))
     )
     startup_layout.addWidget(self.startup_count)
     startup_layout.addWidget(self.progress)
@@ -451,7 +456,7 @@ def build_inspection_page(
     self.summary.setWordWrap(True)
     startup_layout.addWidget(self.summary)
 
-    self.startup_elapsed = QLabel("Elapsed: 0 s")
+    self.startup_elapsed = QLabel(tr("Elapsed: {duration}").format(duration="0 s"))
     startup_layout.addWidget(self.startup_elapsed)
 
     layout.addWidget(self.startup_page, 0)
@@ -465,14 +470,9 @@ def build_inspection_page(
 
 def update_elapsed(self):
     seconds = int(monotonic() - self.started_at)
-    minutes, seconds = divmod(seconds, 60)
-
-    elapsed = (
-        f"{minutes} min {seconds} s"
-        if minutes else f"{seconds} s"
+    self.startup_elapsed.setText(
+        tr("Elapsed: {duration}").format(duration=format_duration(seconds))
     )
-
-    self.startup_elapsed.setText("Elapsed: " + elapsed)
 
 
 def inspection_progress(self, completed, total, detail):
@@ -483,7 +483,11 @@ def inspection_progress(self, completed, total, detail):
         self.progress.setRange(0, total)
         self.progress.setValue(completed)
         self.startup_count.setText(
-            f"{completed:,} of {total:,} images inspected"
+            trn(
+                "{completed:,} of {total:,} image inspected",
+                "{completed:,} of {total:,} images inspected",
+                total,
+            ).format(completed=completed, total=total)
         )
     else:
         self.progress.setRange(0, 0)
@@ -532,7 +536,7 @@ def launch_collection_application(
 
     if not started:
         QMessageBox.warning(
-            parent, title, "Could not open " + title + "."
+            parent, title, tr("Could not open {title}.").format(title=title)
         )
 
     return started
@@ -546,12 +550,16 @@ def prepare_collection_inspection(window):
     window.started_at = monotonic()
     window.elapsed_timer.start()
 
-    window.startup_title.setText("Analyzing image collection")
-    window.summary.setText("Preparing image inspection…")
+    window.startup_title.setText(tr("Analyzing image collection"))
+    window.summary.setText(tr("Preparing image inspection…"))
     window.summary.show()
 
     window.startup_count.setText(
-        f"{len(window.inputs):,} selected sources"
+        trn(
+            "{count:,} selected source",
+            "{count:,} selected sources",
+            len(window.inputs),
+        ).format(count=len(window.inputs))
     )
 
     window.progress.setRange(0, 0)
@@ -635,11 +643,11 @@ def run_collection_preparation(parent, count, function):
     from PySide6.QtWidgets import QProgressDialog
 
     dialog = QProgressDialog(
-        "Preparing geographic content…",
-        "Cancel", 0, count, parent,
+        tr("Preparing geographic content…"),
+        tr("Cancel"), 0, count, parent,
     )
 
-    dialog.setWindowTitle("Preparing geographic content")
+    dialog.setWindowTitle(tr("Preparing geographic content"))
     dialog.setWindowModality(Qt.WindowModal)
     dialog.setMinimumDuration(0)
     dialog.setAutoClose(False)

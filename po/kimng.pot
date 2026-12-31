@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: KIMng development\n"
 "Report-Msgid-Bugs-To: https://github.com/codesterribly/kim6/issues\n"
-"POT-Creation-Date: 2026-12-30 18:38+0000\n"
+"POT-Creation-Date: 2026-12-31 02:59+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -28,28 +28,28 @@ msgid ""
 "Map cache: {cache}"
 msgstr ""
 
-#: src/bin/kim_review_ui.py:2795 src/bin/kim_review_ui.py:2825
+#: src/bin/kim_review_ui.py:2803 src/bin/kim_review_ui.py:2833
 msgid "    … and {count:,} more"
 msgid_plural "    … and {count:,} more"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1004
+#: src/bin/kim_metadata_editor.py:1013
 #, python-brace-format
 msgid " (+{count} translation)"
 msgid_plural " (+{count} translations)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:4400
+#: src/bin/kim_metadata_editor.py:4409
 msgid " (authorization required)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4376
+#: src/bin/kim_metadata_editor.py:4385
 msgid " (read-only)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4068
+#: src/bin/kim_metadata_editor.py:4077
 #, python-brace-format
 msgid " ({count} entry)"
 msgid_plural " ({count} entries)"
@@ -80,11 +80,11 @@ msgstr ""
 msgid " warning"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4402
+#: src/bin/kim_metadata_editor.py:4411
 msgid " | Change proposed"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4396
+#: src/bin/kim_metadata_editor.py:4405
 #, python-brace-format
 msgid " | Proposed target: {source}"
 msgstr ""
@@ -93,7 +93,7 @@ msgstr ""
 msgid " · Already shown"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4007
+#: src/bin/kim_metadata_editor.py:4016
 msgid " · Could not read metadata"
 msgstr ""
 
@@ -102,7 +102,7 @@ msgstr ""
 msgid " · Namespace: {namespace}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4009
+#: src/bin/kim_metadata_editor.py:4018
 msgid " · Read-only inspection"
 msgstr ""
 
@@ -111,11 +111,11 @@ msgstr ""
 msgid " · Remaining: approximately {eta}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:938
+#: src/bin/kim_metadata_editor.py:947
 msgid " · read only"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4477
+#: src/bin/kim_metadata_editor.py:4486
 #, python-brace-format
 msgid " · {count} blocked"
 msgstr ""
@@ -130,11 +130,11 @@ msgstr ""
 msgid " · {seconds:.1f} s · {rate:.1f} files/s"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1964
+#: src/bin/kim_metadata_editor.py:1973
 msgid "&Operation:"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1927
+#: src/bin/kim_metadata_editor.py:1936
 msgid "&Profile:"
 msgstr ""
 
@@ -142,21 +142,21 @@ msgstr ""
 msgid "(adjusted)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:520 src/bin/kim_metadata_editor.py:705
+#: src/bin/kim_metadata_editor.py:529 src/bin/kim_metadata_editor.py:714
 msgid "(cleared)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:240 src/bin/kim_settings_dialog.py:6537
+#: src/bin/kim_metadata_editor.py:246 src/bin/kim_settings_dialog.py:6537
 msgid "(empty)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:641 src/bin/kim_metadata_editor.py:651
-#: src/bin/kim_metadata_editor.py:699 src/bin/kim_metadata_editor.py:707
+#: src/bin/kim_metadata_editor.py:650 src/bin/kim_metadata_editor.py:660
+#: src/bin/kim_metadata_editor.py:708 src/bin/kim_metadata_editor.py:716
 #: src/bin/kim_settings_dialog.py:6698 src/bin/kim_settings_dialog.py:6704
 msgid "(not present)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:931
+#: src/bin/kim_metadata_editor.py:940
 msgid "(present but empty)"
 msgstr ""
 
@@ -181,7 +181,7 @@ msgid_plural "({total} streams total)."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:4380
+#: src/bin/kim_metadata_editor.py:4389
 #, python-brace-format
 msgid ", {count} other representation"
 msgid_plural ", {count} other representations"
@@ -203,7 +203,7 @@ msgstr ""
 msgid "1080p • Smallest file • MP4"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3262
+#: src/bin/kim_action_dialog.py:3268
 msgid "180°"
 msgstr ""
 
@@ -226,11 +226,11 @@ msgstr ""
 msgid "720p • Smallest file • MP4"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3260
+#: src/bin/kim_action_dialog.py:3266
 msgid "90° CCW"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3261
+#: src/bin/kim_action_dialog.py:3267
 msgid "90° CW"
 msgstr ""
 
@@ -238,15 +238,15 @@ msgstr ""
 msgid "<span style=\"color: #32a852; font-weight: bold;\">+</span> Click a plus to show that field in Overview. Click its pin to remove it."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4150 src/bin/kim_metadata_editor.py:4237
+#: src/bin/kim_metadata_editor.py:4159 src/bin/kim_metadata_editor.py:4246
 msgid "A blank input will not clear metadata. Use Clear to remove it."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:467
+#: src/bin/kim_metadata_editor.py:476
 msgid "A blank value does not clear metadata; choose Clear explicitly"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:663
+#: src/bin/kim_metadata_editor.py:672
 msgid "A blank value does not clear metadata; enter a value or choose Clear"
 msgstr ""
 
@@ -254,7 +254,11 @@ msgstr ""
 msgid "A contact sheet supports at most 64 frames"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:432
+#: src/bin/kim_statistics_dialog.py:2004
+msgid "A file already exists at this destination. Choose another filename."
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:441
 msgid "A language alternative cannot be synchronized to a language-neutral IPTC value"
 msgstr ""
 
@@ -286,7 +290,7 @@ msgstr ""
 msgid "A required EXIF component-layout declaration is missing. The independent raster decoding result establishes whether the available decoder could read the image."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:461
+#: src/bin/kim_metadata_editor.py:470
 msgid "A sidecar-capable save mode is unavailable in Phase 1"
 msgstr ""
 
@@ -339,15 +343,19 @@ msgctxt "metadata field"
 msgid "Add"
 msgstr ""
 
-#: src/bin/kim_location_dialog.py:714 src/bin/kim_metadata_editor.py:741
+#: src/bin/kim_location_dialog.py:721 src/bin/kim_metadata_editor.py:750
 msgid "Add GPS location"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2390
+#: src/bin/kim_metadata_editor.py:2399
 msgid "Add GPS location…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1866
+#: src/bin/kim_statistics_dialog.py:481
+msgid "Add GPX track…"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:1875
 msgid "Add batch changes"
 msgstr ""
 
@@ -371,7 +379,7 @@ msgstr ""
 msgid "Add images…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:143
+#: src/bin/kim_metadata_editor.py:149
 msgid "Add keywords"
 msgstr ""
 
@@ -383,11 +391,11 @@ msgstr ""
 msgid "Add metadata fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1967
+#: src/bin/kim_metadata_editor.py:1976
 msgid "Add missing"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1968
+#: src/bin/kim_metadata_editor.py:1977
 msgid "Add or replace"
 msgstr ""
 
@@ -395,7 +403,11 @@ msgstr ""
 msgid "Add watermark…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2599
+#: src/bin/kim_journey_dialog.py:2005
+msgid "Add/Edit GPS locations…"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:2608
 msgid "Added to Browser overview"
 msgstr ""
 
@@ -403,7 +415,7 @@ msgstr ""
 msgid "Additional camera and GPS metadata is available in Overview and All tags."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4440
+#: src/bin/kim_metadata_editor.py:4449
 msgid "Additional changes are pending for this image."
 msgstr ""
 
@@ -437,12 +449,24 @@ msgstr ""
 msgid "After Report and notifications"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1091 src/bin/kim_metadata_editor.py:2558
+#: src/bin/kim_journey_dialog.py:1508
+msgid "All cameras"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:1527
+msgid "All dates"
+msgstr ""
+
+#: src/bin/kim_metadata_browser.py:1091 src/bin/kim_metadata_editor.py:2567
 msgid "All fields"
 msgstr ""
 
 #: src/bin/kim_settings_privacy.py:513 src/bin/kim_settings_privacy.py:875
 msgid "All groups"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:453 src/bin/kim_statistics_dialog.py:1338
+msgid "All images"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2692
@@ -474,15 +498,15 @@ msgstr ""
 msgid "All {count} GIF frames decoded. Complete timing declarations could not be qualified."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1808
+#: src/bin/kim_metadata_editor.py:1817
 msgid "Allow a new destination for images where this field is missing"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4177
+#: src/bin/kim_metadata_editor.py:4186
 msgid "Allow new target"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4176
+#: src/bin/kim_metadata_editor.py:4185
 #, python-brace-format
 msgid "Allow new {source} target"
 msgstr ""
@@ -491,8 +515,12 @@ msgstr ""
 msgid "Always"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:584 src/bin/kim_metadata_editor.py:604
+#: src/bin/kim_metadata_editor.py:593 src/bin/kim_metadata_editor.py:613
 msgid "Ambiguous source"
+msgstr ""
+
+#: src/bin/kim_collection_ui.py:435 src/bin/kim_collection_ui.py:553
+msgid "Analyzing image collection"
 msgstr ""
 
 #: src/bin/kim_health_policy.py:143
@@ -531,7 +559,7 @@ msgstr ""
 msgid "Applies to metadata edit plans. Metadata writing is not yet enabled in the Editor."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1305
+#: src/bin/kim_metadata_editor.py:1314
 msgid "Apply changes"
 msgstr ""
 
@@ -567,7 +595,7 @@ msgstr ""
 msgid "Assign a left image and a right image. You can also Ctrl+click two images and choose Compare images."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:732
+#: src/bin/kim_metadata_editor.py:741
 msgid "Associated XMP sidecar"
 msgstr ""
 
@@ -579,10 +607,6 @@ msgstr ""
 msgid "Associated sidecars are not modified."
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:81
-msgid "Association identifier"
-msgstr ""
-
 #: src/bin/kim_contactsheet_dialog.py:73
 msgid "Auto (recommended)"
 msgstr ""
@@ -591,7 +615,7 @@ msgstr ""
 msgid "Auto-rotate using EXIF"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3329
+#: src/bin/kim_action_dialog.py:3335
 msgid "Auto-rotate using EXIF orientation"
 msgstr ""
 
@@ -632,7 +656,7 @@ msgstr ""
 msgid "Available representations"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1297
+#: src/bin/kim_metadata_editor.py:1306
 msgid "Back"
 msgstr ""
 
@@ -652,14 +676,14 @@ msgstr ""
 msgid "Baseline"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1713
+#: src/bin/kim_metadata_editor.py:1722
 #, python-brace-format
 msgid "Batch edit {count} image"
 msgid_plural "Batch edit {count} images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:574
+#: src/bin/kim_metadata_editor.py:583
 msgid "Batch target is ambiguous until a source policy is selected"
 msgstr ""
 
@@ -671,7 +695,7 @@ msgstr ""
 msgid "Below image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1274 src/bin/kim_metadata_editor.py:1288
+#: src/bin/kim_metadata_editor.py:1283 src/bin/kim_metadata_editor.py:1297
 #: src/bin/kim_settings_dialog.py:4184
 msgid "Beside each source"
 msgstr ""
@@ -684,7 +708,7 @@ msgstr ""
 msgid "Blank"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:549 src/bin/kim_video_workflow_ui.py:164
+#: src/bin/kim_metadata_editor.py:558 src/bin/kim_video_workflow_ui.py:164
 #: src/bin/kim_video_workflow_ui.py:842
 msgid "Blocked"
 msgstr ""
@@ -693,23 +717,15 @@ msgstr ""
 msgid "Blocked images and reasons"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:637
+#: src/bin/kim_metadata_editor.py:646
 msgid "Blocked · Resolve overlapping drafts"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:517 src/bin/kim_metadata_editor.py:570
-#: src/bin/kim_metadata_editor.py:579 src/bin/kim_metadata_editor.py:599
-#: src/bin/kim_metadata_editor.py:622 src/bin/kim_metadata_editor.py:704
+#: src/bin/kim_metadata_editor.py:526 src/bin/kim_metadata_editor.py:579
+#: src/bin/kim_metadata_editor.py:588 src/bin/kim_metadata_editor.py:608
+#: src/bin/kim_metadata_editor.py:631 src/bin/kim_metadata_editor.py:713
 #, python-brace-format
 msgid "Blocked · {operation}"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:152
-msgid "Both Live Photo files were published with a warning."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:154
-msgid "Both Live Photo files were published."
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1251
@@ -732,7 +748,7 @@ msgstr ""
 msgid "CSV report (*.csv);;JSON report (*.json);;HTML report (*.html)"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:75
+#: src/bin/kim_metadata_browser.py:75 src/bin/kim_statistics_dialog.py:553
 msgid "Camera"
 msgstr ""
 
@@ -764,16 +780,28 @@ msgstr ""
 msgid "Camera capture information"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:652
+msgid "Camera direction"
+msgstr ""
+
 #: src/bin/kim_metadata_browser.py:1157
 msgid "Camera manufacturer"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2329 src/bin/kim_metadata_editor.py:2335
+#: src/bin/kim_journey_dialog.py:612
+msgid "Camera timeline"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:2338 src/bin/kim_metadata_editor.py:2344
 msgid "Camera, Capture and Location"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4428
+#: src/bin/kim_metadata_editor.py:4437
 msgid "Camera, GPS, and other technical metadata are available in Overview and All fields."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:435
+msgid "Camera:"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:2215
@@ -781,14 +809,13 @@ msgstr ""
 msgid "Camera: {camera}"
 msgstr ""
 
-#: src/bin/kim_compress.py:301 src/bin/kim_live_photo_dialog.py:175
-#: src/bin/kim_live_photo_dialog.py:186 src/bin/kim_metadata_browser.py:973
-#: src/bin/kim_metadata_browser.py:1107 src/bin/kim_metadata_editor.py:3910
-#: src/bin/kim_metadata_editor.py:4626
+#: src/bin/kim_collection_ui.py:647 src/bin/kim_compress.py:301
+#: src/bin/kim_metadata_browser.py:973 src/bin/kim_metadata_browser.py:1107
+#: src/bin/kim_metadata_editor.py:3919 src/bin/kim_metadata_editor.py:4635
 msgid "Cancel"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2517
+#: src/bin/kim_metadata_editor.py:2526
 msgid "Cancel loading"
 msgstr ""
 
@@ -798,6 +825,10 @@ msgstr ""
 
 #: src/bin/kim_compress_core.py:124
 msgid "Cancelled files:"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:2533 src/bin/kim_statistics_dialog.py:2235
+msgid "Cancelling background work…"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2332 src/bin/kim_extensions_dialog.py:4039
@@ -812,12 +843,12 @@ msgstr ""
 msgid "Cannot allocate contact sheet canvas"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:3504 src/bin/kim_metadata_editor.py:2603
-#: src/bin/kim_metadata_editor.py:3345
+#: src/bin/kim_metadata_browser.py:3504 src/bin/kim_metadata_editor.py:2612
+#: src/bin/kim_metadata_editor.py:3354
 msgid "Cannot change overview fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1688
+#: src/bin/kim_metadata_editor.py:1697
 #, python-brace-format
 msgid ""
 "Cannot load this profile:\n"
@@ -836,8 +867,8 @@ msgstr ""
 msgid "Cannot save fields"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1466 src/bin/kim_metadata_editor.py:910
-#: src/bin/kim_metadata_editor.py:3869
+#: src/bin/kim_metadata_browser.py:1466 src/bin/kim_metadata_editor.py:919
+#: src/bin/kim_metadata_editor.py:3878
 msgid "Cannot save metadata preferences"
 msgstr ""
 
@@ -850,7 +881,7 @@ msgstr ""
 msgid "Cannot secure checkpoint directory: {candidate}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4282
+#: src/bin/kim_metadata_editor.py:4291
 #, python-brace-format
 msgid "Canonical targets: {targets}"
 msgstr ""
@@ -875,8 +906,16 @@ msgstr ""
 msgid "Captions beneath each image"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:77
+#: src/bin/kim_metadata_browser.py:77 src/bin/kim_statistics_dialog.py:553
 msgid "Capture date"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:444
+msgid "Capture date:"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:551 src/bin/kim_journey_dialog.py:584
+msgid "Capture timeline"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:2091
@@ -895,15 +934,23 @@ msgstr ""
 msgid "Cell spacing"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:1152
+msgid "Center on selected image"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:728
+msgid "Center on track match"
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:3118
 msgid "Change"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1282
+#: src/bin/kim_metadata_editor.py:1291
 msgid "Change Destination…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:741
+#: src/bin/kim_metadata_editor.py:750
 msgid "Change GPS location"
 msgstr ""
 
@@ -915,8 +962,8 @@ msgstr ""
 msgid "Changes documented for this KIMng development build."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2312 src/bin/kim_metadata_editor.py:4099
-#: src/bin/kim_metadata_editor.py:4407
+#: src/bin/kim_metadata_editor.py:2321 src/bin/kim_metadata_editor.py:4108
+#: src/bin/kim_metadata_editor.py:4416
 msgid "Changes require review and are saved to new image files."
 msgstr ""
 
@@ -1010,7 +1057,7 @@ msgstr[1] ""
 msgid "Check:"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2353 src/bin/kim_metadata_editor.py:3079
+#: src/bin/kim_metadata_editor.py:2362 src/bin/kim_metadata_editor.py:3088
 msgid "Checking GPS location…"
 msgstr ""
 
@@ -1020,10 +1067,6 @@ msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2334
 msgid "Checking image health…"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:175
-msgid "Checking the still and MOV association…"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:1054
@@ -1133,7 +1176,7 @@ msgstr ""
 msgid "Choose a different image for the other comparison slot."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4120
+#: src/bin/kim_metadata_editor.py:4129
 msgid "Choose a metadata source with a single value"
 msgstr ""
 
@@ -1141,24 +1184,32 @@ msgstr ""
 msgid "Choose a preferred destination folder."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1931
+#: src/bin/kim_metadata_editor.py:1940
 msgid "Choose a profile…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:582 src/bin/kim_metadata_editor.py:602
+#: src/bin/kim_metadata_editor.py:591 src/bin/kim_metadata_editor.py:611
 msgid "Choose a specific source for this image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4054
+#: src/bin/kim_metadata_editor.py:4063
 msgid "Choose a stored value or type an intended replacement."
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1996
+msgid "Choose an HTML or JSON report."
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:6251
 msgid "Choose an absolute destination folder."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3609
+#: src/bin/kim_metadata_editor.py:3618
 msgid "Choose an exact representation in All fields to inspect its coordinates. Editing is unavailable for this ambiguous field."
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:763
+msgid "Choose an overview or a statistical category"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:633
@@ -1193,7 +1244,7 @@ msgstr ""
 msgid "Choose one or more images to inspect"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1371 src/bin/kim_video_workflow_ui.py:985
+#: src/bin/kim_metadata_editor.py:1380 src/bin/kim_video_workflow_ui.py:985
 #: src/bin/kim_video_workflow_ui.py:1453
 msgid "Choose output directory"
 msgstr ""
@@ -1203,19 +1254,15 @@ msgstr ""
 msgid "Choose preferred destination folder"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:41
-msgid "Choose the Live Photo output directory"
-msgstr ""
-
 #: src/bin/kim_settings_dialog.py:4194
 msgid "Choose the initial destination for derivative images."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:922
+#: src/bin/kim_metadata_editor.py:931
 msgid "Choose the representation to edit. Other values remain unchanged."
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3280
+#: src/bin/kim_action_dialog.py:3286
 msgid "Choose transformation destination"
 msgstr ""
 
@@ -1227,7 +1274,7 @@ msgstr ""
 msgid "Choose when the detailed processing results window opens automatically."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4148
+#: src/bin/kim_metadata_editor.py:4157
 msgid "Choose where to store this field in Sources & targets before reviewing."
 msgstr ""
 
@@ -1251,7 +1298,7 @@ msgstr ""
 msgid "City"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:142
+#: src/bin/kim_metadata_editor.py:148
 msgid "Clear"
 msgstr ""
 
@@ -1267,12 +1314,20 @@ msgstr ""
 msgid "Clear all"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:512
+msgid "Clear area filter"
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:874
 msgid "Clear collection filter"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:5293 src/bin/kim_settings_dialog.py:5500
 msgid "Clear completed reports"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:546
+msgid "Clear filter"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:3855 src/bin/kim_settings_dialog.py:5504
@@ -1283,7 +1338,11 @@ msgstr ""
 msgid "Clear map cache…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4257
+#: src/bin/kim_journey_dialog.py:975
+msgid "Clear marker selection while retaining active filters"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:4266
 msgid "Clear metadata"
 msgstr ""
 
@@ -1295,16 +1354,16 @@ msgstr ""
 msgid "Clear preferred destination folder"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1811
+#: src/bin/kim_metadata_editor.py:1820
 msgid "Clear removes applicable values from every eligible image in this batch."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1394 src/bin/kim_metadata_editor.py:2231
+#: src/bin/kim_extensions_dialog.py:1394 src/bin/kim_metadata_editor.py:2240
 #: src/bin/kim_settings_dialog.py:1651
 msgid "Clear selection"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4258
+#: src/bin/kim_metadata_editor.py:4267
 #, python-brace-format
 msgid "Clear {field} for {name}? This creates a pending proposal for review."
 msgstr ""
@@ -1317,7 +1376,7 @@ msgstr ""
 msgid "Clearing saved inspection results…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3644
+#: src/bin/kim_metadata_editor.py:3653
 msgid "Clear…"
 msgstr ""
 
@@ -1329,7 +1388,7 @@ msgstr ""
 msgid "Close Settings and discard pending changes. Previously applied changes are retained. Unsaved changes require confirmation."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1123
+#: src/bin/kim_metadata_editor.py:1132
 msgid "Collapse all"
 msgstr ""
 
@@ -1351,6 +1410,10 @@ msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2665
 msgid "Collection finding"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1331
+msgid "Collection property"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2720
@@ -1385,7 +1448,7 @@ msgstr ""
 msgid "Columns"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1236 src/bin/kim_metadata_editor.py:4425
+#: src/bin/kim_metadata_browser.py:1236 src/bin/kim_metadata_editor.py:4434
 msgid "Common metadata fields"
 msgstr ""
 
@@ -1411,6 +1474,10 @@ msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3181
 msgid "Compare previous report…"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:697
+msgid "Compare qualified capture time with the GPX track. This does not assign or modify GPS metadata."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3073
@@ -1471,7 +1538,7 @@ msgstr ""
 msgid "Complete inspection"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:2925 src/bin/kim_metadata_editor.py:2654
+#: src/bin/kim_metadata_browser.py:2925 src/bin/kim_metadata_editor.py:2663
 msgid "Complete metadata loading canceled."
 msgstr ""
 
@@ -1590,7 +1657,7 @@ msgstr ""
 msgid "Configure default settings for image processing."
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:880 src/bin/kim_metadata_editor.py:2323
+#: src/bin/kim_metadata_browser.py:880 src/bin/kim_metadata_editor.py:2332
 #: src/bin/kim_metadata_inspection_ui.py:1475
 msgid "Configure fields…"
 msgstr ""
@@ -1615,7 +1682,7 @@ msgstr ""
 msgid "Configure metadata reading, synchronization and reusable profiles."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2555
+#: src/bin/kim_metadata_editor.py:2564
 msgid "Configure overview fields…"
 msgstr ""
 
@@ -1627,7 +1694,7 @@ msgstr ""
 msgid "Confirm the destination directory."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:983 src/bin/kim_metadata_editor.py:991
+#: src/bin/kim_metadata_editor.py:992 src/bin/kim_metadata_editor.py:1000
 msgid "Conflicting metadata values"
 msgstr ""
 
@@ -1735,12 +1802,8 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:164
-msgid "Copy Live Photo Pair"
-msgstr ""
-
-#: src/kim_livephoto.desktop.in:14
-msgid "Copy Live Photo pair…"
+#: src/bin/kim_journey_dialog.py:1309
+msgid "Copy Coordinates"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:680
@@ -1789,10 +1852,6 @@ msgstr ""
 msgid "Copy to Clipboard"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:186
-msgid "Copying and verifying the Live Photo pair…"
-msgstr ""
-
 #: src/bin/kim_metadata_browser.py:2150 src/bin/kim_metadata_editor.py:123
 #: src/bin/kim_settings_privacy.py:129
 msgid "Copyright"
@@ -1826,7 +1885,7 @@ msgstr ""
 msgid "Could not open Image Statistics."
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:2085 src/bin/kim_metadata_editor.py:3326
+#: src/bin/kim_metadata_browser.py:2085 src/bin/kim_metadata_editor.py:3335
 #, python-brace-format
 msgid "Could not open the GPS viewer: {error}"
 msgstr ""
@@ -1835,25 +1894,26 @@ msgstr ""
 msgid "Could not open the KIMng license."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:982 src/bin/kim_metadata_editor.py:4111
+#: src/bin/kim_collection_ui.py:539
+#, python-brace-format
+msgid "Could not open {title}."
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:991 src/bin/kim_metadata_editor.py:4120
 msgid "Could not read"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:544
+#: src/bin/kim_metadata_editor.py:553
 #, python-brace-format
 msgid "Could not read image: {error}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:993
+#: src/bin/kim_metadata_editor.py:1002
 msgid "Could not read this image"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:2344
 msgid "Could not start the Image Health inspector."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:134
-msgid "Could not verify the published file"
 msgstr ""
 
 #: src/bin/kim_settings_privacy.py:146
@@ -1866,6 +1926,10 @@ msgstr ""
 
 #: src/bin/kim_health_correction.py:331
 msgid "Create 1 correctly named image copy."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:383
+msgid "Create Photo Story…"
 msgstr ""
 
 #: src/kim_createpublish.desktop.in:28
@@ -1888,7 +1952,7 @@ msgstr ""
 msgid "Create a multi-page TIFF…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3689
+#: src/bin/kim_metadata_editor.py:3698
 msgid "Create a new Embedded XMP value"
 msgstr ""
 
@@ -1920,7 +1984,11 @@ msgstr ""
 msgid "Create copies: original images will not be modified."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1805
+#: src/bin/kim_journey_dialog.py:372
+msgid "Create journey report…"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:1814
 msgid "Create missing counterparts"
 msgstr ""
 
@@ -1940,12 +2008,8 @@ msgstr ""
 msgid "Create reusable collections of metadata fields and values."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3692
+#: src/bin/kim_metadata_editor.py:3701
 msgid "Create the missing IPTC or XMP counterpart"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:91
-msgid "Create two byte-for-byte copies. Each file is published separately. If publication stops after the first file, that file may remain."
 msgstr ""
 
 #: src/kim_video_utilities.desktop.in:33
@@ -1969,7 +2033,7 @@ msgstr ""
 msgid "Created: {time}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:445
+#: src/bin/kim_metadata_editor.py:454
 #, python-brace-format
 msgid "Creating the missing {source} counterpart requires separate authorization"
 msgstr ""
@@ -1999,7 +2063,7 @@ msgstr ""
 msgid "Crop image…"
 msgstr ""
 
-#: src/bin/kim_health_correction.py:211 src/bin/kim_metadata_editor.py:1155
+#: src/bin/kim_health_correction.py:211 src/bin/kim_metadata_editor.py:1164
 #: src/bin/kim_settings_dialog.py:6767
 msgid "Current"
 msgstr ""
@@ -2008,48 +2072,48 @@ msgstr ""
 msgid "Current suffix"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1469
+#: src/bin/kim_metadata_editor.py:1478
 msgid "Current values are available under each field."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:551
+#: src/bin/kim_metadata_editor.py:560
 #, python-brace-format
 msgid ""
 "Current: Not checked\n"
 "Planned: {reason}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3088
+#: src/bin/kim_metadata_editor.py:3097
 msgid "Current: no embedded camera coordinates."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:650
+#: src/bin/kim_metadata_editor.py:659
 #, python-brace-format
 msgid ""
 "Current: {current}\n"
 "No change proposed"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:640 src/bin/kim_metadata_editor.py:706
+#: src/bin/kim_metadata_editor.py:649 src/bin/kim_metadata_editor.py:715
 #, python-brace-format
 msgid ""
 "Current: {current}\n"
 "Planned: {planned}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:698
+#: src/bin/kim_metadata_editor.py:707
 #, python-brace-format
 msgid ""
 "Current: {current}\n"
 "The selected operation does not change this image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3086
+#: src/bin/kim_metadata_editor.py:3095
 #, python-brace-format
 msgid "Current: {position}"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3263 src/bin/kim_compress_core.py:220
+#: src/bin/kim_action_dialog.py:3269 src/bin/kim_compress_core.py:220
 #: src/bin/kim_compress_core.py:1005
 msgid "Custom"
 msgstr ""
@@ -2066,7 +2130,7 @@ msgstr ""
 msgid "Custom profiles exported. Pending Settings were not saved."
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3263
+#: src/bin/kim_action_dialog.py:3269
 msgid "Custom rotation"
 msgstr ""
 
@@ -2096,6 +2160,10 @@ msgstr ""
 
 #: src/bin/kim_health_properties.py:256
 msgid "Date consistency: "
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:475
+msgid "Date range"
 msgstr ""
 
 #: src/bin/kim_health_inspection.py:355
@@ -2227,7 +2295,7 @@ msgid "Destination subfolders"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3119 src/bin/kim_metadata_browser.py:1074
-#: src/bin/kim_metadata_editor.py:2550 src/bin/kim_video_workflow_ui.py:269
+#: src/bin/kim_metadata_editor.py:2559 src/bin/kim_video_workflow_ui.py:269
 #: src/bin/kim_video_workflow_ui.py:1370
 msgid "Details"
 msgstr ""
@@ -2264,8 +2332,12 @@ msgstr ""
 msgid "Dimensions"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4005
+#: src/bin/kim_metadata_editor.py:4014
 msgid "Dimensions unavailable"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:553
+msgid "Directory"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:734
@@ -2276,24 +2348,24 @@ msgstr ""
 msgid "Discard GPS change"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3180
+#: src/bin/kim_metadata_editor.py:3189
 msgid "Discard GPS proposal"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3909
+#: src/bin/kim_metadata_editor.py:3918
 msgid "Discard and switch"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1878
+#: src/bin/kim_metadata_editor.py:1887
 msgid "Discard batch changes"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2395
+#: src/bin/kim_metadata_editor.py:2404
 #: src/bin/kim_metadata_inspection_ui.py:1407
 msgid "Discard change"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3181
+#: src/bin/kim_metadata_editor.py:3190
 msgid "Discard this unwritten GPS proposal? Other metadata drafts will be kept."
 msgstr ""
 
@@ -2303,6 +2375,14 @@ msgstr ""
 
 #: src/bin/kim_metadata_browser.py:886
 msgid "Display profile:"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1302
+msgid "Distances are estimates between recorded track points. Disconnected track segments are not joined."
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:135
+msgid "Document name (EXIF IFD0)"
 msgstr ""
 
 #: src/bin/kim_metadata_inspection_ui.py:706
@@ -2318,7 +2398,7 @@ msgstr ""
 msgid "Duplicate checkpoint field."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:425
+#: src/bin/kim_metadata_editor.py:434
 #, python-brace-format
 msgid "Duplicate {tag} values require separate qualification"
 msgstr ""
@@ -2330,11 +2410,11 @@ msgid_plural "Duration: {duration} · {count} audio streams"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_action_dialog.py:3264
+#: src/bin/kim_action_dialog.py:3270
 msgid "EXIF"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3264
+#: src/bin/kim_action_dialog.py:3270
 msgid "EXIF auto-rotation"
 msgstr ""
 
@@ -2362,7 +2442,7 @@ msgstr ""
 msgid "EXIF width differs from primary JPEG width."
 msgstr ""
 
-#: src/bin/kim_location_dialog.py:714
+#: src/bin/kim_location_dialog.py:721
 msgid "Edit GPS location"
 msgstr ""
 
@@ -2370,7 +2450,7 @@ msgstr ""
 msgid "Edit GPS metadata…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4447
+#: src/bin/kim_metadata_editor.py:4456
 msgid "Edit a field on Edit metadata to review its storage target here."
 msgstr ""
 
@@ -2378,7 +2458,7 @@ msgstr ""
 msgid "Edit filename…"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1420 src/bin/kim_metadata_editor.py:2443
+#: src/bin/kim_metadata_browser.py:1420 src/bin/kim_metadata_editor.py:2452
 msgid "Edit metadata"
 msgstr ""
 
@@ -2395,15 +2475,15 @@ msgid "Edit output filename"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:1620 src/bin/kim_metadata_browser.py:895
-#: src/bin/kim_metadata_editor.py:1951
+#: src/bin/kim_metadata_editor.py:1960
 msgid "Edit profile…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2204
+#: src/bin/kim_metadata_editor.py:2213
 msgid "Edit selected images…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:948
+#: src/bin/kim_metadata_editor.py:957
 msgid "Edit this source"
 msgstr ""
 
@@ -2411,26 +2491,35 @@ msgstr ""
 msgid "Edit value…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3770
+#: src/bin/kim_metadata_editor.py:3779
 #, python-brace-format
 msgid "Edit {count} selected images"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4012
+#: src/bin/kim_metadata_editor.py:4021
 #, python-brace-format
 msgid "Editing image {current} of {total}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4152
+#: src/bin/kim_metadata_editor.py:4161
 msgid "Editing requires a qualified image format."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4115
+#: src/bin/kim_metadata_editor.py:4124
 #, python-brace-format
 msgid "Editing: {source}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:733 src/bin/kim_metadata_editor.py:747
+#: src/bin/kim_collection_ui.py:459 src/bin/kim_collection_ui.py:474
+#, python-brace-format
+msgid "Elapsed: {duration}"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:674
+msgid "Elevation profile"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:742 src/bin/kim_metadata_editor.py:756
 msgid "Embedded EXIF GPS"
 msgstr ""
 
@@ -2443,15 +2532,15 @@ msgstr ""
 msgid "Embedded caption"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:933 src/bin/kim_metadata_editor.py:3138
+#: src/bin/kim_metadata_editor.py:942 src/bin/kim_metadata_editor.py:3147
 msgid "Embedded image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:732
+#: src/bin/kim_metadata_editor.py:741
 msgid "Embedded image GPS"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:746
+#: src/bin/kim_metadata_editor.py:755
 msgid "Embedded image GPS; associated sidecars remain unchanged"
 msgstr ""
 
@@ -2565,17 +2654,9 @@ msgstr ""
 msgid "Exact ICC extraction could not be established. The profile may be malformed or unsupported."
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:85
-msgid "Exact MOV output"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:85
-msgid "Exact still output"
-msgstr ""
-
-#: src/bin/kim_metadata_editor.py:419
+#: src/bin/kim_metadata_editor.py:428
 #, python-brace-format
-msgid "Exact {tag} editing is currently qualified for JPEG images"
+msgid "Exact {tag} editing is currently qualified for JPEG and TIFF images"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:4989
@@ -2587,7 +2668,7 @@ msgstr ""
 msgid "Example: {path}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1261
+#: src/bin/kim_metadata_editor.py:1270
 msgid "Exclude blocked images from this operation"
 msgstr ""
 
@@ -2601,6 +2682,10 @@ msgid "Exclude {count} blocked image from this operation"
 msgid_plural "Exclude {count} blocked images from this operation"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/bin/kim_statistics_dialog.py:259
+msgid "Excluded"
+msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1427
 #, python-brace-format
@@ -2637,16 +2722,16 @@ msgstr ""
 msgid "Existing LibRaw backend decoded the image raster. Complete proprietary RAW structure validation is not provided."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1534
+#: src/bin/kim_metadata_editor.py:1543
 #, python-brace-format
 msgid "Existing representations left unchanged: {untouched}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:661
+#: src/bin/kim_metadata_editor.py:670
 msgid "Existing values conflict; choose Replace with a value or Clear to resolve explicitly"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1122
+#: src/bin/kim_metadata_editor.py:1131
 msgid "Expand all"
 msgstr ""
 
@@ -2654,7 +2739,7 @@ msgstr ""
 msgid "Expand execution details automatically"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1467
+#: src/bin/kim_metadata_editor.py:1476
 msgid "Expand the image to inspect its field details."
 msgstr ""
 
@@ -2676,6 +2761,10 @@ msgstr ""
 
 #: src/bin/kim_settings_checkpoints.py:950
 msgid "Export exceeds its size limit."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:361
+msgid "Export geographic data…"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:4122
@@ -2701,7 +2790,14 @@ msgstr ""
 #: src/bin/kim_extensions_dialog.py:4115 src/bin/kim_extensions_dialog.py:4150
 #: src/bin/kim_extensions_dialog.py:4159 src/bin/kim_extensions_dialog.py:4170
 #: src/bin/kim_extensions_dialog.py:4212 src/bin/kim_extensions_dialog.py:4218
+#: src/bin/kim_statistics_dialog.py:1996 src/bin/kim_statistics_dialog.py:2002
+#: src/bin/kim_statistics_dialog.py:2013 src/bin/kim_statistics_dialog.py:2018
+#: src/bin/kim_statistics_dialog.py:2047
 msgid "Export report"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:772
+msgid "Export report…"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:1110
@@ -2857,17 +2953,25 @@ msgstr ""
 msgid "Filenames: Generated individually. Edit filenames in Review Changes."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:140
+#: src/bin/kim_metadata_editor.py:146
 msgid "Fill empty"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:670
+#: src/bin/kim_metadata_editor.py:679
 #, python-brace-format
 msgid "Fill empty does not apply to {state} values"
 msgstr ""
 
 #: src/bin/kim_video_contactsheet.py:1210
 msgid "Fill with center crop"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:505
+msgid "Filter to the current geographic extent. Panning the map will not change this filter."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:501
+msgid "Filter to visible map area"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3026
@@ -2892,6 +2996,14 @@ msgstr ""
 msgid "Findings"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:568
+msgid "First capture"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:486
+msgid "First capture date"
+msgstr ""
+
 #: src/bin/kim_video_contactsheet.py:1209
 msgid "Fit without cropping"
 msgstr ""
@@ -2908,19 +3020,19 @@ msgstr ""
 msgid "Flat"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3265
+#: src/bin/kim_action_dialog.py:3271
 msgid "Flip Vertically"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3331
+#: src/bin/kim_action_dialog.py:3337
 msgid "Flip vertically"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3266
+#: src/bin/kim_action_dialog.py:3272
 msgid "Flop Horizontally"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3333
+#: src/bin/kim_action_dialog.py:3339
 msgid "Flop horizontally"
 msgstr ""
 
@@ -2972,12 +3084,12 @@ msgstr ""
 msgid "French"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4118
+#: src/bin/kim_metadata_editor.py:4127
 #, python-brace-format
 msgid "From: {source} · read only"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1493 src/bin/kim_metadata_editor.py:1528
+#: src/bin/kim_metadata_editor.py:1502 src/bin/kim_metadata_editor.py:1537
 #, python-brace-format
 msgid "Full path: {path}"
 msgstr ""
@@ -2991,6 +3103,10 @@ msgstr ""
 msgid "GIF timing inventory differs from decoded frame count."
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:631
+msgid "GPS Browser…"
+msgstr ""
+
 #: src/bin/kim_metadata_browser.py:84
 msgid "GPS altitude"
 msgstr ""
@@ -2999,9 +3115,13 @@ msgstr ""
 msgid "GPS consistency: "
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:740 src/bin/kim_metadata_editor.py:2290
-#: src/bin/kim_metadata_editor.py:2351
+#: src/bin/kim_metadata_editor.py:749 src/bin/kim_metadata_editor.py:2299
+#: src/bin/kim_metadata_editor.py:2360
 msgid "GPS location"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:2066
+msgid "GPS location tools"
 msgstr ""
 
 #: src/bin/kim_metadata_inspection_ui.py:1444
@@ -3018,15 +3138,15 @@ msgstr ""
 msgid "GPS position"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3266
+#: src/bin/kim_metadata_editor.py:3275
 msgid "GPS proposal belongs to a different image."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3270
+#: src/bin/kim_metadata_editor.py:3279
 msgid "GPS proposal changed"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3265
+#: src/bin/kim_metadata_editor.py:3274
 msgid "GPS proposal mismatch"
 msgstr ""
 
@@ -3059,6 +3179,10 @@ msgstr ""
 msgid "General preferences were published, but their final verification failed."
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:256
+msgid "Geotagged"
+msgstr ""
+
 #: src/bin/kim_metadata_inspection_ui.py:92
 msgid "German"
 msgstr ""
@@ -3077,6 +3201,10 @@ msgstr ""
 #: src/bin/kim_metadata_inspection_ui.py:939
 msgctxt "Tag column"
 msgid "Group"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:426
+msgid "Group by:"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:1157
@@ -3103,6 +3231,10 @@ msgstr ""
 
 #: src/bin/kim_ui.py:30
 msgid "Higher quality generally preserves more detail but creates larger files. Lower quality generally makes smaller files but may lose detail. Results vary by image and format."
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:137
+msgid "Host computer (EXIF IFD0)"
 msgstr ""
 
 #: src/bin/kim_health_inspection.py:786
@@ -3143,7 +3275,8 @@ msgstr ""
 msgid "If a planned filename already exists:"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3117 src/bin/kim_metadata_editor.py:1450
+#: src/bin/kim_extensions_dialog.py:3117 src/bin/kim_metadata_editor.py:1459
+#: src/bin/kim_statistics_dialog.py:553
 msgid "Image"
 msgstr ""
 
@@ -3169,6 +3302,7 @@ msgid "Image Health cache usage has not been checked."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:4378 src/bin/kim_extensions_dialog.py:4630
+#: src/bin/kim_statistics_dialog.py:639
 msgid "Image Journey…"
 msgstr ""
 
@@ -3208,7 +3342,7 @@ msgstr ""
 msgid "Image dimensions are declared in a metadata directory where the JPEG specification does not expect them. Compare the independent image properties result."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:548
+#: src/bin/kim_metadata_editor.py:557
 msgid "Image eligibility"
 msgstr ""
 
@@ -3248,13 +3382,17 @@ msgstr ""
 msgid "Image operations"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4604
+#: src/bin/kim_metadata_editor.py:4613
 #, python-brace-format
 msgid "Image or sidecars changed during review preparation: {source}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2243 src/bin/kim_metadata_editor.py:4022
+#: src/bin/kim_metadata_editor.py:2252 src/bin/kim_metadata_editor.py:4031
 msgid "Image preview"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:295
+msgid "Image previews"
 msgstr ""
 
 #: src/bin/kim_settings_checkpoints.py:238 src/bin/kim_settings_dialog.py:2046
@@ -3275,7 +3413,7 @@ msgstr ""
 msgid "Image rating"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:2366
+#: src/bin/kim_metadata_browser.py:2366 src/bin/kim_statistics_dialog.py:1004
 msgid "Image statistics"
 msgstr ""
 
@@ -3291,18 +3429,24 @@ msgstr ""
 msgid "Image tools, right where you need them."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1526
+#: src/bin/kim_metadata_editor.py:1535
 #, python-brace-format
 msgid "Image: {image}"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2666 src/bin/kim_extensions_dialog.py:2729
-#: src/bin/kim_extensions_dialog.py:3302 src/bin/kim_metadata_editor.py:2219
+#: src/bin/kim_extensions_dialog.py:3302 src/bin/kim_journey_dialog.py:970
+#: src/bin/kim_metadata_editor.py:2228 src/bin/kim_statistics_dialog.py:254
+#: src/bin/kim_statistics_dialog.py:1285
 msgid "Images"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1348
 msgid "Images and XMP sidecars (*)"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:540 src/bin/kim_statistics_dialog.py:1752
+msgid "Images in selected group"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:4554
@@ -3366,7 +3510,7 @@ msgstr ""
 msgid "Incomplete contact sheet frame inventory"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3159
+#: src/bin/kim_metadata_editor.py:3168
 msgid "Incomplete coordinate pair"
 msgstr ""
 
@@ -3403,7 +3547,7 @@ msgstr ""
 msgid "Inspect embedded ICC profile headers, tag boundaries and supported color-space interpretation."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4129
+#: src/bin/kim_metadata_editor.py:4138
 #, python-brace-format
 msgid "Inspect or choose among {count} metadata representation"
 msgid_plural "Inspect or choose among {count} metadata representations"
@@ -3424,6 +3568,10 @@ msgstr ""
 
 #: src/bin/kim_health_policy.py:99
 msgid "Inspect supported embedded EXIF JPEG thumbnail references."
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:780
+msgid "Inspect the original selection again after making changes"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:655
@@ -3466,12 +3614,24 @@ msgstr ""
 msgid "Inspection complete"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:1632 src/bin/kim_statistics_dialog.py:1000
+msgid "Inspection could not be completed"
+msgstr ""
+
 #: src/bin/kim_dates_unified.py:1594
 msgid "Inspection failed"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:275 src/bin/kim_health_inspection.py:226
 msgid "Inspection failure"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:258
+msgid "Inspection failures"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:986
+msgid "Inspection in progress. Results are provisional."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:2339
@@ -3585,7 +3745,7 @@ msgstr ""
 msgid "Invalid contact sheet setting: {key}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1380
+#: src/bin/kim_metadata_editor.py:1389
 msgid "Invalid destination"
 msgstr ""
 
@@ -3782,6 +3942,18 @@ msgstr ""
 msgid "Japanese"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:277
+msgid "Journey map"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:2407
+msgid "Journey observations are already available. Choose which geographic information to publish."
+msgstr ""
+
+#: src/bin/kim_all:84
+msgid "KDialog is required to open About KIMng."
+msgstr ""
+
 #: src/bin/kim_all:54
 msgid "KIMng"
 msgstr ""
@@ -3790,7 +3962,7 @@ msgstr ""
 msgid "KIMng - Add metadata fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1706
+#: src/bin/kim_metadata_editor.py:1715
 msgid "KIMng - Batch edit images"
 msgstr ""
 
@@ -3830,7 +4002,7 @@ msgstr ""
 msgid "KIMng - Create Video Contact Sheet - Settings"
 msgstr ""
 
-#: src/kim_createpublish.desktop.in:7 src/kim_livephoto.desktop.in:7
+#: src/kim_createpublish.desktop.in:7
 msgid "KIMng - Create/Publish"
 msgstr ""
 
@@ -3846,15 +4018,23 @@ msgstr ""
 msgid "KIMng - Image Health - Report comparison"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:205
+msgid "KIMng - Image journey map"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:224
+msgid "KIMng - Image statistics"
+msgstr ""
+
 #: src/kim_locationgps.desktop.in:7
 msgid "KIMng - Location/GPS"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1043
+#: src/bin/kim_metadata_editor.py:1052
 msgid "KIMng - Metadata Editor - Review Changes"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1449 src/bin/kim_metadata_editor.py:3847
+#: src/bin/kim_metadata_browser.py:1449 src/bin/kim_metadata_editor.py:3856
 msgid "KIMng - Metadata sources"
 msgstr ""
 
@@ -3870,7 +4050,7 @@ msgstr ""
 msgid "KIMng - Recipes"
 msgstr ""
 
-#: src/bin/kim_location_dialog.py:505
+#: src/bin/kim_location_dialog.py:512
 msgid "KIMng - Reduce GPS accuracy"
 msgstr ""
 
@@ -3929,7 +4109,7 @@ msgstr ""
 msgid "KIMng Metadata Browser requires PySide6. Install the KIMng Qt runtime and try again."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2191
+#: src/bin/kim_metadata_editor.py:2200
 msgid "KIMng Metadata Editor"
 msgstr ""
 
@@ -3981,21 +4161,16 @@ msgstr ""
 msgid "KIMng – Image Health – Grouped findings"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:35
-#, python-brace-format
-msgid "KIMng – {action} – Settings"
-msgstr ""
-
-#: src/bin/kim_metadata_editor.py:3908
+#: src/bin/kim_metadata_editor.py:3917
 msgid "Keep original draft"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3903
+#: src/bin/kim_metadata_editor.py:3912
 #, python-brace-format
 msgid "Keep the pending {field} edit for {source}?"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:497 src/bin/kim_metadata_editor.py:672
+#: src/bin/kim_metadata_editor.py:506 src/bin/kim_metadata_editor.py:681
 msgid "Keyword operations are available only for Keywords"
 msgstr ""
 
@@ -4038,11 +4213,19 @@ msgstr ""
 msgid "Large metadata arrays not inspected"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:602
+msgid "Last capture"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:487
+msgid "Last capture date"
+msgstr ""
+
 #: src/bin/kim_video_contactsheet.py:1197
 msgid "Layout"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:139 src/bin/kim_metadata_editor.py:647
+#: src/bin/kim_metadata_editor.py:145 src/bin/kim_metadata_editor.py:656
 msgid "Leave unchanged"
 msgstr ""
 
@@ -4051,7 +4234,7 @@ msgstr ""
 msgid "Left image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:515 src/bin/kim_metadata_editor.py:692
+#: src/bin/kim_metadata_editor.py:524 src/bin/kim_metadata_editor.py:701
 #, python-brace-format
 msgid "Legacy IPTC limit is {limit} UTF-8 bytes"
 msgstr ""
@@ -4089,23 +4272,11 @@ msgstr ""
 msgid "Limited individual checks may occur on images with warnings or advisories. This differs from the overall Not fully checked status."
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:194
-msgid "Live Photo publication cancelled before any file was published."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:149
-msgid "Live Photo publication stopped after cancellation."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:150
-msgid "Live Photo publication was incomplete."
-msgstr ""
-
 #: src/bin/kim_settings_dialog.py:4429
 msgid "Load OpenStreetMap tiles automatically when displaying maps."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2520
+#: src/bin/kim_metadata_editor.py:2529
 msgid "Load all fields"
 msgstr ""
 
@@ -4125,7 +4296,7 @@ msgstr ""
 msgid "Load maps automatically"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1995
+#: src/bin/kim_metadata_editor.py:2004
 msgid "Load profile values into the fields below, then review the proposed changes."
 msgstr ""
 
@@ -4137,7 +4308,7 @@ msgstr ""
 msgid "Load selected preferences"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1973
+#: src/bin/kim_metadata_editor.py:1982
 msgid "Load values"
 msgstr ""
 
@@ -4145,18 +4316,18 @@ msgstr ""
 msgid "Loaded images"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2048
+#: src/bin/kim_metadata_editor.py:2057
 #, python-brace-format
 msgid "Loaded {count} field. Check the values and target permissions below before adding batch changes."
 msgid_plural "Loaded {count} fields. Check the values and target permissions below before adding batch changes."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_browser.py:2959 src/bin/kim_metadata_editor.py:2747
+#: src/bin/kim_metadata_browser.py:2959 src/bin/kim_metadata_editor.py:2756
 msgid "Loading all metadata…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2201
+#: src/bin/kim_metadata_editor.py:2210
 msgid "Loading images…"
 msgstr ""
 
@@ -4164,11 +4335,11 @@ msgstr ""
 msgid "Loading metadata field catalog…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3029
+#: src/bin/kim_metadata_editor.py:3038
 msgid "Loading metadata for the selected operation…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4414
+#: src/bin/kim_metadata_editor.py:4423
 msgid "Loading metadata for this image…"
 msgstr ""
 
@@ -4178,20 +4349,20 @@ msgid "Loading metadata for {name}…"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:929 src/bin/kim_metadata_browser.py:3056
-#: src/bin/kim_metadata_browser.py:3064 src/bin/kim_metadata_editor.py:2304
-#: src/bin/kim_metadata_editor.py:4026
+#: src/bin/kim_metadata_browser.py:3064 src/bin/kim_metadata_editor.py:2313
+#: src/bin/kim_metadata_editor.py:4035
 #: src/bin/kim_metadata_inspection_ui.py:1278
 #: src/bin/kim_metadata_inspection_ui.py:1481
 msgid "Loading metadata…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3544
+#: src/bin/kim_metadata_editor.py:3553
 msgid "Loading pinned value…"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3978 src/bin/kim_extensions_dialog.py:4029
 #: src/bin/kim_metadata_browser.py:1926 src/bin/kim_metadata_browser.py:2937
-#: src/bin/kim_metadata_browser.py:3026 src/bin/kim_metadata_editor.py:3992
+#: src/bin/kim_metadata_browser.py:3026 src/bin/kim_metadata_editor.py:4001
 msgid "Loading preview…"
 msgstr ""
 
@@ -4199,8 +4370,8 @@ msgstr ""
 msgid "Loading video frames…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2344 src/bin/kim_metadata_editor.py:3511
-#: src/bin/kim_metadata_editor.py:3538 src/bin/kim_metadata_editor.py:4124
+#: src/bin/kim_metadata_editor.py:2353 src/bin/kim_metadata_editor.py:3520
+#: src/bin/kim_metadata_editor.py:3547 src/bin/kim_metadata_editor.py:4133
 #: src/bin/kim_video_workflow_ui.py:788
 msgid "Loading…"
 msgstr ""
@@ -4213,6 +4384,10 @@ msgstr ""
 #: src/bin/kim_settings_dialog.py:4398 src/bin/kim_settings_dialog.py:5183
 #: src/bin/kim_settings_dialog.py:5653
 msgid "Location and maps"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:460
+msgid "Location gap:"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:6485
@@ -4243,10 +4418,6 @@ msgstr ""
 msgid "Lossy"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:38 src/bin/kim_live_photo_dialog.py:84
-msgid "MOV source"
-msgstr ""
-
 #: src/bin/kim_metadata_inspection_ui.py:169
 msgid "MakerNotes"
 msgstr ""
@@ -4259,12 +4430,24 @@ msgstr ""
 msgid "Map cache usage has not been checked."
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:290
+msgid "Map markers:"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:454
+msgid "Mapped images"
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:4423
 msgid "Maps"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4144
+#: src/bin/kim_metadata_editor.py:4153
 msgid "Marked to clear. The change remains pending until Review changes."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:693
+msgid "Match capture to track"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:366 src/bin/kim_metadata_browser.py:381
@@ -4277,6 +4460,18 @@ msgstr ""
 
 #: src/bin/kim_compress_core.py:218
 msgid "Maximum"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:711
+msgid "Maximum GPX interpolation gap"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:723
+msgid "Maximum gap:"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:715
+msgid "Maximum permitted interval between recorded fixes. Zero permits exact timestamps only."
 msgstr ""
 
 #: src/bin/kim_contactsheet_dialog.py:74
@@ -4292,6 +4487,10 @@ msgstr ""
 #: src/bin/kim_settings_dialog.py:5149 src/bin/kim_settings_dialog.py:5182
 #: src/bin/kim_settings_dialog.py:5645 src/bin/kim_settings_dialog.py:6789
 msgid "Metadata"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:621
+msgid "Metadata Browser…"
 msgstr ""
 
 #: src/bin/kim_health_policy.py:178
@@ -4314,7 +4513,7 @@ msgstr ""
 msgid "Metadata catalog details"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2477 src/bin/kim_metadata_editor.py:4489
+#: src/bin/kim_metadata_editor.py:2486 src/bin/kim_metadata_editor.py:4498
 msgid "Metadata changes require review. New files only."
 msgstr ""
 
@@ -4326,7 +4525,7 @@ msgstr ""
 msgid "Metadata compliance…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4416
+#: src/bin/kim_metadata_editor.py:4425
 msgid "Metadata could not be read for this image."
 msgstr ""
 
@@ -4389,7 +4588,7 @@ msgstr ""
 msgid "Metadata preferences: {path}"
 msgstr ""
 
-#: src/bin/kim_health_policy.py:146 src/bin/kim_metadata_editor.py:1924
+#: src/bin/kim_health_policy.py:146 src/bin/kim_metadata_editor.py:1933
 #: src/bin/kim_settings_dialog.py:359
 msgid "Metadata profile"
 msgstr ""
@@ -4424,8 +4623,8 @@ msgstr ""
 msgid "Metadata reading preferences changed. Reopen the preferences before saving."
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:1233 src/bin/kim_metadata_editor.py:865
-#: src/bin/kim_metadata_editor.py:868 src/bin/kim_metadata_editor.py:4422
+#: src/bin/kim_metadata_browser.py:1233 src/bin/kim_metadata_editor.py:874
+#: src/bin/kim_metadata_editor.py:877 src/bin/kim_metadata_editor.py:4431
 #: src/bin/kim_settings_dialog.py:2272 src/bin/kim_settings_dialog.py:5483
 #: src/bin/kim_settings_dialog.py:6651
 msgid "Metadata reading priority"
@@ -4444,15 +4643,15 @@ msgstr ""
 msgid "Metadata representations"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4633
+#: src/bin/kim_metadata_editor.py:4642
 msgid "Metadata review"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:541
+#: src/bin/kim_metadata_editor.py:550
 msgid "Metadata scan is incomplete."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:862
+#: src/bin/kim_metadata_editor.py:871
 msgid "Metadata settings"
 msgstr ""
 
@@ -4464,13 +4663,13 @@ msgstr ""
 msgid "Metadata tag ordering"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1530
+#: src/bin/kim_metadata_editor.py:1539
 #, python-brace-format
 msgid "Metadata targets: {targets}"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:2634 src/bin/kim_metadata_editor.py:3513
-#: src/bin/kim_metadata_editor.py:3541
+#: src/bin/kim_metadata_browser.py:2634 src/bin/kim_metadata_editor.py:3522
+#: src/bin/kim_metadata_editor.py:3550
 msgid "Metadata unavailable"
 msgstr ""
 
@@ -4491,7 +4690,7 @@ msgstr ""
 msgid "Metadata was inspected, but complete validation was not established."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1252
+#: src/bin/kim_metadata_editor.py:1261
 msgid "Metadata writing is not yet available. Your proposed changes remain in the Editor."
 msgstr ""
 
@@ -4507,39 +4706,39 @@ msgstr ""
 msgid "Missing metadata declarations"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:283
+#: src/bin/kim_metadata_editor.py:289
 #, python-brace-format
 msgid "Mixed ({count} populated with different values)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:280
+#: src/bin/kim_metadata_editor.py:286
 #, python-brace-format
 msgid "Mixed ({detail})"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1628
+#: src/bin/kim_metadata_editor.py:1637
 msgid "Mixed values"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:623
+#: src/bin/kim_metadata_editor.py:632
 msgid "More than one pending draft targets this representation"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:873 src/bin/kim_metadata_inspection_ui.py:668
+#: src/bin/kim_metadata_editor.py:882 src/bin/kim_metadata_inspection_ui.py:668
 #: src/bin/kim_settings_dialog.py:2332
 msgid "Move down"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:872 src/bin/kim_metadata_inspection_ui.py:667
+#: src/bin/kim_metadata_editor.py:881 src/bin/kim_metadata_inspection_ui.py:667
 #: src/bin/kim_settings_dialog.py:2327
 msgid "Move up"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3608
+#: src/bin/kim_metadata_editor.py:3617
 msgid "Multiple GPS representations"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3585 src/bin/kim_metadata_editor.py:3591
+#: src/bin/kim_metadata_editor.py:3594 src/bin/kim_metadata_editor.py:3600
 msgid "Multiple representations. See Details."
 msgstr ""
 
@@ -4547,7 +4746,7 @@ msgstr ""
 msgid "Multiple same-stem XMP sidecars found."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4389
+#: src/bin/kim_metadata_editor.py:4398
 #, python-brace-format
 msgid "Multiple values ({sources}), choose a source on Edit metadata"
 msgstr ""
@@ -4597,7 +4796,7 @@ msgstr ""
 msgid "Never automatically"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:409
+#: src/bin/kim_metadata_editor.py:415
 #, python-brace-format
 msgid "New destination {source}: {tag} requires explicit authorization"
 msgstr ""
@@ -4610,11 +4809,11 @@ msgstr ""
 msgid "New profile name:"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1956
+#: src/bin/kim_metadata_editor.py:1965
 msgid "New profile…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:453
+#: src/bin/kim_metadata_editor.py:462
 #, python-brace-format
 msgid "New {source}: {tag}"
 msgstr ""
@@ -4623,8 +4822,12 @@ msgstr ""
 msgid "New…"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:745 src/bin/kim_metadata_editor.py:2258
+#: src/bin/kim_metadata_browser.py:745 src/bin/kim_metadata_editor.py:2267
 msgid "Next"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:593
+msgid "Next capture"
 msgstr ""
 
 #: src/bin/kim_compress_core.py:1016
@@ -4667,7 +4870,7 @@ msgstr ""
 msgid "No associated sidecars."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:743
+#: src/bin/kim_metadata_editor.py:752
 msgid "No camera GPS coordinates recorded."
 msgstr ""
 
@@ -4675,21 +4878,21 @@ msgstr ""
 msgid "No camera or capture details are present."
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3327
+#: src/bin/kim_action_dialog.py:3333
 msgid "No change (0°)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:480 src/bin/kim_metadata_editor.py:486
-#: src/bin/kim_metadata_editor.py:492 src/bin/kim_metadata_editor.py:507
-#: src/bin/kim_metadata_editor.py:695
+#: src/bin/kim_metadata_editor.py:489 src/bin/kim_metadata_editor.py:495
+#: src/bin/kim_metadata_editor.py:501 src/bin/kim_metadata_editor.py:516
+#: src/bin/kim_metadata_editor.py:704
 msgid "No change required"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1514
+#: src/bin/kim_metadata_editor.py:1523
 msgid "No change required. This operation will not create a copy."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4446
+#: src/bin/kim_metadata_editor.py:4455
 msgid "No changes proposed for this image."
 msgstr ""
 
@@ -4737,12 +4940,12 @@ msgstr ""
 msgid "No general configuration was published."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1629 src/bin/kim_metadata_editor.py:2493
-#: src/bin/kim_metadata_editor.py:4019
+#: src/bin/kim_metadata_editor.py:1638 src/bin/kim_metadata_editor.py:2502
+#: src/bin/kim_metadata_editor.py:4028
 msgid "No images selected"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2580
+#: src/bin/kim_metadata_editor.py:2589
 msgid "No language qualification"
 msgstr ""
 
@@ -4762,11 +4965,11 @@ msgstr ""
 msgid "No metadata representations found."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:848
+#: src/bin/kim_metadata_editor.py:857
 msgid "No metadata values are present."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:156 src/bin/kim_metadata_editor.py:1484
+#: src/bin/kim_metadata_editor.py:162 src/bin/kim_metadata_editor.py:1493
 msgid "No output planned"
 msgstr ""
 
@@ -4780,15 +4983,15 @@ msgstr ""
 msgid "No problems detected"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:140
-msgid "No publication recorded"
+#: src/bin/kim_journey_dialog.py:620 src/bin/kim_journey_dialog.py:2296
+msgid "No qualified capture dates"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1615
+#: src/bin/kim_metadata_editor.py:1624
 msgid "No qualified metadata writer"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:546
+#: src/bin/kim_metadata_editor.py:555
 msgid "No qualified metadata writer for this image format"
 msgstr ""
 
@@ -4808,7 +5011,7 @@ msgstr ""
 msgid "No specified values"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:575
+#: src/bin/kim_metadata_editor.py:584
 msgid "No target selected"
 msgstr ""
 
@@ -4820,7 +5023,7 @@ msgstr ""
 msgid "No verified embedded camera coordinates in this view."
 msgstr ""
 
-#: src/bin/kim_album_dialog.py:77 src/bin/kim_metadata_editor.py:4281
+#: src/bin/kim_album_dialog.py:77 src/bin/kim_metadata_editor.py:4290
 msgid "None"
 msgstr ""
 
@@ -4850,15 +5053,15 @@ msgid "Not a regular sidecar file: "
 msgstr ""
 
 #: src/bin/kim_health_policy.py:154 src/bin/kim_health_policy.py:167
-#: src/bin/kim_metadata_editor.py:552
+#: src/bin/kim_metadata_editor.py:561
 msgid "Not applicable"
 msgstr ""
 
-#: src/bin/kim_health_policy.py:159 src/bin/kim_metadata_editor.py:549
+#: src/bin/kim_health_policy.py:159 src/bin/kim_metadata_editor.py:558
 msgid "Not checked"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4423 src/bin/kim_settings_dialog.py:4199
+#: src/bin/kim_metadata_editor.py:4432 src/bin/kim_settings_dialog.py:4199
 #: src/bin/kim_settings_dialog.py:4283
 msgid "Not configured"
 msgstr ""
@@ -4881,12 +5084,12 @@ msgid "Not included: {name}"
 msgstr ""
 
 #: src/bin/kim_health_policy.py:153 src/bin/kim_metadata_browser.py:2211
-#: src/bin/kim_metadata_browser.py:3417 src/bin/kim_metadata_editor.py:400
-#: src/bin/kim_metadata_editor.py:638 src/bin/kim_metadata_editor.py:648
-#: src/bin/kim_metadata_editor.py:696 src/bin/kim_metadata_editor.py:711
-#: src/bin/kim_metadata_editor.py:981 src/bin/kim_metadata_editor.py:3403
-#: src/bin/kim_metadata_editor.py:3518 src/bin/kim_metadata_editor.py:3549
-#: src/bin/kim_metadata_editor.py:4122 src/bin/kim_metadata_editor.py:4392
+#: src/bin/kim_metadata_browser.py:3417 src/bin/kim_metadata_editor.py:406
+#: src/bin/kim_metadata_editor.py:647 src/bin/kim_metadata_editor.py:657
+#: src/bin/kim_metadata_editor.py:705 src/bin/kim_metadata_editor.py:720
+#: src/bin/kim_metadata_editor.py:990 src/bin/kim_metadata_editor.py:3412
+#: src/bin/kim_metadata_editor.py:3527 src/bin/kim_metadata_editor.py:3558
+#: src/bin/kim_metadata_editor.py:4131 src/bin/kim_metadata_editor.py:4401
 #: src/bin/kim_metadata_inspection_ui.py:337
 #: src/bin/kim_metadata_inspection_ui.py:389
 #: src/bin/kim_metadata_inspection_ui.py:405
@@ -4903,6 +5106,10 @@ msgstr ""
 msgid "Not specified"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:296
+msgid "Numbered locations"
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:7360
 msgid "OK"
 msgstr ""
@@ -4914,6 +5121,10 @@ msgstr ""
 
 #: src/bin/kim_settings_dialog.py:4848 src/bin/kim_settings_dialog.py:6491
 msgid "Offer to open destination folders"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1293
+msgid "Offsetless timestamps use recorded camera clocks. Images from different physical cameras of the same model may be grouped together."
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:6534 src/bin/kim_settings_dialog.py:6659
@@ -4933,7 +5144,7 @@ msgstr ""
 msgid "One or more metadata fields use a data type different from the specification. Their interpretation may vary between applications."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1582
+#: src/bin/kim_metadata_editor.py:1591
 msgid "One value per line"
 msgstr ""
 
@@ -4945,8 +5156,8 @@ msgstr ""
 msgid "Only included preferences will be restored."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1250 src/bin/kim_metadata_editor.py:1500
-#: src/bin/kim_metadata_editor.py:1557
+#: src/bin/kim_metadata_editor.py:1259 src/bin/kim_metadata_editor.py:1509
+#: src/bin/kim_metadata_editor.py:1566
 msgid "Only qualified embedded descriptive metadata changes will be written."
 msgstr ""
 
@@ -4970,12 +5181,20 @@ msgstr ""
 msgid "Open After Report:"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2504
+#: src/bin/kim_metadata_editor.py:2513
 msgid "Open All fields to inspect complete metadata."
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:965
 msgid "Open All tags to read complete metadata."
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:634
+msgid "Open GPS metadata and the map for the selected images"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:630
+msgid "Open GPX track…"
 msgstr ""
 
 #: src/bin/kim_settings_pages.py:246
@@ -4990,8 +5209,16 @@ msgstr ""
 msgid "Open images"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:1304
+msgid "Open in Browser"
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:5260 src/bin/kim_settings_dialog.py:5499
 msgid "Open latest report"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:626
+msgid "Open metadata for the selected images"
 msgstr ""
 
 #: src/bin/kim_settings_pages.py:222
@@ -5047,7 +5274,7 @@ msgstr ""
 msgid "Original videos are not modified. Approved output filenames will not change."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1103
+#: src/bin/kim_metadata_editor.py:1112
 msgid "Originals untouched. New files only."
 msgstr ""
 
@@ -5055,11 +5282,11 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3648
+#: src/bin/kim_metadata_editor.py:3657
 msgid "Other metadata sources (0)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:918
+#: src/bin/kim_metadata_editor.py:927
 #, python-brace-format
 msgid "Other metadata sources for {field}"
 msgstr ""
@@ -5090,9 +5317,13 @@ msgstr ""
 msgid "Output policy"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1487 src/bin/kim_metadata_editor.py:1522
+#: src/bin/kim_metadata_editor.py:1496 src/bin/kim_metadata_editor.py:1531
 #, python-brace-format
 msgid "Output: {output}"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:456
+msgid "Outside map coverage"
 msgstr ""
 
 #: src/bin/kim_video_contactsheet.py:1235
@@ -5100,7 +5331,7 @@ msgid "Overlay at bottom"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:816 src/bin/kim_metadata_browser.py:946
-#: src/bin/kim_metadata_editor.py:2448
+#: src/bin/kim_metadata_editor.py:2457 src/bin/kim_statistics_dialog.py:411
 msgid "Overview"
 msgstr ""
 
@@ -5160,24 +5391,24 @@ msgctxt "Inventory status"
 msgid "Pending"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4787
+#: src/bin/kim_metadata_editor.py:4796
 msgid "Pending changes"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2465 src/bin/kim_metadata_editor.py:4460
-#: src/bin/kim_metadata_editor.py:4469
+#: src/bin/kim_metadata_editor.py:2474 src/bin/kim_metadata_editor.py:4469
+#: src/bin/kim_metadata_editor.py:4478
 #, python-brace-format
 msgid "Pending changes: {count}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4472
+#: src/bin/kim_metadata_editor.py:4481
 #, python-brace-format
 msgid "Pending changes: {count} change"
 msgid_plural "Pending changes: {count} changes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:3901
+#: src/bin/kim_metadata_editor.py:3910
 msgid "Pending edit for this source"
 msgstr ""
 
@@ -5187,6 +5418,10 @@ msgstr ""
 
 #: src/bin/kim_settings_dialog.py:6568
 msgid "Pending settings changes"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1287
+msgid "Percentages refer to the complete image collection."
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:5198 src/bin/kim_settings_dialog.py:5254
@@ -5279,7 +5514,7 @@ msgstr ""
 msgid "Preferred destination folder:"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:583 src/bin/kim_metadata_editor.py:603
+#: src/bin/kim_metadata_editor.py:592 src/bin/kim_metadata_editor.py:612
 msgid "Preferred source is ambiguous for this image"
 msgstr ""
 
@@ -5291,20 +5526,33 @@ msgstr ""
 msgid "Preload selection changed"
 msgstr ""
 
+#: src/bin/kim_collection_ui.py:650
+msgid "Preparing geographic content"
+msgstr ""
+
+#: src/bin/kim_collection_ui.py:646
+msgid "Preparing geographic content…"
+msgstr ""
+
+#: src/bin/kim_collection_ui.py:554 src/bin/kim_journey_dialog.py:212
+#: src/bin/kim_statistics_dialog.py:243
+msgid "Preparing image inspection…"
+msgstr ""
+
 #: src/bin/kim_metadata_browser.py:1318
 msgid "Preparing metadata comparison…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4625
+#: src/bin/kim_metadata_editor.py:4634
 msgid "Preparing metadata review…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:979 src/bin/kim_metadata_inspection_ui.py:389
+#: src/bin/kim_metadata_editor.py:988 src/bin/kim_metadata_inspection_ui.py:389
 msgid "Present"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:400 src/bin/kim_metadata_editor.py:980
-#: src/bin/kim_metadata_editor.py:1000 src/bin/kim_metadata_editor.py:1622
+#: src/bin/kim_metadata_editor.py:406 src/bin/kim_metadata_editor.py:989
+#: src/bin/kim_metadata_editor.py:1009 src/bin/kim_metadata_editor.py:1631
 msgid "Present but empty"
 msgstr ""
 
@@ -5320,7 +5568,7 @@ msgstr ""
 msgid "Preview configuration changes before restoration"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1489 src/bin/kim_metadata_editor.py:1524
+#: src/bin/kim_metadata_editor.py:1498 src/bin/kim_metadata_editor.py:1533
 msgid "Preview only. No output will be created."
 msgstr ""
 
@@ -5329,7 +5577,7 @@ msgid "Preview restoring all supported preferences to their defaults"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3946 src/bin/kim_extensions_dialog.py:4019
-#: src/bin/kim_extensions_dialog.py:4030 src/bin/kim_metadata_editor.py:3744
+#: src/bin/kim_extensions_dialog.py:4030 src/bin/kim_metadata_editor.py:3753
 msgid "Preview unavailable"
 msgstr ""
 
@@ -5338,8 +5586,12 @@ msgstr ""
 msgid "Preview unavailable: {error}"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:744 src/bin/kim_metadata_editor.py:2256
+#: src/bin/kim_metadata_browser.py:744 src/bin/kim_metadata_editor.py:2265
 msgid "Previous"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:577
+msgid "Previous capture"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:3087
@@ -5374,6 +5626,10 @@ msgstr ""
 msgid "Processing software"
 msgstr ""
 
+#: src/bin/kim_metadata_editor.py:139
+msgid "Processing software (EXIF IFD0)"
+msgstr ""
+
 #: src/bin/kim_health_policy.py:316
 msgid "Profile inspection unavailable."
 msgstr ""
@@ -5406,29 +5662,29 @@ msgstr ""
 msgid "Project"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:729
+#: src/bin/kim_metadata_editor.py:738
 msgid "Propose GPS reconciliation"
 msgstr ""
 
-#: src/bin/kim_health_correction.py:212 src/bin/kim_metadata_editor.py:1156
+#: src/bin/kim_health_correction.py:212 src/bin/kim_metadata_editor.py:1165
 msgid "Proposed"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4434
+#: src/bin/kim_metadata_editor.py:4443
 #, python-brace-format
 msgid "Proposed changes: {fields}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3148
+#: src/bin/kim_metadata_editor.py:3157
 msgid "Proposed embedded camera GPS (unwritten)"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3090
+#: src/bin/kim_metadata_editor.py:3099
 #, python-brace-format
 msgid "Proposed: {position}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1532
+#: src/bin/kim_metadata_editor.py:1541
 #, python-brace-format
 msgid "Provenance: {sources}"
 msgstr ""
@@ -5436,22 +5692,6 @@ msgstr ""
 #: src/bin/kim_extensions_dialog.py:2959
 #, python-brace-format
 msgid "Provisional analysis: {count} images."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:130
-msgid "Published"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:131
-msgid "Published file has since changed"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:132
-msgid "Published name is now missing"
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:133
-msgid "Published name now refers to another file"
 msgstr ""
 
 #: src/bin/kim_metadata_sources.py:59 src/bin/kim_metadata_sources.py:102
@@ -5499,25 +5739,33 @@ msgstr ""
 msgid "Quick integrity check"
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:1455
+msgid "Ranges include their lower boundary and exclude their upper boundary. Shares refer to the complete image collection."
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:1438
 msgid "Raster integrity"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:465 src/bin/kim_metadata_editor.py:656
+#: src/bin/kim_metadata_editor.py:474 src/bin/kim_metadata_editor.py:665
 #, python-brace-format
 msgid "Read blocked: {error}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4113
+#: src/bin/kim_metadata_editor.py:4122
 msgid "Read only"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1105
+#: src/bin/kim_metadata_editor.py:1114
 msgid "Read-only plan. No images, copies, or sidecars will be created."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4095
+#: src/bin/kim_metadata_editor.py:4104
 msgid "Read-only: metadata writing is not supported for this image format."
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:852
+msgid "Reading GPX track…"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:5172
@@ -5528,7 +5776,7 @@ msgstr ""
 msgid "Reading format…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2263
+#: src/bin/kim_metadata_editor.py:2272
 msgid "Reading image information…"
 msgstr ""
 
@@ -5545,13 +5793,17 @@ msgstr ""
 msgid "Reading {scope}: {ready} of 2 images ready ({names})…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4000
+#: src/bin/kim_metadata_editor.py:4009
 msgid "Reading…"
 msgstr ""
 
 #: src/bin/kim_health_correction.py:305 src/bin/kim_health_correction.py:313
 #: src/bin/kim_video_workflow_ui.py:840
 msgid "Ready"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:469
+msgid "Recalculate sessions"
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:647 src/bin/kim_extensions_dialog.py:4380
@@ -5613,8 +5865,16 @@ msgstr ""
 msgid "Refresh checkpoint history"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:353
+msgid "Refresh journey"
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:3608
 msgid "Refresh map cache usage"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:777
+msgid "Refresh statistics"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:1330
@@ -5654,7 +5914,7 @@ msgstr ""
 msgid "Remove fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2586
+#: src/bin/kim_metadata_editor.py:2595
 msgid "Remove from Browser overview"
 msgstr ""
 
@@ -5677,7 +5937,7 @@ msgstr ""
 msgid "Remove from {destination}. Press Space or open the context menu."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:144
+#: src/bin/kim_metadata_editor.py:150
 msgid "Remove keywords"
 msgstr ""
 
@@ -5696,7 +5956,11 @@ msgstr ""
 msgid "Remove selected"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2599
+#: src/bin/kim_journey_dialog.py:637
+msgid "Remove track"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:2608
 msgid "Removed from Browser overview"
 msgstr ""
 
@@ -5739,11 +6003,11 @@ msgstr ""
 msgid "Reopen Settings before retrying."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:141
+#: src/bin/kim_metadata_editor.py:147
 msgid "Replace"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3207 src/bin/kim_metadata_editor.py:3238
+#: src/bin/kim_metadata_editor.py:3216 src/bin/kim_metadata_editor.py:3247
 msgid "Replace GPS proposal"
 msgstr ""
 
@@ -5751,7 +6015,7 @@ msgstr ""
 msgid "Replace all metadata profiles with the built-in collections?"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:145
+#: src/bin/kim_metadata_editor.py:151
 msgid "Replace keywords"
 msgstr ""
 
@@ -5759,7 +6023,7 @@ msgstr ""
 msgid "Replace saved checks"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3208 src/bin/kim_metadata_editor.py:3239
+#: src/bin/kim_metadata_editor.py:3217 src/bin/kim_metadata_editor.py:3248
 msgid "Replace the existing GPS proposal with a newly inspected proposal?"
 msgstr ""
 
@@ -5778,6 +6042,13 @@ msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:4219
 msgid "Report saved to:"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:2048
+#, python-brace-format
+msgid ""
+"Report saved:\n"
+"{target}"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:2221
@@ -5865,7 +6136,7 @@ msgstr ""
 msgid "Restore configuration checkpoint"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:874 src/bin/kim_metadata_inspection_ui.py:670
+#: src/bin/kim_metadata_editor.py:883 src/bin/kim_metadata_inspection_ui.py:670
 #: src/bin/kim_settings_dialog.py:5997
 msgid "Restore defaults"
 msgstr ""
@@ -5906,7 +6177,7 @@ msgstr ""
 msgid "Result"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:932 src/bin/kim_metadata_editor.py:2307
+#: src/bin/kim_metadata_browser.py:932 src/bin/kim_metadata_editor.py:2316
 #: src/bin/kim_metadata_inspection_ui.py:1484
 msgid "Retry metadata"
 msgstr ""
@@ -5928,11 +6199,7 @@ msgstr ""
 msgid "Review Changes"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:46
-msgid "Review Changes…"
-msgstr ""
-
-#: src/bin/kim_metadata_editor.py:2469
+#: src/bin/kim_metadata_editor.py:2478
 msgid "Review changes"
 msgstr ""
 
@@ -5948,16 +6215,12 @@ msgstr ""
 msgid "Review corrections…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4435
+#: src/bin/kim_metadata_editor.py:4444
 msgid "Review the storage targets and any required permissions below before opening Review changes."
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:3908
 msgid "Review this report before copying or saving it. Nothing is sent automatically."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:142
-msgid "Reviewed directory no longer resolves to the bound directory"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:235 src/bin/kim_metadata_browser.py:355
@@ -5969,15 +6232,15 @@ msgstr ""
 msgid "Rights information URL"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3262 src/bin/kim_action_dialog.py:3340
+#: src/bin/kim_action_dialog.py:3268 src/bin/kim_action_dialog.py:3346
 msgid "Rotate 180°"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3261 src/bin/kim_action_dialog.py:3336
+#: src/bin/kim_action_dialog.py:3267 src/bin/kim_action_dialog.py:3342
 msgid "Rotate 90° clockwise"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3260 src/bin/kim_action_dialog.py:3338
+#: src/bin/kim_action_dialog.py:3266 src/bin/kim_action_dialog.py:3344
 msgid "Rotate 90° counterclockwise"
 msgstr ""
 
@@ -5985,17 +6248,17 @@ msgstr ""
 msgid "Rotate custom…"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3345
+#: src/bin/kim_action_dialog.py:3351
 #, python-brace-format
 msgid "Rotate {deg}° clockwise"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3344
+#: src/bin/kim_action_dialog.py:3350
 #, python-brace-format
 msgid "Rotate {deg}° counterclockwise"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3347
+#: src/bin/kim_action_dialog.py:3353
 #, python-brace-format
 msgid "Rotate {val}°"
 msgstr ""
@@ -6080,7 +6343,7 @@ msgstr ""
 msgid "Saves JPEG images in multiple passes, so a partially downloaded image can appear before the full file arrives. It does not change image dimensions or the selected quality. File size may change slightly."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:263
+#: src/bin/kim_metadata_editor.py:269
 #, python-brace-format
 msgid "Scanning · {done} of {total} image"
 msgid_plural "Scanning · {done} of {total} images"
@@ -6091,7 +6354,7 @@ msgstr[1] ""
 msgid "Search"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2509
+#: src/bin/kim_metadata_editor.py:2518
 msgid "Search all tag names, values, groups or identifiers"
 msgstr ""
 
@@ -6107,12 +6370,21 @@ msgstr ""
 msgid "Search filenames or paths…"
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:596
+msgid "Search filenames, cameras, capture dates and directories"
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:3271
 msgid "Search findings or affected images…"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:868
+#: src/bin/kim_extensions_dialog.py:868 src/bin/kim_journey_dialog.py:986
+#: src/bin/kim_statistics_dialog.py:594
 msgid "Search image inventory"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:984 src/bin/kim_statistics_dialog.py:592
+msgid "Search images…"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:4085
@@ -6159,24 +6431,24 @@ msgstr ""
 msgid "Select affected images"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:1393 src/bin/kim_metadata_editor.py:2230
+#: src/bin/kim_extensions_dialog.py:1393 src/bin/kim_metadata_editor.py:2239
 #: src/bin/kim_settings_dialog.py:1650
 msgid "Select all"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:2070 src/bin/kim_metadata_editor.py:3312
+#: src/bin/kim_metadata_browser.py:2070 src/bin/kim_metadata_editor.py:3321
 msgid "Select an image first."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1144
+#: src/bin/kim_metadata_editor.py:1153
 msgid "Select an image or field to inspect its plan."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3081
+#: src/bin/kim_metadata_editor.py:3090
 msgid "Select an image to inspect its GPS location."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4412
+#: src/bin/kim_metadata_editor.py:4421
 msgid "Select an image to inspect its metadata sources."
 msgstr ""
 
@@ -6196,12 +6468,8 @@ msgstr ""
 msgid "Select at least one image first."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4885
+#: src/bin/kim_metadata_editor.py:4894
 msgid "Select at least one image."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:29
-msgid "Select exactly one JPEG or HEIC still and its MOV companion."
 msgstr ""
 
 #: src/bin/kim_extensions_dialog.py:4645
@@ -6253,7 +6521,7 @@ msgstr ""
 msgid "Select the inspections you want to perform. Required checks are included automatically."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:573
+#: src/bin/kim_metadata_editor.py:582
 msgid "Select the preferred-source target policy in Batch edit"
 msgstr ""
 
@@ -6261,7 +6529,7 @@ msgstr ""
 msgid "Select two images in the list to compare their metadata. Use Ctrl+click to select the second image."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3772
+#: src/bin/kim_metadata_editor.py:3781
 msgid "Select two or more images with Ctrl+click or Shift+click"
 msgstr ""
 
@@ -6277,7 +6545,11 @@ msgstr ""
 msgid "Selected image"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1893
+#: src/bin/kim_statistics_dialog.py:712
+msgid "Selected image inspection diagnostics"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:1902
 #, python-brace-format
 msgid "Selected images: {images} · Proposed fields: {fields}"
 msgstr ""
@@ -6342,6 +6614,18 @@ msgstr ""
 msgid "Share"
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:1285
+msgid "Share (%)"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:644
+msgid "Show GPX track"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:973
+msgid "Show all images"
+msgstr ""
+
 #: src/bin/kim_video_workflow_ui.py:273
 msgid "Show complete video technical information"
 msgstr ""
@@ -6351,7 +6635,11 @@ msgstr ""
 msgid "Show empty fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2542 src/bin/kim_metadata_editor.py:2586
+#: src/bin/kim_journey_dialog.py:991
+msgid "Show image thumbnails beside filenames"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:2551 src/bin/kim_metadata_editor.py:2595
 msgid "Show in Browser overview"
 msgstr ""
 
@@ -6394,12 +6682,24 @@ msgstr ""
 msgid "Show problem…"
 msgstr ""
 
+#: src/bin/kim_journey_dialog.py:655
+msgid "Show recorded true-north camera bearings on individual markers. Magnetic bearings appear in image details only."
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:1119 src/bin/kim_extensions_dialog.py:3257
 msgid "Show technical diagnostics"
 msgstr ""
 
 #: src/bin/kim_video_contactsheet.py:1239
 msgid "Show technical information"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:286
+msgid "Show the corresponding inspection results"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:989
+msgid "Show thumbnails"
 msgstr ""
 
 #: src/bin/kim_video_contactsheet.py:1230
@@ -6418,7 +6718,7 @@ msgstr ""
 msgid "Sidecar exceeds the 8 MiB inspection limit: "
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3140
+#: src/bin/kim_metadata_editor.py:3149
 #, python-brace-format
 msgid "Sidecar {name}"
 msgstr ""
@@ -6428,7 +6728,11 @@ msgstr ""
 msgid "Sidecar: {name}"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3267
+#: src/bin/kim_journey_dialog.py:297
+msgid "Simple markers"
+msgstr ""
+
+#: src/bin/kim_action_dialog.py:3273
 msgid "Skip"
 msgstr ""
 
@@ -6436,7 +6740,7 @@ msgstr ""
 msgid "Skip the image"
 msgstr ""
 
-#: src/bin/kim_action_dialog.py:3327 src/bin/kim_video_workflow_ui.py:841
+#: src/bin/kim_action_dialog.py:3333 src/bin/kim_video_workflow_ui.py:841
 msgid "Skipped"
 msgstr ""
 
@@ -6469,7 +6773,7 @@ msgstr ""
 msgid "Source"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1538
+#: src/bin/kim_metadata_editor.py:1547
 #, python-brace-format
 msgid ""
 "Source and representation identity:\n"
@@ -6548,16 +6852,16 @@ msgstr ""
 msgid "Sources && Targets"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2450
+#: src/bin/kim_metadata_editor.py:2459
 msgid "Sources && targets"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4281
+#: src/bin/kim_metadata_editor.py:4290
 #, python-brace-format
 msgid "Sources: {sources}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4126
+#: src/bin/kim_metadata_editor.py:4135
 msgid "Sources…"
 msgstr ""
 
@@ -6586,17 +6890,33 @@ msgstr ""
 msgid "State"
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:432
+msgid "Statistical grouping"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:308
+msgid "Statistics categories"
+msgstr ""
+
 #: src/bin/kim_health_correction.py:215 src/bin/kim_health_model.py:53
 #: src/bin/kim_metadata_browser.py:145
 msgid "Status"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:37 src/bin/kim_live_photo_dialog.py:84
-msgid "Still source"
+#: src/bin/kim_statistics_dialog.py:255
+msgid "Storage"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1517
+msgid "Storage shares and averages use successfully measured file sizes. Unavailable sizes are not counted as zero."
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:1248
 msgid "Storage targets"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:1511
+msgid "Storage usage and average file size by detected format."
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:1574
@@ -6611,7 +6931,7 @@ msgstr ""
 msgid "Stored metadata overview preferences are too large."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2566
+#: src/bin/kim_metadata_editor.py:2575
 #: src/bin/kim_metadata_inspection_ui.py:1171
 #, python-brace-format
 msgid "Structured value ({count} element)"
@@ -6663,25 +6983,25 @@ msgstr ""
 msgid "Swap"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1802 src/bin/kim_metadata_editor.py:3640
+#: src/bin/kim_metadata_editor.py:1811 src/bin/kim_metadata_editor.py:3649
 msgid "Sync IPTC and XMP"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:428
+#: src/bin/kim_metadata_editor.py:437
 msgid "Sync IPTC and XMP applies only to embedded XMP and IPTC-IIM"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:879 src/bin/kim_settings_dialog.py:2385
+#: src/bin/kim_metadata_editor.py:888 src/bin/kim_settings_dialog.py:2385
 #: src/bin/kim_settings_dialog.py:6658
 msgid "Sync IPTC and XMP by default"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1536
+#: src/bin/kim_metadata_editor.py:1545
 #, python-brace-format
 msgid "Sync IPTC and XMP: {sync}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4161
+#: src/bin/kim_metadata_editor.py:4170
 msgid "Sync applies to embedded XMP and IPTC-IIM only."
 msgstr ""
 
@@ -6721,12 +7041,12 @@ msgstr ""
 msgid "Tag inventory exceeds size limit."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4122
+#: src/bin/kim_metadata_editor.py:4131
 #, python-brace-format
 msgid "Target: {source}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1171
+#: src/bin/kim_metadata_editor.py:1180
 msgid "Technical details"
 msgstr ""
 
@@ -6748,10 +7068,6 @@ msgstr ""
 
 #: src/bin/kim_health_findings.py:348
 msgid "The GPS metadata does not declare its specification version. Coordinates may still be readable."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:197
-msgid "The Live Photo pair could not be copied."
 msgstr ""
 
 #: src/bin/kim_health_findings.py:160
@@ -6790,12 +7106,24 @@ msgstr ""
 msgid "The file contains a metadata field introduced in a newer EXIF specification than the version it declares. This does not by itself indicate damaged image pixels."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:866
+#: src/bin/kim_metadata_editor.py:875
 msgid "The first available supported source is shown when editing an image."
 msgstr ""
 
 #: src/bin/kim_settings_pages.py:229
 msgid "The illustrated HTML User Guide opens in your default browser."
+msgstr ""
+
+#: src/bin/kim_all:79
+msgid "The installed About resource is missing."
+msgstr ""
+
+#: src/bin/kim_all:108
+msgid "The installed KIMng User Guide is missing."
+msgstr ""
+
+#: src/bin/kim_all:68
+msgid "The installed Settings resources are missing."
 msgstr ""
 
 #: src/bin/kim_all:94
@@ -6842,7 +7170,7 @@ msgstr ""
 msgid "The performance report could not be opened."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4146
+#: src/bin/kim_metadata_editor.py:4155
 msgid "The preferred source has multiple values. Inspect the alternatives before editing."
 msgstr ""
 
@@ -6854,6 +7182,14 @@ msgstr ""
 msgid "The report exceeds the 64 MiB import limit."
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:2020
+#, python-brace-format
+msgid ""
+"The report includes image paths, recorded locations, and camera metadata. Export to the following file?\n"
+"\n"
+"{target}"
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:1318 src/bin/kim_settings_dialog.py:1362
 msgid "The selected checkpoint changed. Refresh the checkpoint history."
 msgstr ""
@@ -6862,7 +7198,7 @@ msgstr ""
 msgid "The selected preferences have been loaded. Review them in Settings and click Apply or OK to save the restoration."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:413
+#: src/bin/kim_metadata_editor.py:419
 msgid "The selected source representation is no longer present. Choose and authorize a new target in Sources & targets."
 msgstr ""
 
@@ -6878,7 +7214,7 @@ msgstr ""
 msgid "The validator reports potentially incorrect references within manufacturer-specific metadata. Automatic repair is not supported."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4441
+#: src/bin/kim_metadata_editor.py:4450
 msgid "Their exact targets appear in Review changes."
 msgstr ""
 
@@ -6890,7 +7226,7 @@ msgstr ""
 msgid "These environment variables are present in the current session. Applicable workflows may use their values instead of saved preferences."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:417
+#: src/bin/kim_metadata_editor.py:426
 msgid "This EXIF field has no approved editable mapping"
 msgstr ""
 
@@ -6902,11 +7238,11 @@ msgstr ""
 msgid "This checkpoint contains the same supported preferences as the current configuration."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:380
+#: src/bin/kim_metadata_editor.py:386
 msgid "This field has both an Individual change and a Batch change"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:430
+#: src/bin/kim_metadata_editor.py:439
 msgid "This field has no supported IPTC-IIM counterpart"
 msgstr ""
 
@@ -6914,11 +7250,11 @@ msgstr ""
 msgid "This field is already in the profile."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:382
+#: src/bin/kim_metadata_editor.py:388
 msgid "This field is included in more than one Batch change"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1515
+#: src/bin/kim_metadata_editor.py:1524
 msgid "This field is unchanged."
 msgstr ""
 
@@ -6931,7 +7267,7 @@ msgstr ""
 msgid "This filename conflicts with the output for {name}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1464
+#: src/bin/kim_metadata_editor.py:1473
 msgid "This image has blocked operations. No output is planned."
 msgstr ""
 
@@ -6939,7 +7275,7 @@ msgstr ""
 msgid "This inspection covers primary JPEG containers."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1516
+#: src/bin/kim_metadata_editor.py:1525
 msgid "This operation is blocked. No output is planned."
 msgstr ""
 
@@ -6955,12 +7291,16 @@ msgstr ""
 msgid "This representation is not treated as animation."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3145
+#: src/bin/kim_metadata_editor.py:3154
 msgid "This representation is read-only. Only verified embedded camera GPS can be proposed."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:463
+#: src/bin/kim_metadata_editor.py:472
 msgid "This source contains multiple values; choose Replace or Clear deliberately"
+msgstr ""
+
+#: src/bin/kim_statistics_dialog.py:451
+msgid "Time gap:"
 msgstr ""
 
 #: src/bin/kim_video_contactsheet.py:1215
@@ -6994,6 +7334,10 @@ msgstr ""
 #: src/bin/kim_metadata_inspection_ui.py:304
 msgctxt "Structure column"
 msgid "Type"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:611
+msgid "UTC timeline"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:623
@@ -7042,6 +7386,10 @@ msgstr ""
 msgid "Unable to open KIMng settings"
 msgstr ""
 
+#: src/bin/kim_all:130
+msgid "Unable to open the User Guide. Neither a working browser nor the internal viewer is available."
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:1920
 msgid "Unable to rename checkpoint"
 msgstr ""
@@ -7058,18 +7406,18 @@ msgstr ""
 msgid "Unable to save support report"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:744 src/bin/kim_settings_dialog.py:1480
+#: src/bin/kim_metadata_editor.py:753 src/bin/kim_settings_dialog.py:1480
 msgid "Unavailable"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:481 src/bin/kim_metadata_editor.py:487
-#: src/bin/kim_metadata_editor.py:493 src/bin/kim_metadata_editor.py:508
-#: src/bin/kim_metadata_editor.py:648 src/bin/kim_metadata_editor.py:696
-#: src/bin/kim_metadata_editor.py:729
+#: src/bin/kim_metadata_editor.py:490 src/bin/kim_metadata_editor.py:496
+#: src/bin/kim_metadata_editor.py:502 src/bin/kim_metadata_editor.py:517
+#: src/bin/kim_metadata_editor.py:657 src/bin/kim_metadata_editor.py:705
+#: src/bin/kim_metadata_editor.py:738
 msgid "Unchanged"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:733
+#: src/bin/kim_metadata_editor.py:742
 msgid "Unchanged sidecar"
 msgstr ""
 
@@ -7099,7 +7447,16 @@ msgstr ""
 msgid "Unknown"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:3714 src/bin/kim_metadata_editor.py:4002
+#: src/bin/kim_journey_dialog.py:1517
+msgid "Unknown camera"
+msgstr ""
+
+#: src/bin/kim_all:398
+#, sh-printf-format
+msgid "Unknown command: %s"
+msgstr ""
+
+#: src/bin/kim_extensions_dialog.py:3714 src/bin/kim_metadata_editor.py:4011
 msgid "Unknown format"
 msgstr ""
 
@@ -7120,7 +7477,7 @@ msgstr ""
 msgid "Unpin field"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3393 src/bin/kim_metadata_editor.py:3631
+#: src/bin/kim_metadata_editor.py:3402 src/bin/kim_metadata_editor.py:3640
 msgid "Unpin from Browser and Editor"
 msgstr ""
 
@@ -7148,7 +7505,7 @@ msgstr ""
 msgid "Unspecified"
 msgstr ""
 
-#: src/bin/kim_health_policy.py:173 src/bin/kim_metadata_editor.py:984
+#: src/bin/kim_health_policy.py:173 src/bin/kim_metadata_editor.py:993
 msgid "Unsupported"
 msgstr ""
 
@@ -7198,7 +7555,7 @@ msgstr ""
 msgid "Use a name of at most 100 characters."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1745
+#: src/bin/kim_metadata_editor.py:1754
 msgid "Use each image’s preferred source and show every target in Review changes"
 msgstr ""
 
@@ -7218,6 +7575,10 @@ msgstr ""
 msgid "Use the current value from KIMng Settings for this batch instead of your custom value. The preview shows the value that will be applied."
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:1333
+msgid "Use the filter buttons to show matching images."
+msgstr ""
+
 #: src/bin/kim_settings_dialog.py:2264
 msgid "Use the first available supported value in this order."
 msgstr ""
@@ -7234,7 +7595,7 @@ msgstr ""
 msgid "Use this frame's timestamp for extraction"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4079
+#: src/bin/kim_metadata_editor.py:4088
 msgid "Use this value"
 msgstr ""
 
@@ -7259,7 +7620,7 @@ msgstr ""
 msgid "Uses more efficient lossless coding of the JPEG's compressed data. It can reduce file size without changing the decoded image pixels or selected JPEG quality. It may take slightly longer to encode."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1513
+#: src/bin/kim_metadata_editor.py:1522
 msgid "Valid proposed change. No file has been created."
 msgstr ""
 
@@ -7268,6 +7629,7 @@ msgid "Validate supported embedded metadata structures and report ExifTool warni
 msgstr ""
 
 #: src/bin/kim_metadata_inspection_ui.py:257
+#: src/bin/kim_statistics_dialog.py:1331
 msgid "Value"
 msgstr ""
 
@@ -7290,12 +7652,8 @@ msgstr ""
 msgid "Value (optional):"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:843
+#: src/bin/kim_metadata_editor.py:852
 msgid "Values by source. Different representations are shown separately."
-msgstr ""
-
-#: src/bin/kim_live_photo_dialog.py:79
-msgid "Verified pair · 2 resources · matching embedded identifiers"
 msgstr ""
 
 #: src/bin/kim_settings_dialog.py:5065
@@ -7347,13 +7705,13 @@ msgid "View metadata reader warnings and errors for the current image"
 msgstr ""
 
 #: src/bin/kim_metadata_browser.py:2070 src/bin/kim_metadata_browser.py:2084
-#: src/bin/kim_metadata_editor.py:2386 src/bin/kim_metadata_editor.py:3167
-#: src/bin/kim_metadata_editor.py:3312 src/bin/kim_metadata_editor.py:3325
+#: src/bin/kim_metadata_editor.py:2395 src/bin/kim_metadata_editor.py:3176
+#: src/bin/kim_metadata_editor.py:3321 src/bin/kim_metadata_editor.py:3334
 #: src/bin/kim_metadata_inspection_ui.py:1100
 msgid "View on map"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2385 src/bin/kim_metadata_editor.py:3103
+#: src/bin/kim_metadata_editor.py:2394 src/bin/kim_metadata_editor.py:3112
 #: src/bin/kim_metadata_inspection_ui.py:1099
 msgid "View the selected image GPS location on the map"
 msgstr ""
@@ -7364,7 +7722,7 @@ msgid_plural "View {count:,} metadata diagnostics for the current image"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:3376 src/bin/kim_metadata_editor.py:3377
+#: src/bin/kim_metadata_editor.py:3385 src/bin/kim_metadata_editor.py:3386
 #: src/bin/kim_metadata_inspection_ui.py:1323
 #, python-brace-format
 msgid "View {field} details"
@@ -7408,7 +7766,7 @@ msgstr[1] ""
 msgid "Warnings"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1551
+#: src/bin/kim_metadata_editor.py:1560
 #, python-brace-format
 msgid "Warnings and blocked reasons: {warning}"
 msgstr ""
@@ -7446,11 +7804,19 @@ msgstr ""
 msgid "White balance"
 msgstr ""
 
+#: src/bin/kim_statistics_dialog.py:257
+msgid "With warnings"
+msgstr ""
+
+#: src/bin/kim_journey_dialog.py:455
+msgid "Without GPS coordinates"
+msgstr ""
+
 #: src/bin/kim_extensions_dialog.py:2779
 msgid "Worker processing times by image format. Parallel worker times may exceed elapsed time."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4740 src/bin/kim_metadata_editor.py:4779
+#: src/bin/kim_metadata_editor.py:4749 src/bin/kim_metadata_editor.py:4788
 msgid "Write metadata"
 msgstr ""
 
@@ -7474,7 +7840,7 @@ msgstr ""
 msgid "Yes"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2318
+#: src/bin/kim_metadata_editor.py:2327
 msgid "You can pin fields in the All Fields tab to display them in both Browser and Editor."
 msgstr ""
 
@@ -7485,7 +7851,7 @@ msgid_plural "You may add {count} more fields."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:4788
+#: src/bin/kim_metadata_editor.py:4797
 msgid "Your proposed changes have not been written. Keep editing or discard them?"
 msgstr ""
 
@@ -7497,7 +7863,7 @@ msgstr ""
 msgid "configuration preflight"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:274
+#: src/bin/kim_metadata_editor.py:280
 msgid "conflicting"
 msgstr ""
 
@@ -7505,7 +7871,7 @@ msgstr ""
 msgid "default"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:272
+#: src/bin/kim_metadata_editor.py:278
 msgid "empty"
 msgstr ""
 
@@ -7518,7 +7884,7 @@ msgstr ""
 msgid "language {language}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:272
+#: src/bin/kim_metadata_editor.py:278
 msgid "not present"
 msgstr ""
 
@@ -7526,7 +7892,7 @@ msgstr ""
 msgid "overview fields"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:273
+#: src/bin/kim_metadata_editor.py:279
 msgid "populated"
 msgstr ""
 
@@ -7542,17 +7908,27 @@ msgstr ""
 msgid "save metadata preferences"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3905
+#: src/bin/kim_metadata_editor.py:3914
 msgid "the current source"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:273
+#: src/bin/kim_journey_dialog.py:490
+msgid "to"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:279
 msgid "unreadable"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:274
+#: src/bin/kim_metadata_editor.py:280
 msgid "unsupported"
 msgstr ""
+
+#: src/bin/kim_collection_ui.py:487
+msgid "{completed:,} of {total:,} image inspected"
+msgid_plural "{completed:,} of {total:,} images inspected"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bin/kim_video_workflow_ui.py:1101 src/bin/kim_video_workflow_ui.py:1242
 msgid "{count:,} blocked"
@@ -7583,6 +7959,12 @@ msgstr ""
 #: src/bin/kim_settings_dialog.py:3829
 msgid "{count:,} saved observation · {size:.2f} MiB"
 msgid_plural "{count:,} saved observations · {size:.2f} MiB"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bin/kim_collection_ui.py:447 src/bin/kim_collection_ui.py:559
+msgid "{count:,} selected source"
+msgid_plural "{count:,} selected sources"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -7621,7 +8003,7 @@ msgid_plural "{count} PDF documents"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1096
+#: src/bin/kim_metadata_editor.py:1105
 #, python-brace-format
 msgid "{count} Partial"
 msgstr ""
@@ -7640,14 +8022,14 @@ msgid_plural "{count} available slots"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1075
+#: src/bin/kim_metadata_editor.py:1084
 #, python-brace-format
 msgid "{count} blocked image"
 msgid_plural "{count} blocked images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1080 src/bin/kim_metadata_editor.py:1474
+#: src/bin/kim_metadata_editor.py:1089 src/bin/kim_metadata_editor.py:1483
 #, python-brace-format
 msgid "{count} blocked operation"
 msgid_plural "{count} blocked operations"
@@ -7668,7 +8050,7 @@ msgid_plural "{count} checkpoints"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:2758
+#: src/bin/kim_metadata_editor.py:2767
 #, python-brace-format
 msgid "{count} complete metadata entry"
 msgid_plural "{count} complete metadata entries"
@@ -7717,14 +8099,14 @@ msgid_plural "{count} fields shown"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:2006
+#: src/bin/kim_metadata_editor.py:2015
 #, python-brace-format
 msgid "{count} field with a value"
 msgid_plural "{count} fields with values"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:2011
+#: src/bin/kim_metadata_editor.py:2020
 #, python-brace-format
 msgid "{count} field without a value"
 msgid_plural "{count} fields without values"
@@ -7739,14 +8121,14 @@ msgid_plural "{count} images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1064
+#: src/bin/kim_metadata_editor.py:1073
 #, python-brace-format
 msgid "{count} image has proposed changes"
 msgid_plural "{count} images have proposed changes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:3767
+#: src/bin/kim_metadata_editor.py:3776
 #, python-brace-format
 msgid "{count} image selected"
 msgid_plural "{count} images selected"
@@ -7758,7 +8140,7 @@ msgstr[1] ""
 msgid "{count} image(s): {message}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1113
+#: src/bin/kim_metadata_editor.py:1122
 #, python-brace-format
 msgid "{count} image: C2PA Content Credentials will be removed from new files."
 msgid_plural "{count} images: C2PA Content Credentials will be removed from new files."
@@ -7784,7 +8166,7 @@ msgid_plural "{count} metadata entries"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1089 src/bin/kim_metadata_editor.py:1473
+#: src/bin/kim_metadata_editor.py:1098 src/bin/kim_metadata_editor.py:1482
 #, python-brace-format
 msgid "{count} no-op operation"
 msgid_plural "{count} no-op operations"
@@ -7801,7 +8183,7 @@ msgstr ""
 msgid "{count} of {limit} UTF-8 bytes per entry"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1069
+#: src/bin/kim_metadata_editor.py:1078
 #, python-brace-format
 msgid "{count} proposed operation"
 msgid_plural "{count} proposed operations"
@@ -7820,14 +8202,14 @@ msgstr[1] ""
 msgid "{count} selected"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1062
+#: src/bin/kim_metadata_editor.py:1071
 #, python-brace-format
 msgid "{count} selected image"
 msgid_plural "{count} selected images"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1736
+#: src/bin/kim_metadata_editor.py:1745
 #, python-brace-format
 msgid "{count} selected image will remain blocked in Review changes."
 msgid_plural "{count} selected images will remain blocked in Review changes."
@@ -7860,21 +8242,21 @@ msgstr[1] ""
 msgid "{count} technical diagnostics"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1475
+#: src/bin/kim_metadata_editor.py:1484
 #, python-brace-format
 msgid "{count} unchanged field"
 msgid_plural "{count} unchanged fields"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1472
+#: src/bin/kim_metadata_editor.py:1481
 #, python-brace-format
 msgid "{count} valid change"
 msgid_plural "{count} valid changes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:277
+#: src/bin/kim_metadata_editor.py:283
 #, python-brace-format
 msgid "{count} {state}"
 msgstr ""
@@ -7920,7 +8302,7 @@ msgid_plural "{family}: {count:,} fields"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bin/kim_metadata_editor.py:1541
+#: src/bin/kim_metadata_editor.py:1550
 #, python-brace-format
 msgid ""
 "{field}\n"
@@ -7965,7 +8347,12 @@ msgstr ""
 msgid "{groups:,} distinct findings across {images:,} images."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1073
+#: src/bin/kim_translation.py:138
+#, python-brace-format
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+#: src/bin/kim_metadata_editor.py:1082
 #, python-brace-format
 msgid "{images} ({operations})"
 msgstr ""
@@ -8013,19 +8400,19 @@ msgstr ""
 msgid "{label}: {value}"
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2303
+#: src/bin/kim_extensions_dialog.py:2303 src/bin/kim_translation.py:140
 #, python-brace-format
 msgid "{minutes} min {seconds} s"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:3998
+#: src/bin/kim_metadata_editor.py:4007
 #, python-brace-format
 msgid ""
 "{name}\n"
 "Reading image information…"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2576
+#: src/bin/kim_metadata_editor.py:2585
 #, python-brace-format
 msgid ""
 "{name}\n"
@@ -8059,7 +8446,7 @@ msgid ""
 "Select this tag for its complete value."
 msgstr ""
 
-#: src/bin/kim_extensions_dialog.py:2307
+#: src/bin/kim_extensions_dialog.py:2307 src/bin/kim_translation.py:141
 #, python-brace-format
 msgid "{seconds} s"
 msgstr ""
@@ -8072,22 +8459,22 @@ msgid ""
 "State: {state}. Open Details for complete values and provenance."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1670
+#: src/bin/kim_metadata_editor.py:1679
 #, python-brace-format
 msgid "{selector}: another profile field targets {field}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1659
+#: src/bin/kim_metadata_editor.py:1668
 #, python-brace-format
 msgid "{selector}: this exact source field is not yet writable through profile loading."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1663
+#: src/bin/kim_metadata_editor.py:1672
 #, python-brace-format
 msgid "{selector}: this field is not yet supported by the batch editor."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:1680
+#: src/bin/kim_metadata_editor.py:1689
 #, python-brace-format
 msgid "{selector}: value shape does not match {field}"
 msgstr ""
@@ -8097,7 +8484,7 @@ msgstr ""
 msgid "{severity}: {message}"
 msgstr ""
 
-#: src/bin/kim_metadata_browser.py:3168 src/bin/kim_metadata_editor.py:2790
+#: src/bin/kim_metadata_browser.py:3168 src/bin/kim_metadata_editor.py:2799
 #, python-brace-format
 msgid "{shown} of {total} metadata entry"
 msgid_plural "{shown} of {total} metadata entries"
@@ -8119,22 +8506,17 @@ msgstr ""
 msgid "{source}: {tags}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:4280
+#: src/bin/kim_metadata_editor.py:4289
 #, python-brace-format
 msgid "{state}: no stored value"
 msgstr ""
 
-#: src/bin/kim_live_photo_dialog.py:143
-#, python-brace-format
-msgid "{status} — {path}"
-msgstr ""
-
-#: src/bin/kim_metadata_editor.py:421
+#: src/bin/kim_metadata_editor.py:430
 #, python-brace-format
 msgid "{tag} cannot have an XMP language target"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:423
+#: src/bin/kim_metadata_editor.py:432
 #, python-brace-format
 msgid "{tag} requires ASCII text"
 msgstr ""
@@ -8147,7 +8529,7 @@ msgid ""
 "Preview colors are approximate."
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:840
+#: src/bin/kim_metadata_editor.py:849
 #, python-brace-format
 msgid "{title} details"
 msgstr ""
@@ -8198,7 +8580,7 @@ msgstr ""
 msgid "{width} × {height} · {codec} · {fps:.2f} fps\\nDuration: {duration}"
 msgstr ""
 
-#: src/bin/kim_metadata_editor.py:2004
+#: src/bin/kim_metadata_editor.py:2013
 #, python-brace-format
 msgid "{with_values}; {without_values} will be left unchanged. Destination permissions remain explicit."
 msgstr ""

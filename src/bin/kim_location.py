@@ -253,7 +253,7 @@ def inspect_location_metadata(path, *, complete):
         return {'error': str(exc)}
 
 
-def read_many(paths, *, complete=True):
+def read_many(paths, *, complete=True, on_record=None):
     """Inspect protected sources with bounded ordered concurrency."""
     from functools import partial
     from kim_process import (
@@ -291,6 +291,8 @@ def read_many(paths, *, complete=True):
                     )
 
             results[path] = record
+            if on_record is not None:
+                on_record(path, record)
 
     return results
 
@@ -1148,7 +1150,12 @@ def build_manual_proposal(path, config, *, cancelled=lambda: False, snapshot=Non
     return proposal
 
 
-def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None, cancelled=lambda: False, cache=None, track_cache=None):
+def build_plan(
+    kind, policy, files, config, seeds=None,
+    progress=lambda *_: None, cancelled=lambda: False,
+    cache=None, track_cache=None,
+    on_entry=None, priority_paths=(),
+):
     from kim_preview import base_entry, finish_entry
 
     if kind not in TITLES or policy not in ('create', 'overwrite'): raise ValueError('Invalid location operation or output policy')
@@ -1200,9 +1207,41 @@ def build_plan(kind, policy, files, config, seeds=None, progress=lambda *_: None
         paths = list(dict.fromkeys(paths))
         complete = kind != 'report'
         missing = [p for p in paths if source_info(p, cache, complete=complete) is None]
+        if kind == 'report' and priority_paths:
+            priority_set = {absolute(p) for p in priority_paths}
+            missing = [p for p in missing if p in priority_set] + [
+                p for p in missing if p not in priority_set
+            ]
         if missing:
-            progress(0, len(files), 'Reading location metadata in bounded batches…')
-            cache.update(read_many(missing, complete=complete))
+            completed_count = len(paths) - len(missing)
+
+            def _emit_progressive(path, record):
+                nonlocal completed_count
+                cache[path] = record
+                completed_count += 1
+                if kind == 'report':
+                    progress(min(completed_count - 1, len(files) - 1), len(files), path)
+                    if on_entry is not None:
+                        progressive = dict(source=path, status='skip', warnings=[], rows=[], args=[])
+                        if record.get('error'):
+                            progressive['status'] = 'error'
+                            progressive['error'] = record['error']
+                        else:
+                            try:
+                                progressive['location_before'] = summarize(record['raw'])
+                                if progressive['location_before']['issues']:
+                                    progressive['warnings'].extend(progressive['location_before']['issues'])
+                            except ValueError as exc:
+                                progressive['status'] = 'error'
+                                progressive['error'] = str(exc)
+                        on_entry(progressive)
+
+            progress(completed_count, len(files), 'Reading location metadata in bounded batches…')
+            cache.update(read_many(
+                missing,
+                complete=complete,
+                on_record=_emit_progressive if kind == 'report' else None,
+            ))
             if sum(len(json.dumps(r)) for r in cache.values()) > MAX_BATCH_METADATA:
                 cache.clear(); raise ValueError('Batch metadata exceeds the 64 MiB cache limit; use a smaller selection')
         # Keep the per-dialog read-only cache bounded.

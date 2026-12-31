@@ -119,7 +119,8 @@ class TiffNativeTests(unittest.TestCase):
                         '-strip', '-define', 'png:exclude-chunks=all', str(source)],
                        check=True)
         before = snapshot(source)
-        for mode, flag in [('none', 'None'), ('lzw', 'LZW'), ('zip', 'Zip')]:
+        for mode, flag in [('none', 'None'), ('lzw', 'LZW'), ('zip', 'Zip'),
+                           ('zstd', 'Zstd'), ('lzma', 'LZMA'), ('rle', 'RLE')]:
             with self.subTest(mode=mode):
                 steps = [
                     {'op': 'image.convert', 'format': 'tiff', 'quality': 81,
@@ -289,6 +290,78 @@ class TiffNativeTests(unittest.TestCase):
         self.assertIn('compression differs', str(results[0]))
         self.assertFalse(target.exists())
         self.assertEqual(snapshot(self.source), before)
+
+    def test_zstd_lzma_rle_lossless_and_multipage(self):
+        from kim_process import source_token
+        from kim_tiff_verify import recompression_pages
+
+        for unsupported in ('bzip', 'jpeg2000', 'webp', 'group4'):
+            with self.subTest(unsupported=unsupported), self.assertRaises(ValueError):
+                encoding.tiff_options(unsupported)
+
+        for mode, flag, label in [
+            ('zstd', 'Zstd', 'Zstd'),
+            ('lzma', 'LZMA', 'LZMA'),
+            ('rle', 'RLE', 'RLE (PackBits)'),
+        ]:
+            with self.subTest(mode=mode):
+                self.assertEqual(encoding.tiff_options(mode), ['-compress', flag])
+                req = kim_convert.parse_convert_args([
+                    '--format', 'tiff', '--tiff-compression', mode, '--', str(self.source),
+                ])
+                self.assertEqual(kim_convert._build_convert_config('tiff', req)['tiff_compression'], mode)
+
+        # Cross-format 16-bit RGBA conversion preserves exact samples.
+        original_pixels = pixels(self.source)
+        before = snapshot(self.source)
+        for mode, flag, label in [
+            ('zstd', 'Zstd', 'Zstd'),
+            ('lzma', 'LZMA', 'LZMA'),
+            ('rle', 'RLE', 'RLE (PackBits)'),
+        ]:
+            with self.subTest(rgba16_mode=mode):
+                approved, request, target = self.plan(mode)
+                request['reviewed_targets'] = {str(self.source): str(target)}
+                self.assertIn('(' + label + ')', approved['entries'][0]['rows'][0][3])
+                results = encoding.execute_reviewed_image_batch(approved, expected_request=request)
+                self.assertTrue(results[0]['ok'], results)
+                facts = subprocess.run(
+                    ['magick', 'identify', '+ping', '-format', '%m|%C|%z|%A', '-'],
+                    input=protected_bytes(target), capture_output=True, check=True,
+                ).stdout.decode()
+                self.assertEqual(facts, f'TIFF|{flag}|16|Blend')
+                self.assertEqual(pixels(target), original_pixels)
+                self.assertEqual(snapshot(self.source), before)
+                target.unlink()
+                target.parent.rmdir()
+
+        # Multipage lossless recompression (8-bit RGB + 16-bit RGBA with sRGB ICC).
+        source = self.tiff_source(2)
+        before = snapshot(source)
+        identity = source_token(source.lstat())
+        expected = recompression_pages(source, identity)
+        expected_signatures = encoding.tiff_page_signatures(source, identity, expected)
+        for mode in ('zstd', 'lzma', 'rle'):
+            with self.subTest(multipage_mode=mode):
+                approved, request, target = self.plan(mode)
+                request['reviewed_targets'] = {str(source): str(target)}
+                self.assertEqual(
+                    encoding.classify_conversion_entry(approved['entries'][0], approved['config']),
+                    'tiff_recompression',
+                )
+                results = encoding.execute_reviewed_image_batch(approved, expected_request=request)
+                self.assertTrue(results[0]['ok'], results)
+                observed = recompression_pages(target, source_token(target.lstat()))
+                self.assertEqual(observed, expected)
+                self.assertEqual(
+                    encoding.tiff_page_signatures(
+                        target, source_token(target.lstat()), observed, mode=mode,
+                    ),
+                    expected_signatures,
+                )
+                self.assertEqual(snapshot(source), before)
+                target.unlink()
+                target.parent.rmdir()
 
 
 if __name__ == '__main__':

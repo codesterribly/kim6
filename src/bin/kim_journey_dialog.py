@@ -1,5 +1,6 @@
 """Native read-only Image Journey Map application."""
 
+from kim_translation import tr, trn
 from kim_settings_file import execution_trace_origin
 _kimng_gui_trace_started = execution_trace_origin()
 
@@ -201,14 +202,14 @@ class JourneyWindow(QMainWindow):
         self.track_match_cache = {}
 
         self.settings = QSettings("KIMng", "ImageJourneyMap")
-        self.setWindowTitle("KIMng - Image journey map")
+        self.setWindowTitle(tr("KIMng - Image journey map"))
 
         central = QWidget(self)
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setSpacing(8)
 
-        self.summary = QLabel("Preparing image inspection…")
+        self.summary = QLabel(tr("Preparing image inspection…"))
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
 
@@ -273,7 +274,7 @@ class JourneyWindow(QMainWindow):
         map_layout = QVBoxLayout(map_panel)
         map_layout.setContentsMargins(0, 0, 0, 0)
 
-        map_heading = QLabel("Journey map")
+        map_heading = QLabel(tr("Journey map"))
         heading_font = map_heading.font()
         heading_font.setBold(True)
         map_heading.setFont(heading_font)
@@ -286,14 +287,14 @@ class JourneyWindow(QMainWindow):
 
         self.map.images_selected.connect(self.marker_selected)
         marker_row = QHBoxLayout()
-        marker_row.addWidget(QLabel("Map markers:"))
+        marker_row.addWidget(QLabel(tr("Map markers:")))
 
         self.marker_style = QComboBox()
 
         for label, value in (
-            ("Image previews", "previews"),
-            ("Numbered locations", "numbered"),
-            ("Simple markers", "simple"),
+            (tr("Image previews"), "previews"),
+            (tr("Numbered locations"), "numbered"),
+            (tr("Simple markers"), "simple"),
         ):
             self.marker_style.addItem(label, value)
 
@@ -349,7 +350,7 @@ class JourneyWindow(QMainWindow):
 
         self.refresh_button = QPushButton(
             QIcon.fromTheme("view-refresh"),
-            "Refresh journey",
+            tr("Refresh journey"),
         )
 
         self.refresh_button.clicked.connect(self.begin_inspection)
@@ -357,7 +358,7 @@ class JourneyWindow(QMainWindow):
 
         self.export_geography_button = QPushButton(
             QIcon.fromTheme("document-export"),
-            "Export geographic data…",
+            tr("Export geographic data…"),
         )
 
         self.export_geography_button.clicked.connect(
@@ -368,7 +369,7 @@ class JourneyWindow(QMainWindow):
 
         self.journey_report_button = QPushButton(
             QIcon.fromTheme("document-export"),
-            "Create journey report…",
+            tr("Create journey report…"),
         )
 
         self.journey_report_button.clicked.connect(
@@ -379,7 +380,7 @@ class JourneyWindow(QMainWindow):
 
         self.photo_story_button = QPushButton(
             QIcon.fromTheme("document-new"),
-            "Create Photo Story…",
+            tr("Create Photo Story…"),
         )
 
         self.photo_story_button.clicked.connect(
@@ -431,7 +432,7 @@ class JourneyWindow(QMainWindow):
     def build_filters(self, layout):
         row = QHBoxLayout()
 
-        row.addWidget(QLabel("Camera:"))
+        row.addWidget(QLabel(tr("Camera:")))
         self.camera_filter = QComboBox()
         self.camera_filter.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
@@ -440,7 +441,7 @@ class JourneyWindow(QMainWindow):
         self.camera_filter.setMaximumWidth(360)
         row.addWidget(self.camera_filter)
 
-        row.addWidget(QLabel("Capture date:"))
+        row.addWidget(QLabel(tr("Capture date:")))
         self.date_filter = QComboBox()
         self.date_filter.setMinimumContentsLength(12)
         self.date_filter.setMaximumWidth(190)
@@ -449,10 +450,10 @@ class JourneyWindow(QMainWindow):
         self.location_filter = QComboBox()
 
         for label, key in (
-            ("All images", "all"),
-            ("Mapped images", "mapped"),
-            ("Without GPS coordinates", "unmapped"),
-            ("Outside map coverage", "outside"),
+            (tr("All images"), "all"),
+            (tr("Mapped images"), "mapped"),
+            (tr("Without GPS coordinates"), "unmapped"),
+            (tr("Outside map coverage"), "outside"),
         ):
             self.location_filter.addItem(label, key)
 
@@ -471,7 +472,7 @@ class JourneyWindow(QMainWindow):
 
         dates = QHBoxLayout()
 
-        self.limit_dates = QCheckBox("Date range")
+        self.limit_dates = QCheckBox(tr("Date range"))
         dates.addWidget(self.limit_dates)
 
         self.first_date = QDateEdit()
@@ -482,11 +483,11 @@ class JourneyWindow(QMainWindow):
             control.setDisplayFormat("yyyy-MM-dd")
             control.setEnabled(False)
 
-        self.first_date.setAccessibleName("First capture date")
-        self.last_date.setAccessibleName("Last capture date")
+        self.first_date.setAccessibleName(tr("First capture date"))
+        self.last_date.setAccessibleName(tr("Last capture date"))
 
         dates.addWidget(self.first_date)
-        dates.addWidget(QLabel("to"))
+        dates.addWidget(QLabel(tr("to")))
         dates.addWidget(self.last_date)
 
         self.limit_dates.toggled.connect(self.date_range_changed)
@@ -497,16 +498,18 @@ class JourneyWindow(QMainWindow):
 
         self.filter_area = QPushButton(
             QIcon.fromTheme("globe"),
-            "Filter to visible map area",
+            tr("Filter to visible map area"),
         )
         self.filter_area.setToolTip(
-            "Filter to the current geographic extent. "
-            "Panning the map will not change this filter."
+            tr(
+                "Filter to the current geographic extent. "
+                "Panning the map will not change this filter."
+            )
         )
         self.filter_area.clicked.connect(self.filter_visible_area)
         dates.addWidget(self.filter_area)
 
-        self.clear_area = QPushButton("Clear area filter")
+        self.clear_area = QPushButton(tr("Clear area filter"))
         self.clear_area.clicked.connect(self.clear_area_filter)
         self.clear_area.hide()
         dates.addWidget(self.clear_area)
@@ -545,7 +548,7 @@ class JourneyWindow(QMainWindow):
         self.apply_filters()
 
     def build_timeline(self, layout):
-        title = QLabel("Capture timeline")
+        title = QLabel(tr("Capture timeline"))
         font = title.font()
         font.setBold(True)
         title.setFont(font)
@@ -562,7 +565,7 @@ class JourneyWindow(QMainWindow):
         self.first_button = QPushButton(
             QIcon.fromTheme("go-first"), ""
         )
-        self.first_button.setToolTip("First capture")
+        self.first_button.setToolTip(tr("First capture"))
         self.first_button.clicked.connect(
             lambda: self.choose_timeline_capture(0)
         )
@@ -571,14 +574,14 @@ class JourneyWindow(QMainWindow):
         self.previous_button = QPushButton(
             QIcon.fromTheme("go-previous"), ""
         )
-        self.previous_button.setToolTip("Previous capture")
+        self.previous_button.setToolTip(tr("Previous capture"))
         self.previous_button.clicked.connect(
             lambda: self.choose_timeline_capture(max(0, self.timeline.value() - 1))
         )
         row.addWidget(self.previous_button)
 
         self.timeline = QSlider(Qt.Horizontal)
-        self.timeline.setAccessibleName("Capture timeline")
+        self.timeline.setAccessibleName(tr("Capture timeline"))
         self.timeline.setRange(0, 0)
         self.timeline.valueChanged.connect(self.timeline_changed)
         self.timeline.hide()
@@ -587,7 +590,7 @@ class JourneyWindow(QMainWindow):
         self.next_button = QPushButton(
             QIcon.fromTheme("go-next"), ""
         )
-        self.next_button.setToolTip("Next capture")
+        self.next_button.setToolTip(tr("Next capture"))
         self.next_button.clicked.connect(
             lambda: self.choose_timeline_capture(min(self.timeline.maximum(), self.timeline.value() + 1))
         )
@@ -596,7 +599,7 @@ class JourneyWindow(QMainWindow):
         self.last_button = QPushButton(
             QIcon.fromTheme("go-last"), ""
         )
-        self.last_button.setToolTip("Last capture")
+        self.last_button.setToolTip(tr("Last capture"))
         self.last_button.clicked.connect(
             lambda: self.choose_timeline_capture(
                 self.timeline.maximum()
@@ -605,8 +608,8 @@ class JourneyWindow(QMainWindow):
         row.addWidget(self.last_button)
 
         self.clock_filter = QComboBox()
-        self.clock_filter.addItem("UTC timeline", True)
-        self.clock_filter.addItem("Camera timeline", False)
+        self.clock_filter.addItem(tr("UTC timeline"), True)
+        self.clock_filter.addItem(tr("Camera timeline"), False)
         self.clock_filter.currentIndexChanged.connect(
             self.rebuild_timeline
         )
@@ -614,7 +617,7 @@ class JourneyWindow(QMainWindow):
 
         layout.addLayout(row)
 
-        self.timeline_label = QLabel("No qualified capture dates")
+        self.timeline_label = QLabel(tr("No qualified capture dates"))
         self.timeline_label.setWordWrap(True)
         self.timeline_label.setTextFormat(Qt.PlainText)
         layout.addWidget(self.timeline_label)
@@ -624,21 +627,21 @@ class JourneyWindow(QMainWindow):
 
         self.load_track_button = QPushButton(
             QIcon.fromTheme("document-open"),
-            "Open GPX track…",
+            tr("Open GPX track…"),
         )
         self.load_track_button.clicked.connect(
             self.choose_gpx_track
         )
         row.addWidget(self.load_track_button)
 
-        self.remove_track_button = QPushButton("Remove track")
+        self.remove_track_button = QPushButton(tr("Remove track"))
         self.remove_track_button.clicked.connect(
             self.remove_gpx_track
         )
         self.remove_track_button.setEnabled(False)
         row.addWidget(self.remove_track_button)
 
-        self.track_visible = QCheckBox("Show GPX track")
+        self.track_visible = QCheckBox(tr("Show GPX track"))
         self.track_visible.setChecked(True)
         self.track_visible.setEnabled(False)
         self.track_visible.toggled.connect(
@@ -646,10 +649,12 @@ class JourneyWindow(QMainWindow):
         )
         row.addWidget(self.track_visible)
 
-        self.direction_visible = QCheckBox("Camera direction")
+        self.direction_visible = QCheckBox(tr("Camera direction"))
         self.direction_visible.setToolTip(
-            "Show recorded true-north camera bearings on individual "
-            "markers. Magnetic bearings appear in image details only."
+            tr(
+                "Show recorded true-north camera bearings on individual "
+                "markers. Magnetic bearings appear in image details only."
+            )
         )
         self.direction_visible.toggled.connect(
             self.map.canvas.set_directions_visible
@@ -666,7 +671,7 @@ class JourneyWindow(QMainWindow):
         layout.addWidget(self.track_summary)
 
         self.elevation_toggle = QToolButton()
-        self.elevation_toggle.setText("Elevation profile")
+        self.elevation_toggle.setText(tr("Elevation profile"))
         self.elevation_toggle.setCheckable(True)
         self.elevation_toggle.setArrowType(Qt.RightArrow)
         self.elevation_toggle.setToolButtonStyle(
@@ -685,11 +690,13 @@ class JourneyWindow(QMainWindow):
 
         sync_row = QHBoxLayout()
 
-        self.track_sync = QCheckBox("Match capture to track")
+        self.track_sync = QCheckBox(tr("Match capture to track"))
         self.track_sync.setEnabled(False)
         self.track_sync.setToolTip(
-            "Compare qualified capture time with the GPX track. "
-            "This does not assign or modify GPS metadata."
+            tr(
+                "Compare qualified capture time with the GPX track. "
+                "This does not assign or modify GPS metadata."
+            )
         )
         self.track_sync.toggled.connect(
             self.update_track_match
@@ -701,22 +708,24 @@ class JourneyWindow(QMainWindow):
         self.track_gap.setValue(300)
         self.track_gap.setSuffix(" s")
         self.track_gap.setAccessibleName(
-            "Maximum GPX interpolation gap"
+            tr("Maximum GPX interpolation gap")
         )
         self.track_gap.setToolTip(
-            "Maximum permitted interval between recorded fixes. "
-            "Zero permits exact timestamps only."
+            tr(
+                "Maximum permitted interval between recorded fixes. "
+                "Zero permits exact timestamps only."
+            )
         )
         self.track_gap.valueChanged.connect(
             self.update_track_match
         )
 
-        sync_row.addWidget(QLabel("Maximum gap:"))
+        sync_row.addWidget(QLabel(tr("Maximum gap:")))
         sync_row.addWidget(self.track_gap)
 
         self.center_track_match = QPushButton(
             QIcon.fromTheme("mark-location"),
-            "Center on track match",
+            tr("Center on track match"),
         )
         self.center_track_match.setEnabled(False)
         self.center_track_match.clicked.connect(
@@ -840,7 +849,7 @@ class JourneyWindow(QMainWindow):
 
         self.load_track_button.setEnabled(False)
         self.remove_track_button.setEnabled(False)
-        self.track_summary.setText("Reading GPX track…")
+        self.track_summary.setText(tr("Reading GPX track…"))
         self.track_summary.show()
 
         worker = AnalysisWorker(
@@ -958,12 +967,12 @@ class JourneyWindow(QMainWindow):
 
         heading = QHBoxLayout()
 
-        self.inventory_heading = QLabel("Images")
+        self.inventory_heading = QLabel(tr("Images"))
         heading.addWidget(self.inventory_heading, 1)
 
-        self.clear_marker = QPushButton("Show all images")
+        self.clear_marker = QPushButton(tr("Show all images"))
         self.clear_marker.setToolTip(
-            "Clear marker selection while retaining active filters"
+            tr("Clear marker selection while retaining active filters")
         )
         self.clear_marker.clicked.connect(self.clear_marker_selection)
         self.clear_marker.hide()
@@ -972,14 +981,14 @@ class JourneyWindow(QMainWindow):
         layout.addLayout(heading)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search images…")
+        self.search.setPlaceholderText(tr("Search images…"))
         self.search.setClearButtonEnabled(True)
-        self.search.setAccessibleName("Search image inventory")
+        self.search.setAccessibleName(tr("Search image inventory"))
         layout.addWidget(self.search)
 
-        self.thumbnail_toggle = QCheckBox("Show thumbnails")
+        self.thumbnail_toggle = QCheckBox(tr("Show thumbnails"))
         self.thumbnail_toggle.setToolTip(
-            "Show image thumbnails beside filenames"
+            tr("Show image thumbnails beside filenames")
         )
         layout.addWidget(self.thumbnail_toggle)
 
@@ -1140,7 +1149,7 @@ class JourneyWindow(QMainWindow):
 
         self.center_image = QPushButton(
             QIcon.fromTheme("mark-location"),
-            "Center on selected image",
+            tr("Center on selected image"),
         )
         self.center_image.hide()
         self.center_image.setEnabled(False)
@@ -1292,12 +1301,12 @@ class JourneyWindow(QMainWindow):
         photo_layout.addWidget(self.selected_path)
 
         self.gps_map_button = QPushButton(
-            QIcon.fromTheme("globe"), "Open in Browser"
+            QIcon.fromTheme("globe"), tr("Open in Browser")
         )
         self.gps_map_button.clicked.connect(self.open_journey_coordinates)
 
         self.gps_copy_button = QPushButton(
-            QIcon.fromTheme("edit-copy"), "Copy Coordinates"
+            QIcon.fromTheme("edit-copy"), tr("Copy Coordinates")
         )
         self.gps_copy_button.clicked.connect(self.copy_journey_coordinates)
 
@@ -1496,7 +1505,7 @@ class JourneyWindow(QMainWindow):
         try:
             self.camera_filter.clear()
             self.camera_keys = [None]
-            self.camera_filter.addItem("All cameras", 0)
+            self.camera_filter.addItem(tr("All cameras"), 0)
 
             for camera, count in sorted(
                 journey.cameras.items(),
@@ -1505,7 +1514,7 @@ class JourneyWindow(QMainWindow):
                 name = camera_text({
                     "make": camera[0],
                     "model": camera[1],
-                }) or "Unknown camera"
+                }) or tr("Unknown camera")
 
                 camera_id = len(self.camera_keys)
                 self.camera_keys.append(camera)
@@ -1515,7 +1524,7 @@ class JourneyWindow(QMainWindow):
                 )
 
             self.date_filter.clear()
-            self.date_filter.addItem("All dates", None)
+            self.date_filter.addItem(tr("All dates"), None)
 
             for day in sorted(
                 day for day in journey.capture_days
@@ -1620,7 +1629,7 @@ class JourneyWindow(QMainWindow):
         if self.closing:
             return
 
-        self.startup_title.setText("Inspection could not be completed")
+        self.startup_title.setText(tr("Inspection could not be completed"))
         self.summary.setText(message)
         self.progress.hide()
 
@@ -1993,7 +2002,7 @@ class JourneyWindow(QMainWindow):
         )
 
         if len(selected) > 1:
-            self.gps_edit_button.setText("Add/Edit GPS locations…")
+            self.gps_edit_button.setText(tr("Add/Edit GPS locations…"))
 
         self.gps_edit_button.setEnabled(editable)
         self.gps_map_button.setEnabled(has_position)
@@ -2054,7 +2063,7 @@ class JourneyWindow(QMainWindow):
                 run_location(operation, ["--", *paths])
 
         except (OSError, RuntimeError, ValueError) as exc:
-            QMessageBox.warning(self, "GPS location tools", str(exc))
+            QMessageBox.warning(self, tr("GPS location tools"), str(exc))
 
         finally:
             self._gps_action_busy = False
@@ -2284,7 +2293,7 @@ class JourneyWindow(QMainWindow):
     def update_timeline_label(self):
         if not self.timeline_paths:
             self.activity.set_selected(None)
-            self.timeline_label.setText("No qualified capture dates")
+            self.timeline_label.setText(tr("No qualified capture dates"))
             return
 
         current = self.path_at(self.images.currentIndex())
@@ -2394,8 +2403,10 @@ class JourneyWindow(QMainWindow):
         # Reuse inspected observations without implicitly
         # authorizing geographic disclosure.
         dialog.geographic_content_button.setToolTip(
-            "Journey observations are already available. "
-            "Choose which geographic information to publish."
+            tr(
+                "Journey observations are already available. "
+                "Choose which geographic information to publish."
+            )
         )
 
         dialog.exec()
@@ -2519,7 +2530,7 @@ class JourneyWindow(QMainWindow):
             or not self.thumbnail_scheduler.is_idle()
         ):
             QTimer.singleShot(50, self.close)
-            self.summary.setText("Cancelling background work…")
+            self.summary.setText(tr("Cancelling background work…"))
             self.close_button.setEnabled(False)
             event.ignore()
             return

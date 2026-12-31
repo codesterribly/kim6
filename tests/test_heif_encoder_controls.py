@@ -176,6 +176,304 @@ class HeifControls(unittest.TestCase):
                     self.assertNotEqual(plan["entries"][0]["status"], "change")
                     self.assertIn("Alpha", str(plan))
 
+    def test_avif_higher_depth_alpha_and_blocks(self):
+        import struct
+        import subprocess
+        from kim_heic_native import inspect
+        from kim_isobmff_verify import qualified_avif_alpha
+        from kim_metadata_reader import embedded_fields
+
+        w, h = 128, 32
+        raw16 = bytearray()
+        for y in range(h):
+            for x in range(w):
+                i = y * w + x
+                r = (i * 257) % 65536
+                g = (i * 521) % 65536
+                b = (i * 997) % 65536
+                if i == 0:
+                    a = 0
+                elif i == 1:
+                    a = 65535
+                else:
+                    a = round(i * 65535 / (w * h - 1))
+                raw16.extend(struct.pack("<HHHH", r, g, b, a))
+
+        src16 = self.root / "alpha16.png"
+        subprocess.run([
+            "magick", "-size", f"{w}x{h}", "-depth", "16",
+            "rgba:-", "PNG64:" + str(src16),
+        ], input=bytes(raw16), check=True, capture_output=True)
+
+        profile_path = enc.find_srgb_profile()
+        src16_icc = self.root / "alpha16_icc.png"
+        subprocess.run([
+            "magick", str(src16), "-profile", profile_path, "PNG64:" + str(src16_icc),
+        ], check=True, capture_output=True)
+
+        # 16-bit RGBA source with full 16-bit precision must stay blocked for 8/10/12-bit AVIF alpha.
+        for depth in ("8", "10", "12"):
+            req = kim_convert.parse_convert_args([
+                "--format", "avif", "--heif-depth", depth,
+                "--heif-quality", "85", "--", str(src16_icc),
+            ])
+            cfg = kim_convert._build_convert_config("avif", req)
+            plan = preview.build_plan(
+                "convert", "create", [str(src16_icc)], cfg,
+                [str(src16_icc.with_name(f"blocked-16-{depth}.avif"))],
+            )
+            self.assertNotEqual(plan["entries"][0]["status"], "change", (depth, plan))
+            self.assertIn("16-bit", str(plan))
+
+        # Produce genuine 10-bit and 12-bit AVIF alpha fixtures with ICC and XMP.
+        sources = {}
+        for sdepth in ("10", "12"):
+            fixture = self.root / f"source-{sdepth}.avif"
+            subprocess.run([
+                "heif-enc", "-A", "-e", "aom", "-q", "85", "-p", "speed=6",
+                "-p", "lossless-alpha=true", "-b", sdepth,
+                "-o", str(fixture), str(src16_icc),
+            ], check=True, capture_output=True)
+            subprocess.run([
+                "exiftool", "-overwrite_original",
+                f"-XMP-dc:Title=Alpha {sdepth}-bit",
+                str(fixture),
+            ], check=True, capture_output=True)
+            sources[sdepth] = fixture
+
+        profile = enc.inspect_protected_icc(sources["10"], source_token(sources["10"].lstat()))
+        self.assertTrue(profile)
+
+        # Qualified: 10->10, 10->12, 12->12 across qualities 1, 85, 100.
+        for sdepth, tdepth in (("10", "10"), ("10", "12"), ("12", "12")):
+            source = sources[sdepth]
+            expected = enc.avif_alpha_digest(
+                source, source_token(source.lstat()), 120,
+                normalize=True, depth=int(tdepth),
+            )
+            for quality in ("1", "85", "100"):
+                with self.subTest(source_depth=sdepth, target_depth=tdepth, quality=quality):
+                    before = snapshot(source)
+                    target_path = self.root / f"out-{sdepth}-to-{tdepth}-q{quality}.avif"
+                    req = kim_convert.parse_convert_args([
+                        "--format", "avif", "--heif-depth", tdepth,
+                        "--heif-quality", quality, "--heif-speed", "6",
+                        "--", str(source),
+                    ])
+                    config = kim_convert._build_convert_config("avif", req)
+                    plan = preview.build_plan(
+                        "convert", "create", [str(source)], config, [str(target_path)],
+                    )
+                    entry = plan["entries"][0]
+                    self.assertEqual(entry["status"], "change", entry)
+                    self.assertIn(f"exact {tdepth}-bit alpha preservation", str(entry["warnings"]))
+                    approval = preview.convert_approval_plan(plan)
+                    request = dict(
+                        operation="convert", policy="create", sources=[str(source)],
+                        config=copy.deepcopy(config), destination="",
+                        reviewed_targets={str(source): str(target_path)},
+                    )
+                    result = enc.execute_reviewed_image_batch(approval, expected_request=request)
+                    self.assertTrue(result[0]["ok"], result)
+                    enc.verify_heif_depth(target_path, "AVIF", tdepth)
+                    self.assertIsNotNone(qualified_avif_alpha(inspect(target_path)))
+                    self.assertEqual(
+                        expected,
+                        enc.avif_alpha_digest(
+                            target_path, source_token(target_path.lstat()), 120,
+                            depth=int(tdepth),
+                        ),
+                    )
+                    self.assertEqual(
+                        enc.inspect_protected_icc(target_path, source_token(target_path.lstat())),
+                        profile,
+                    )
+                    self.assertEqual(
+                        enc.heif_portable_metadata(embedded_fields(
+                            target_path, ("-EXIF:all", "-XMP:all", "-n"),
+                        )).get("XMP-dc:Title"),
+                        [f"Alpha {sdepth}-bit"],
+                    )
+                    self.assertEqual(before, snapshot(source))
+
+        # Blocked down-conversions and HEIC alpha.
+        for sdepth, fmt, tdepth in (
+            ("10", "avif", "8"),
+            ("12", "avif", "8"),
+            ("12", "avif", "10"),
+            ("10", "heic", "10"),
+            ("12", "heic", "12"),
+        ):
+            with self.subTest(blocked_from=sdepth, fmt=fmt, target_depth=tdepth):
+                source = sources[sdepth]
+                req = kim_convert.parse_convert_args([
+                    "--format", fmt, "--heif-depth", tdepth,
+                    "--heif-quality", "85", "--", str(source),
+                ])
+                cfg = kim_convert._build_convert_config(fmt, req)
+                plan = preview.build_plan(
+                    "convert", "create", [str(source)], cfg,
+                    [str(self.root / f"blocked-{sdepth}-{fmt}-{tdepth}.{fmt}")],
+                )
+                self.assertNotEqual(plan["entries"][0]["status"], "change", plan)
+                if fmt == "avif":
+                    self.assertIn("Alpha", str(plan))
+                else:
+                    self.assertTrue(
+                        "Alpha" in str(plan) or "linked images" in str(plan),
+                        plan,
+                    )
+
+    def test_heic_alpha_remains_blocked_without_independent_lossless_alpha(self):
+        import subprocess
+
+        # Confirm installed x265 backend still lacks independent lossless-alpha.
+        probe = subprocess.run(
+            ["heif-enc", "--hevc", "-e", "x265", "-P"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertNotIn("lossless-alpha", probe.stdout + probe.stderr)
+
+        # Deterministic high-frequency RGBA noise (worst case for lossy alpha).
+        w, h = 64, 32
+        x = 42
+        raw = bytearray()
+        for _ in range(w * h * 4):
+            x = (1103515245 * x + 12345) & 0x7FFFFFFF
+            raw.append((x >> 16) & 0xFF)
+        noise = self.root / "heic-noise.png"
+        subprocess.run([
+            "magick", "-size", f"{w}x{h}", "-depth", "8",
+            "rgba:-", "PNG32:" + str(noise),
+        ], input=bytes(raw), check=True, capture_output=True)
+
+        # Confirm -p lossless-alpha=true is rejected by x265.
+        unsupported = subprocess.run([
+            "heif-enc", "--hevc", "-e", "x265", "-q", "85",
+            "-p", "preset=medium", "-p", "lossless-alpha=true",
+            "-o", str(self.root / "unsupported.heic"), str(noise),
+        ], capture_output=True)
+        self.assertNotEqual(unsupported.returncode, 0)
+
+        # Confirm preview keeps Custom lossy HEIC blocked with the specific reason.
+        for depth in ("8", "10", "12"):
+            with self.subTest(depth=depth):
+                req = kim_convert.parse_convert_args([
+                    "--format", "heic", "--heif-depth", depth,
+                    "--heif-quality", "100", "--", str(noise),
+                ])
+                cfg = kim_convert._build_convert_config("heic", req)
+                plan = preview.build_plan(
+                    "convert", "create", [str(noise)], cfg,
+                    [str(self.root / f"blocked-{depth}.heic")],
+                )
+                entry = plan["entries"][0]
+                self.assertNotEqual(entry["status"], "change", entry)
+                self.assertIn("lossless-alpha", entry["skip_reason"])
+                self.assertIn("x265", entry["skip_reason"])
+
+        # Direct source qualification also fails closed with the same explanation.
+        with self.assertRaisesRegex(ValueError, "x265.*lossless-alpha"):
+            enc.qualify_heif_source(
+                noise, source_token(noise.lstat()), "PNG", "HEIC", b"", "8",
+            )
+
+    def test_profiled_grayscale_avif_and_heic(self):
+        import subprocess
+        from kim_heic_native import inspect
+        from kim_metadata_reader import embedded_fields
+
+        profile_path = Path("/usr/share/color/icc/sGrey-v4.icc")
+        if not profile_path.is_file():
+            self.skipTest("sGrey-v4.icc not available")
+        expected_icc = profile_path.read_bytes()
+        self.assertEqual(enc._validate_icc_profile_header(expected_icc), b"GRAY")
+
+        gray8 = self.root / "gray8_icc.png"
+        gray16 = self.root / "gray16_icc.png"
+        subprocess.run([
+            "magick", "-size", "64x48", "gradient:black-white",
+            "-colorspace", "Gray", "-profile", str(profile_path),
+            "-depth", "8", "-define", "png:color-type=0",
+            "-define", "png:bit-depth=8", "PNG:" + str(gray8),
+        ], check=True, capture_output=True)
+        subprocess.run([
+            "magick", "-size", "64x48", "gradient:black-white",
+            "-colorspace", "Gray", "-profile", str(profile_path),
+            "-depth", "16", "-define", "png:color-type=0",
+            "-define", "png:bit-depth=16", "PNG:" + str(gray16),
+        ], check=True, capture_output=True)
+        subprocess.run([
+            "exiftool", "-overwrite_original",
+            "-XMP-dc:Title=Profiled Gray", str(gray16),
+        ], check=True, capture_output=True)
+
+        for fmt in ("avif", "heic"):
+            for src, depth in ((gray8, "8"), (gray16, "10"), (gray16, "12")):
+                with self.subTest(fmt=fmt, depth=depth):
+                    before = snapshot(src)
+                    target = self.root / f"mono-{fmt}-{depth}.{fmt}"
+                    req = kim_convert.parse_convert_args([
+                        "--format", fmt, "--heif-depth", depth,
+                        "--heif-quality", "85", "--", str(src),
+                    ])
+                    config = kim_convert._build_convert_config(fmt, req)
+                    plan = preview.build_plan(
+                        "convert", "create", [str(src)], config, [str(target)],
+                    )
+                    entry = plan["entries"][0]
+                    self.assertEqual(entry["status"], "change", entry)
+                    self.assertIn("grayscale profiles", str(entry["warnings"]))
+                    approval = preview.convert_approval_plan(plan)
+                    request = dict(
+                        operation="convert", policy="create", sources=[str(src)],
+                        config=copy.deepcopy(config), destination="",
+                        reviewed_targets={str(src): str(target)},
+                    )
+                    result = enc.execute_reviewed_image_batch(
+                        approval, expected_request=request,
+                    )
+                    self.assertTrue(result[0]["ok"], result)
+                    enc.verify_heif_depth(target, fmt.upper(), depth, monochrome=True)
+                    inv = inspect(target)
+                    item = next(i for i in inv.items if i.item_id == inv.primary)
+                    props = {inv.properties[n - 1][0]: inv.properties[n - 1][1] for n, _ in item.properties}
+                    self.assertEqual(props[b"pixi"], bytes([0, 0, 0, 0, 1, int(depth)]))
+                    self.assertEqual(
+                        enc.inspect_protected_icc(target, source_token(target.lstat())),
+                        expected_icc,
+                    )
+                    if fmt == "avif":
+                        self.assertTrue(bool(props[b"av1C"][2] & 16))
+                    if src == gray16:
+                        self.assertEqual(
+                            enc.heif_portable_metadata(embedded_fields(
+                                target, ("-EXIF:all", "-XMP:all", "-n"),
+                            )).get("XMP-dc:Title"),
+                            ["Profiled Gray"],
+                        )
+                    self.assertEqual(before, snapshot(src))
+
+        # Profiled grayscale WITH alpha must remain fail-closed.
+        gray_alpha = self.root / "graya_icc.png"
+        subprocess.run([
+            "magick", "-size", "32x32", "gradient:black-white",
+            "-colorspace", "Gray", "-alpha", "set", "-channel", "A",
+            "-evaluate", "set", "50%", "+channel", "-profile", str(profile_path),
+            "-depth", "8", "-define", "png:color-type=4", "PNG:" + str(gray_alpha),
+        ], check=True, capture_output=True)
+        req = kim_convert.parse_convert_args([
+            "--format", "avif", "--heif-depth", "8", "--heif-quality", "85",
+            "--", str(gray_alpha),
+        ])
+        cfg = kim_convert._build_convert_config("avif", req)
+        plan = preview.build_plan(
+            "convert", "create", [str(gray_alpha)], cfg,
+            [str(self.root / "blocked-graya.avif")],
+        )
+        self.assertNotEqual(plan["entries"][0]["status"], "change", plan)
+        self.assertIn("grayscale ICC", str(plan))
+
     def test_approval_collision_and_incorrect_output(self):
         before = snapshot(self.source)
         for fmt in ("avif", "heic"):

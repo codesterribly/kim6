@@ -917,7 +917,13 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
                 raise
             raise InapplicableConversion(str(exc)) from exc
 
+        from kim_image_encoding import conversion_dds_compression
+        dds_mode = conversion_dds_compression(config)
         entry['warnings'].append(
+            'DDS: lossless uncompressed 24-bit RGB / 32-bit RGBA; one surface '
+            'without mipmaps. Embedded photographic metadata is not guaranteed '
+            'to survive.'
+            if dds_mode == 'none' else
             'DDS: lossy DXT1/DXT5 texture compression; one surface without '
             'mipmaps. Color detail may change. Embedded photographic '
             'metadata is not guaranteed to survive.'
@@ -983,13 +989,13 @@ def conversion_plan(entry, config, registry, *, disclosure=None):
         entry['warnings'].append(
             f'Color precision: {source_depth}-bit input to {heif[2]}-bit output. '
             + ('Precision will be reduced. ' if source_depth > int(heif[2]) else '')
-            + 'Supported RGB profiles and portable EXIF, GPS and XMP metadata will be retained and verified. '
+            + 'Supported RGB and grayscale profiles and portable EXIF, GPS and XMP metadata will be retained and verified. '
             'Native IPTC-IIM, proprietary camera and unqualified metadata may be omitted; '
             'image geometry metadata is normalized.'
         )
         if heif_alpha:
             entry['warnings'].append(
-                'Transparency: exact 8-bit alpha preservation; color encoding remains lossy.'
+                f'Transparency: exact {heif[2]}-bit alpha preservation; color encoding remains lossy.'
             )
     if output == 'PAM':
         from kim_image_encoding import qualify_pam_source
@@ -2635,6 +2641,8 @@ def conversion_encoder_suffix(config):
 
     mode = conversion_tiff_mode(config)
     if mode == 'auto':
+        if config.get('format', '').lower() == 'dds' and config.get('dds_compression') == 'none':
+            return ' (Uncompressed)'
         return ''
     label = next(label for label, value in TIFF_COMPRESSION_CHOICES if value == mode)
     return ' (' + label + ')'

@@ -53,6 +53,7 @@ def parse_convert_args(argv: list[str]) -> dict:
     jp2_mode = ""
     jp2_quality = "75"
     tiff_compression = "auto"
+    dds_compression = "dxt"
     png_depth = "auto"
     webp_mode = "auto"
     webp_quality = ""
@@ -129,6 +130,11 @@ def parse_convert_args(argv: list[str]) -> dict:
                 if i + 1 >= len(args):
                     raise ValueError("convert: --tiff-compression needs a value")
                 tiff_compression = args[i + 1].strip().lower()
+                i += 2
+            elif tok == "--dds-compression":
+                if i + 1 >= len(args):
+                    raise ValueError("convert: --dds-compression needs a value")
+                dds_compression = args[i + 1].strip().lower()
                 i += 2
             elif tok == "--jpeg-progressive":
                 if jpeg_scan:
@@ -210,6 +216,8 @@ def parse_convert_args(argv: list[str]) -> dict:
         heif.setdefault("heif_depth", "10")
         conversion_heif_settings({"format": fmt, **heif})
     conversion_tiff_mode({"format": fmt, "tiff_compression": tiff_compression})
+    from kim_image_encoding import conversion_dds_compression
+    conversion_dds_compression({"format": fmt, "dds_compression": dds_compression})
     conversion_png_depth({"format": fmt, "png_depth": png_depth})
 
     if webp_mode == "lossy" and not webp_quality:
@@ -233,6 +241,7 @@ def parse_convert_args(argv: list[str]) -> dict:
         "webp_mode": webp_mode,
         "webp_quality": webp_quality,
         "tiff_compression": tiff_compression,
+        "dds_compression": dds_compression,
         "png_depth": png_depth,
         "custom": custom,
         "preview": preview,
@@ -298,6 +307,7 @@ def _build_convert_config(fmt: str, req: dict, *, return_to_settings: bool = Fal
         "format": fmt,
         **{key: req[key] for key in HEIF_KEYS if key in req},
         "tiff_compression": req.get("tiff_compression", "auto"),
+        "dds_compression": req.get("dds_compression", "dxt"),
         "png_depth": req.get("png_depth", "auto"),
         "webp_mode": req.get("webp_mode", "auto"),
         "webp_quality": req.get("webp_quality", ""),

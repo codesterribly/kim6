@@ -31,7 +31,7 @@
       <div class="reference-source">KIMng DOCUMENTATION · docs/ACTIONS.md</div>
       <article class="markdown-body">
 <h1 id="kimng-dolphin-menu-actions">KIMng Dolphin Menu Actions</h1>
-<p>KIMng integrates image and video operations into KDE Dolphin. Its 13 service-menu definitions expose <strong>96 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
+<p>KIMng integrates image and video operations into KDE Dolphin. Its 12 service-menu definitions expose <strong>95 executable static actions</strong> across eight image-related submenu categories and four video-related categories. 5 additional desktop action blocks are visual separators, not executable menu actions. 8 menu-entry references point to separator blocks.</p>
 <p>The action inventory below is derived directly from the current <code>.desktop.in</code> files in <code>src/</code>. These are the actual static Dolphin menu labels and dispatcher commands, not historical descriptions.</p>
 <p>Saved recipes assigned to Root may also appear dynamically in the Recipes submenu. They are not part of the static service-menu definitions.</p>
 <h2 id="image-menus">Image menus</h2>
@@ -163,13 +163,8 @@
 <td>Create an icon set…</td>
 <td><code>python3 kim_icon_dialog.py -- %F</code></td>
 </tr>
-<tr>
-<td>Copy Live Photo pair…</td>
-<td><code>kim_all live-photo -- %F</code></td>
-</tr>
 </tbody>
 </table>
-<p>Select a JPEG or HEIC still and its matching MOV together. The review shows both exact output paths before creating the pair.</p>
 <h3 id="kimng---locationgps">KIMng - Location/GPS</h3>
 <p><a href="../images/screenshots/04-location-gps.png">View submenu screenshot</a></p>
 <table>
@@ -685,23 +680,6 @@
 <td><code>120FlipVertical</code></td>
 <td>Flip vertically</td>
 <td><code>python3 kim_transform.py flipflop flip -- %F</code></td>
-</tr>
-</tbody>
-</table>
-<h3 id="kim_livephotodesktopin"><code>kim_livephoto.desktop.in</code></h3>
-<table>
-<thead>
-<tr>
-<th>Action ID</th>
-<th>Label</th>
-<th>Exec</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>100CopyLivePhotoPair</code></td>
-<td>Copy Live Photo pair…</td>
-<td><code>kim_all live-photo -- %F</code></td>
 </tr>
 </tbody>
 </table>

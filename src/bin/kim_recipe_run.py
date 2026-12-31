@@ -1688,7 +1688,7 @@ class RunRecipeDialog(QDialog):
         self.update_edit_button()
         if not operation_title:
             self.technical_details_button.setChecked(False)
-        default_size = (1010, 635) if operation_title else (1060, 700)
+        default_size = (1180, 760) if operation_title else (1180, 760)
         if not operation_title and self.runner_phase == 'settings':
             param_count = len((self.authored_recipe or {}).get('parameters', ()))
             if param_count <= 2:
@@ -1698,7 +1698,7 @@ class RunRecipeDialog(QDialog):
         )
         restore_splitter(
             self.splitter, self.settings, 'splitter',
-            [650, 430] if operation_title else [380, 680]
+            [560, 620] if operation_title else [500, 680]
         )
         self.finished.connect(self.save_display_preferences)
 
@@ -3444,8 +3444,12 @@ class RunRecipeDialog(QDialog):
         if previous is not None and previous[0] == (self.generation, index) and previous[1] is row and previous[2] is self.execution_recipe: return
         self._selected_presentation = ((self.generation, index), row, self.execution_recipe)
         output = Path(row.output) if row and row.output else None
-        set_recipe_output_text(self.output_filename, output.name if output else '')
-        set_recipe_output_text(self.output_directory, str(output.parent) if output else '')
+        out_name = output.name if output else ''
+        out_dir = str(output.parent) if output else ''
+        set_recipe_output_text(self.output_filename, out_name)
+        set_recipe_output_text(self.output_directory, out_dir)
+        self.output_filename.setToolTip(out_name)
+        self.output_directory.setToolTip(out_dir)
         self.properties.set_fields(
             (
                 operation_review_fields(

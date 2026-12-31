@@ -941,6 +941,7 @@ class ActionDialog(QDialog):
                     'background': '#FFFFFF',
                 }
             from kim_image_encoding import (
+                DDS_COMPRESSION_CHOICES,
                 PNG_DEPTH_CHOICES, TIFF_COMPRESSION_CHOICES,
                 WEBP_MODE_CHOICES, WEBP_DEFAULT_QUALITY,
                 JXL_MODE_CHOICES, JXL_DEFAULT_QUALITY, JXL_DEFAULT_EFFORT,
@@ -959,6 +960,7 @@ class ActionDialog(QDialog):
             self.spin('webp_quality', 'WebP lossy quality', 1, 100, WEBP_DEFAULT_QUALITY)
             self.choice('png_depth', 'PNG output bit depth', PNG_DEPTH_CHOICES)
             self.choice('tiff_compression', 'TIFF compression', TIFF_COMPRESSION_CHOICES)
+            self.choice('dds_compression', 'DDS compression', DDS_COMPRESSION_CHOICES)
             self.choice('jp2_mode','JPEG 2000',[('Lossless','lossless'),('Lossy','lossy')])
             jp2_idx = self.fields['jp2_mode'].findData(proc_defaults['jp2_mode'])
             if jp2_idx >= 0:
@@ -2590,6 +2592,10 @@ class ActionDialog(QDialog):
             self.form.setRowVisible(
                 self.fields['tiff_compression'],
                 self.fields['format'].currentData() == 'tiff',
+            )
+            self.form.setRowVisible(
+                self.fields['dds_compression'],
+                self.fields['format'].currentData() == 'dds',
             )
         if self.kind=='rename':
             self.start_rename_plan(); return
@@ -5418,6 +5424,10 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             combo = settings.fields['tiff_compression']
             combo.setCurrentIndex(combo.findData(preset_request.get('tiff_compression', 'auto')))
 
+        if preset_format == 'dds':
+            combo = settings.fields['dds_compression']
+            combo.setCurrentIndex(combo.findData(preset_request.get('dds_compression', 'dxt')))
+
         if preset_format == 'jp2':
             if preset_request.get('explicit_jp2_mode'):
                 mode = settings.fields['jp2_mode']
@@ -5487,6 +5497,7 @@ def run_convert_workflow(destination, files, *, preset_request=None):
             'format': fmt,
             **settings.heif_options,
             'tiff_compression': tiff_compression if fmt == 'tiff' else 'auto',
+            'dds_compression': settings.fields['dds_compression'].currentData() if fmt == 'dds' else 'dxt',
             'png_depth': png_depth if fmt == 'png' else 'auto',
             'jxl_mode': jxl_mode if fmt == 'jxl' else 'auto',
             'jxl_quality': jxl_quality if fmt == 'jxl' and jxl_mode == 'lossy' else '',

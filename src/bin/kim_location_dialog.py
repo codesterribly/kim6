@@ -47,16 +47,23 @@ def _gps_entry_status_label(entry):
 
 class LocationWorker(QThread):
     inspection_progress = Signal(int, int, str)
+    entry_ready = Signal(dict)
 
-    def __init__(self, kind, policy, files, config, seeds, cache, track_cache, parent):
+    def __init__(self, kind, policy, files, config, seeds, cache, track_cache, parent, *, priority_paths=()):
         super().__init__(parent)
         self.arguments = kind, policy, files, config, seeds
         self.cache = cache; self.track_cache = track_cache; self.plan = None; self.error = None
+        self.priority_paths = tuple(priority_paths)
 
     def run(self):
         try:
-            self.plan = build_plan(*self.arguments, cache=self.cache, track_cache=self.track_cache,
-                                   progress=self.inspection_progress.emit, cancelled=self.isInterruptionRequested)
+            self.plan = build_plan(
+                *self.arguments, cache=self.cache, track_cache=self.track_cache,
+                progress=self.inspection_progress.emit,
+                cancelled=self.isInterruptionRequested,
+                on_entry=self.entry_ready.emit if self.arguments[0] == 'report' else None,
+                priority_paths=self.priority_paths,
+            )
         except Exception as exc: self.error = str(exc)
 
 
@@ -1335,9 +1342,35 @@ class LocationDialog(QDialog):
         config = self.config()
         if self.selection_only: config['inspect_only'] = True
         self.report_copy.setEnabled(False); self.report_map.setEnabled(False)
-        self.worker = LocationWorker(self.engine_kind(), self.policy, self.files, config, self.seeds, self.cache, self.track_cache, self)
+        selected = self.image_list.current_path() if hasattr(self, 'image_list') else ''
+        priority = (selected,) if self.kind == 'report' and selected else ()
+        self.worker = LocationWorker(
+            self.engine_kind(), self.policy, self.files, config, self.seeds,
+            self.cache, self.track_cache, self, priority_paths=priority,
+        )
         self.worker.inspection_progress.connect(self.on_location_progress)
+        self.worker.entry_ready.connect(self.on_location_entry_ready)
         self.worker.finished.connect(self.on_location_plan_ready); self.worker.start()
+
+    def on_location_entry_ready(self, entry):
+        """Apply one completed read-only GPS report entry progressively."""
+        if self.closing or self.kind != 'report' or not isinstance(entry, dict):
+            return
+        source = entry.get('source')
+        if not source:
+            return
+        updated = False
+        for idx, existing in enumerate(self.display_entries):
+            if existing.get('source') == source:
+                self.display_entries[idx] = entry
+                updated = True
+                break
+        if not updated:
+            self.display_entries.append(entry)
+        # Never overwrite the active inspector/map with a non-selected image.
+        if source == self.image_list.current_path():
+            self.update_visual()
+            self.refresh_inspector()
 
     def on_location_progress(self, index, total, path):
         self.summary.setText(f'Reading image locations… {min(index + 1, total)} of {total}' + (': ' + Path(path).name if Path(path).is_absolute() else ''))
@@ -2730,6 +2763,8 @@ class LocationDialog(QDialog):
         data = source_info(path, self.cache) if path and not self.worker else None
         try: info = summarize(data['raw']) if data and not data.get('error') else None
         except ValueError: info = None
+        if info is None and self.kind == 'report' and entry and entry.get('location_before'):
+            info = entry['location_before']
         approved = entry.get('approved_location') if entry and not reference and self.plan and entry['status'] == 'change' else None
         position = info['position'] if info else None
 
@@ -2747,7 +2782,11 @@ class LocationDialog(QDialog):
         ):
             proposed_position = self.selected_input_position(path)
 
-        pending = path and not data and (not entry or self.worker)
+        pending = bool(
+            path and not data and info is None
+            and not (entry and entry.get('error'))
+            and (not entry or self.worker)
+        )
         if proposed_position is not None:
             self.selected_location.setText(
                 'Selected location: '
@@ -2756,6 +2795,10 @@ class LocationDialog(QDialog):
         elif position is not None:
             self.selected_location.setText(
                 position_text(position)
+            )
+        elif entry and entry.get('error'):
+            self.selected_location.setText(
+                'GPS inspection failed: ' + str(entry['error'])
             )
         else:
             self.selected_location.setText(

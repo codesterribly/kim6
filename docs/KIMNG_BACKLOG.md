@@ -4,8 +4,9 @@ Last reconciled: December 30, 2026
 
 ## Scope
 
-This document contains actionable current and future work. Completed
-assignments and historical investigations belong in Git history.
+This document contains exclusively unfinished current and future work.
+Completed features and historical investigations belong in permanent
+documentation and Git history.
 
 The complete local working tree is authoritative. Backlog inclusion alone
 does not authorize implementation, commits or pushes.
@@ -55,20 +56,20 @@ does not authorize implementation, commits or pushes.
   (including caller-owned `kim_video_dialog.frame_review` destination
   re-submission and `kim_story_publish` destination changes) where live
   source-change and late-collision behavior should be confirmed in Dolphin.
-- Preserve specialized previews, operation-specific validation
-  and exact approved publication.
+- Add bounded, asynchronous planned-image previews to recipe-backed Web
+  Export review without duplicating preview pipelines or weakening
+  mandatory review.
+
+### GPS Viewer capacity
+- Qualify read-only GPS reports beyond the current `MAX_FILES = 1000`
+  cap (targeting 10,000+ entries) independently of executable editing
+  limits, using bounded inspection and presentation.
 
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
   destination pickers.
 - Investigate additional inventory or processing bottlenecks only
   where measured evidence establishes a need.
-
-### COLLECTION: Integrated collection analysis
-
-No open items remain in this section. Cross-process observation reuse
-between separate Dolphin/KIO subprocesses remains outside current scope
-until a justified serialized observation contract is approved.
 
 ## 4. UI and accessibility
 
@@ -78,43 +79,43 @@ until a justified serialized observation contract is approved.
   keyboard-only operation and screen-reader descriptions.
 - Geographic publishing: Complete outstanding cross-publication visual
   qualification where applicable.
-- Persist benign geometry and preferences. Reset destructive choices.
 
 ## 5. Future functionality
 
 ### CONVERT-ENCODERS
 - Qualify additional TIFF compression and raster representations
-  outside the established encoder contracts.
-- Investigate higher-depth AVIF transparency, independent HEIC alpha and
-  profiled grayscale where supported.
+  (such as bilevel Group4, predictors where supported by libtiff, and
+  floating-point/32-bit TIFF).
+- Qualify remaining AVIF transparency conversions (`8/16-bit → 10/12-bit`
+  blocked by `libheif 1.23.4` shift scaling), independent HEIC alpha
+  (blocked because installed `x265` lacks `lossless-alpha` and alters
+  alpha even at quality 100), and profiled grayscale with alpha.
 - Qualify animation interoperability and remaining JPEG XL layouts.
-- Qualify Radiance HDR output and additional DDS representations
-  beyond already accepted opaque and odd-dimension DDS conversion
-  where supported by existing backends.
-- Preserve precision, transparency, color interpretation and lossless guarantees.
+- Radiance HDR (`.hdr`) output (blocked on non-HDRI
+  `ImageMagick 7.1.2-31 Q16`, which hard-clips linear float values
+  above `1.0` and mis-transforms linear inputs); revisit only if an HDRI
+  build or qualified float backend is approved.
+- DDS block-compressed modes `dxt3`, `bc4`, `bc5`, and `bc7` (blocked
+  because `ImageMagick 7.1.2-31` silently falls back to `DXT1`/`DXT5`).
 
-### F05: Apple Live Photos
-- Qualify additional paired still/movie operations.
-- Extend representative resource and metadata compatibility coverage.
-- Preserve associations, synchronization information and resource
-  identity throughout supported processing.
-- Qualify coordinated publication, collision handling, cancellation
-  and incomplete-group reporting for additional paired operations.
-- Reject ambiguous, incomplete or unsupported resource associations.
+### F05: Apple Live Photos (read-only compatibility only)
+Standalone Live Photo actions are not part of KIMng. Any future change
+requires explicit approval.
+- Support HEIC Live Photos whose single `Exif` item carries multi-target
+  `cdsc` references (e.g. `IMG_6635.heic`, currently blocked in
+  `kim_live_photo._primary_exif`) for read-only recognition compatibility.
+- Preserve associations, synchronization information and resource identity
+  within existing KIMng operations; reject ambiguous or unsupported links.
 
 ### F09: Metadata Profiles and Delivery Compliance
-Read-only compliance rules (`required`, `forbidden`, `equals`, `allowed`,
-`consistent`, `range`), exact-source/language targeting, schema v2
-import/export, and Editor planning for the six descriptive fields plus
-ASCII JPEG `IFD0:Artist`, `IFD0:Copyright`, `IFD0:ImageDescription` and
-`IFD0:Software` are implemented. Remaining work:
-- Extend exact-source assignments beyond those qualified targets.
-- Qualify additional metadata containers, field types, structured
-  values and language alternatives for writing.
-- Extend delivery compliance rules and explicit target creation
-  where supported by qualified metadata writers.
-- Reuse existing profile import/export and Editor planning.
-- Preserve pending drafts, combined review and transactional publication.
+- Extend exact-source assignments beyond the qualified JPEG/TIFF `IFD0`
+  ASCII targets.
+- Qualify PNG (new `eXIf` chunk introduces `File:ExifByteOrder` under
+  strict metadata-scope verification), WebP, AVIF, and HEIC exact-source
+  EXIF `IFD0` creation, plus additional field types, structured values,
+  and language alternatives for writing.
+- Extend delivery compliance rules and explicit target creation where
+  supported by qualified metadata writers.
 
 ## 6. Deferred features
 
@@ -132,50 +133,30 @@ Deferred items require explicit approval before implementation.
 
 ## 7. Localization
 
-### L10N-01: Translation coverage
-- Audit Python, Bash, desktop menus, dialogs, warnings and CLI help.
-- Extend existing gettext infrastructure and translation templates.
-- Support plural forms, context and translator comments.
-- Keep machine-readable identifiers and structured output stable.
+### L10N-01: Remaining string coverage
+- Audit and wrap remaining dynamic/table strings, installer/uninstaller
+  messages, and other Python/desktop modules not yet covered.
 
 ### L10N-02: Language catalog completion and review
-- Spanish
-- French
-- German
-- Brazilian Portuguese
-- Simplified Chinese
-- Japanese
-- Italian
-- Korean
+- Spanish, French, German, Brazilian Portuguese, Simplified Chinese,
+  Japanese, Italian, and Korean.
+- Complete untranslated entries, review existing fuzzy drafts (notably
+  Spanish), verify terminology, and qualify installed catalogs in native
+  dialogs and Dolphin menus. Track coverage separately from linguistic
+  review.
 
-Complete untranslated entries, review terminology and qualify
-installed catalogs in native dialogs and Dolphin menus.
-Track translation coverage separately from linguistic review.
+### L10N-03: Remaining locale-aware formatting
+- Extend shared formatting helpers (`format_number`, `format_percent`,
+  `format_duration`) to remaining dialogs and human-facing dates/times,
+  distances, elevations, and progress rates while preserving explicit
+  Imperial/Metric preferences and machine-readable interchange formats.
 
-### L10N-03: Locale-aware presentation
-- Localize human-facing dates, times, numbers, plurals and units.
-- Preserve unambiguous storage and interchange formats.
-- Accommodate longer translated labels.
-
-### L10N-04: Translation delivery
-Gettext compilation (`install.sh`), `uninstall.sh` locale cleanup,
-`TEXTDOMAINDIR`/locale overrides, English fallback, and `tools/extract_messages.py`
-template generation are implemented. Remaining work:
-- Merge updated `po/kimng.pot` into catalogs as human translations land.
-- Handle `.desktop.in` translation merging once translated strings exist.
-- Qualify catalog delivery across supported installation environments.
+### L10N-04: Native translation delivery qualification
+- Supply human-reviewed translations and re-merge `po/kimng.pot` as
+  catalogs evolve.
+- Qualify catalog delivery and native localized menus across supported
+  installation environments.
 
 ### L10N-05: Documentation and RTL
 - Translate the offline User Guide and public documentation incrementally.
-- Qualify Arabic and other right-to-left layouts.
-- Preserve readable mixed-direction filenames and paths.
-
-## 8. Shared implementation requirements
-
-- Reuse protected inspections and identity-bound observations.
-- Reuse scheduling, cancellation, preview and publication services.
-- Preserve operation-specific policy.
-- Avoid duplicate metadata readers, map engines and configuration systems.
-- Support 10,000 or more items where operation constraints permit.
-- Prefer bounded memory and incremental presentation.
-- Report production code growth and removed duplication.
+- Qualify Arabic and other right-to-left layouts and mixed-direction paths.

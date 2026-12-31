@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QMenu, QToolButton,
     QLineEdit,
 )
+from kim_translation import tr, trn
 from kim_destination import physical_target_key
 from kim_dialog_buttons import style_button_box, style_button
 from kim_review_ui import restore_review_geometry, restore_splitter
@@ -220,7 +221,7 @@ class StatisticsWindow(QMainWindow):
     def __init__(self, inputs):
         super().__init__()
 
-        self.setWindowTitle("KIMng - Image statistics")
+        self.setWindowTitle(tr("KIMng - Image statistics"))
         self.settings = QSettings("KIMng", "ImageStatistics")
         self.inputs = tuple(inputs)
         self.statistics = None
@@ -239,7 +240,7 @@ class StatisticsWindow(QMainWindow):
         layout = QVBoxLayout(central)
         layout.setSpacing(10)
 
-        self.summary = QLabel("Preparing image inspection…")
+        self.summary = QLabel(tr("Preparing image inspection…"))
         self.summary.setWordWrap(True)
 
         self.metrics = {}
@@ -250,12 +251,12 @@ class StatisticsWindow(QMainWindow):
         self.metric_columns = 0
 
         for index, (key, label) in enumerate((
-            ("images", "Images"),
-            ("storage", "Storage"),
-            ("geotagged", "Geotagged"),
-            ("warnings", "With warnings"),
-            ("failed", "Inspection failures"),
-            ("excluded", "Excluded"),
+            ("images", tr("Images")),
+            ("storage", tr("Storage")),
+            ("geotagged", tr("Geotagged")),
+            ("warnings", tr("With warnings")),
+            ("failed", tr("Inspection failures")),
+            ("excluded", tr("Excluded")),
         )):
             from kim_ui import MetricTile
 
@@ -282,7 +283,7 @@ class StatisticsWindow(QMainWindow):
 
             if action is not None:
                 panel.caption.setToolTip(
-                    "Show the corresponding inspection results"
+                    tr("Show the corresponding inspection results")
                 )
 
             self.metric_panels.append(panel)
@@ -304,7 +305,7 @@ class StatisticsWindow(QMainWindow):
         self.navigation.setHeaderHidden(True)
         self.navigation.setRootIsDecorated(True)
         self.navigation.setUniformRowHeights(True)
-        self.navigation.setAccessibleName("Statistics categories")
+        self.navigation.setAccessibleName(tr("Statistics categories"))
         self.navigation.setHorizontalScrollBarPolicy(
             Qt.ScrollBarAlwaysOff
         )
@@ -407,7 +408,7 @@ class StatisticsWindow(QMainWindow):
         content_layout.setSpacing(8)
         self.workspace.addWidget(content)
 
-        self.heading = QLabel("Overview")
+        self.heading = QLabel(tr("Overview"))
         heading_font = self.heading.font()
         heading_font.setPointSizeF(heading_font.pointSizeF() * 1.3)
         heading_font.setBold(True)
@@ -422,13 +423,13 @@ class StatisticsWindow(QMainWindow):
         grouping_layout = QHBoxLayout(self.grouping_panel)
         grouping_layout.setContentsMargins(0, 0, 0, 0)
 
-        grouping_label = QLabel("Group by:")
+        grouping_label = QLabel(tr("Group by:"))
         grouping_layout.addWidget(grouping_label)
 
         self.grouping = QComboBox()
         grouping_label.setBuddy(self.grouping)
 
-        self.grouping.setAccessibleName("Statistical grouping")
+        self.grouping.setAccessibleName(tr("Statistical grouping"))
         self.grouping.currentIndexChanged.connect(
             self.grouping_changed
         )
@@ -447,7 +448,7 @@ class StatisticsWindow(QMainWindow):
         session_controls = QHBoxLayout(self.session_panel)
         session_controls.setContentsMargins(0, 0, 0, 0)
 
-        session_controls.addWidget(QLabel("Time gap:"))
+        session_controls.addWidget(QLabel(tr("Time gap:")))
 
         self.time_gap = QDoubleSpinBox()
         self.time_gap.setRange(1, 1440)
@@ -456,7 +457,7 @@ class StatisticsWindow(QMainWindow):
         self.time_gap.setSuffix(" min")
         session_controls.addWidget(self.time_gap)
 
-        session_controls.addWidget(QLabel("Location gap:"))
+        session_controls.addWidget(QLabel(tr("Location gap:")))
 
         self.location_gap = QDoubleSpinBox()
         self.location_gap.setRange(.1, 1000)
@@ -465,7 +466,7 @@ class StatisticsWindow(QMainWindow):
         self.location_gap.setSuffix(" km")
         session_controls.addWidget(self.location_gap)
 
-        self.recalculate = QPushButton("Recalculate sessions")
+        self.recalculate = QPushButton(tr("Recalculate sessions"))
         self.recalculate.clicked.connect(self.recalculate_sessions)
         session_controls.addWidget(self.recalculate)
         session_controls.addStretch()
@@ -477,7 +478,7 @@ class StatisticsWindow(QMainWindow):
         gpx_layout = QHBoxLayout(self.gpx_panel)
         gpx_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.gpx_button = QPushButton("Add GPX track…")
+        self.gpx_button = QPushButton(tr("Add GPX track…"))
         self.gpx_button.setIcon(QIcon.fromTheme("document-open"))
         self.gpx_button.clicked.connect(self.choose_gpx)
         gpx_layout.addWidget(self.gpx_button)
@@ -536,20 +537,20 @@ class StatisticsWindow(QMainWindow):
         image_layout = QVBoxLayout(images)
         image_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.image_summary = QLabel("Images in selected group")
+        self.image_summary = QLabel(tr("Images in selected group"))
         summary_font = self.image_summary.font()
         summary_font.setBold(True)
         self.image_summary.setFont(summary_font)
         group_bar = QHBoxLayout()
         group_bar.addWidget(self.image_summary, 1)
-        self.clear_group = QPushButton(QIcon.fromTheme("edit-clear"), "Clear filter")
+        self.clear_group = QPushButton(QIcon.fromTheme("edit-clear"), tr("Clear filter"))
         self.clear_group.clicked.connect(lambda: self.distribution.selectRow(0))
         self.clear_group.hide()
         group_bar.addWidget(self.clear_group)
         image_layout.addLayout(group_bar)
 
         self.image_model = TableModel(
-            ("Image", "Camera", "Capture date", "Directory"), self
+            (tr("Image"), tr("Camera"), tr("Capture date"), tr("Directory")), self
         )
         self.images = make_table(self.image_model, self)
 
@@ -588,11 +589,11 @@ class StatisticsWindow(QMainWindow):
         search_layout = QHBoxLayout()
 
         self.inventory_search = QLineEdit()
-        self.inventory_search.setPlaceholderText("Search images…")
+        self.inventory_search.setPlaceholderText(tr("Search images…"))
         self.inventory_search.setClearButtonEnabled(True)
-        self.inventory_search.setAccessibleName("Search image inventory")
+        self.inventory_search.setAccessibleName(tr("Search image inventory"))
         self.inventory_search.setToolTip(
-            "Search filenames, cameras, capture dates and directories"
+            tr("Search filenames, cameras, capture dates and directories")
         )
 
         search_layout.addWidget(self.inventory_search, 1)
@@ -617,25 +618,25 @@ class StatisticsWindow(QMainWindow):
 
         image_actions = QHBoxLayout()
 
-        self.open_browser = QPushButton("Metadata Browser…")
+        self.open_browser = QPushButton(tr("Metadata Browser…"))
         self.open_browser.setIcon(
             QIcon.fromTheme("document-preview")
         )
         self.open_browser.setToolTip(
-            "Open metadata for the selected images"
+            tr("Open metadata for the selected images")
         )
         self.open_browser.clicked.connect(self.open_metadata)
         image_actions.addWidget(self.open_browser)
 
-        self.open_gps_button = QPushButton("GPS Browser…")
+        self.open_gps_button = QPushButton(tr("GPS Browser…"))
         self.open_gps_button.setIcon(QIcon.fromTheme("globe"))
         self.open_gps_button.setToolTip(
-            "Open GPS metadata and the map for the selected images"
+            tr("Open GPS metadata and the map for the selected images")
         )
         self.open_gps_button.clicked.connect(self.open_gps)
         image_actions.addWidget(self.open_gps_button)
 
-        self.open_journey_button = QPushButton("Image Journey…")
+        self.open_journey_button = QPushButton(tr("Image Journey…"))
         self.open_journey_button.setIcon(QIcon.fromTheme("globe"))
         self.open_journey_button.clicked.connect(self.open_journey_map)
         image_actions.addWidget(self.open_journey_button)
@@ -708,7 +709,7 @@ class StatisticsWindow(QMainWindow):
         self.preview_diagnostics = QPlainTextEdit()
         self.preview_diagnostics.setReadOnly(True)
         self.preview_diagnostics.setAccessibleName(
-            "Selected image inspection diagnostics"
+            tr("Selected image inspection diagnostics")
         )
         self.preview_diagnostics.setMaximumHeight(
             self.fontMetrics().lineSpacing() * 6
@@ -759,7 +760,7 @@ class StatisticsWindow(QMainWindow):
         )
         self.navigation.setIndentation(max(12, 2 * em))
         self.navigation.setToolTip(
-            "Choose an overview or a statistical category"
+            tr("Choose an overview or a statistical category")
         )
 
         separator = QFrame()
@@ -768,15 +769,15 @@ class StatisticsWindow(QMainWindow):
 
         actions = QHBoxLayout()
 
-        self.export_button = QPushButton("Export report…")
+        self.export_button = QPushButton(tr("Export report…"))
         self.export_button.setIcon(QIcon.fromTheme("document-export"))
         self.export_button.clicked.connect(self.export_report)
         actions.addWidget(self.export_button)
 
-        self.refresh_button = QPushButton("Refresh statistics")
+        self.refresh_button = QPushButton(tr("Refresh statistics"))
         self.refresh_button.setIcon(QIcon.fromTheme("view-refresh"))
         self.refresh_button.setToolTip(
-            "Inspect the original selection again after making changes"
+            tr("Inspect the original selection again after making changes")
         )
         self.refresh_button.clicked.connect(self.refresh_collection)
         actions.addWidget(self.refresh_button)
@@ -982,7 +983,7 @@ class StatisticsWindow(QMainWindow):
 
         if provisional:
             self.note.setText(
-                "Inspection in progress. Results are provisional."
+                tr("Inspection in progress. Results are provisional.")
             )
             self.note.show()
             self.field.setEnabled(True)
@@ -996,11 +997,11 @@ class StatisticsWindow(QMainWindow):
 
         if not self.closing:
             if self.startup_page.isVisible():
-                self.startup_title.setText("Inspection could not be completed")
+                self.startup_title.setText(tr("Inspection could not be completed"))
                 self.summary.setText(message)
                 self.summary.show()
                 self.startup_count.clear()
-            QMessageBox.warning(self, "Image statistics", message)
+            QMessageBox.warning(self, tr("Image statistics"), message)
 
     def worker_finished(self):
         if not finish_collection_worker(self):
@@ -1281,22 +1282,26 @@ class StatisticsWindow(QMainWindow):
                     "camera coordinates."
                 )
 
-            headers = (FIELDS[field], "Images", "Share (%)")
+            headers = (FIELDS[field], tr("Images"), tr("Share (%)"))
             self.note.setText(
-                "Percentages refer to the complete image collection."
+                tr("Percentages refer to the complete image collection.")
             )
 
         elif field == "sessions":
             self.note.setText(
-                "Offsetless timestamps use recorded camera clocks. "
-                "Images from different physical cameras of the same model "
-                "may be grouped together."
+                tr(
+                    "Offsetless timestamps use recorded camera clocks. "
+                    "Images from different physical cameras of the same model "
+                    "may be grouped together."
+                )
             )
 
         elif field == "gpx":
             self.note.setText(
-                "Distances are estimates between recorded track points. "
-                "Disconnected track segments are not joined."
+                tr(
+                    "Distances are estimates between recorded track points. "
+                    "Disconnected track segments are not joined."
+                )
             )
 
         self.description.setVisible(bool(self.description.text()))
@@ -1323,14 +1328,14 @@ class StatisticsWindow(QMainWindow):
             members.append(paths)
 
         if field == "overview":
-            headers = ("Collection property", "Value", "")
+            headers = (tr("Collection property"), tr("Value"), "")
             self.description.setText(
-                "Use the filter buttons to show matching images."
+                tr("Use the filter buttons to show matching images.")
             )
             self.description.show()
 
             all_paths = tuple(stats.observations)
-            add("All images", stats.total, all_paths)
+            add(tr("All images"), stats.total, all_paths)
 
             def popular(key, label):
                 known = next((
@@ -1446,9 +1451,11 @@ class StatisticsWindow(QMainWindow):
                 )
 
                 self.note.setText(
-                    "Ranges include their lower boundary and exclude "
-                    "their upper boundary. Shares refer to the "
-                    "complete image collection."
+                    tr(
+                        "Ranges include their lower boundary and exclude "
+                        "their upper boundary. Shares refer to the "
+                        "complete image collection."
+                    )
                 )
 
             else:
@@ -1501,13 +1508,15 @@ class StatisticsWindow(QMainWindow):
 
         elif field == "storage":
             self.description.setText(
-                "Storage usage and average file size by detected format."
+                tr("Storage usage and average file size by detected format.")
             )
             self.description.show()
 
             self.note.setText(
-                "Storage shares and averages use successfully measured "
-                "file sizes. Unavailable sizes are not counted as zero."
+                tr(
+                    "Storage shares and averages use successfully measured "
+                    "file sizes. Unavailable sizes are not counted as zero."
+                )
             )
             self.note.show()
 
@@ -1740,7 +1749,7 @@ class StatisticsWindow(QMainWindow):
             self.preview_diagnostics.hide()
             self.selected_path.clear()
         self.image_model.replace([])
-        self.image_summary.setText("Images in selected group")
+        self.image_summary.setText(tr("Images in selected group"))
         self.update_inventory_count()
 
         if rows:
@@ -1984,30 +1993,33 @@ class StatisticsWindow(QMainWindow):
 
         if target.suffix.casefold() not in (".json", ".html"):
             QMessageBox.warning(
-                self, "Export report", "Choose an HTML or JSON report."
+                self, tr("Export report"), tr("Choose an HTML or JSON report.")
             )
             return
 
         if os.path.lexists(target):
             QMessageBox.warning(
-                self, "Export report",
-                "A file already exists at this destination. "
-                "Choose another filename."
+                self, tr("Export report"),
+                tr(
+                    "A file already exists at this destination. "
+                    "Choose another filename."
+                )
             )
             return
 
         try:
             approved_target = physical_target_key(target)
         except OSError as exc:
-            QMessageBox.warning(self, "Export report", str(exc))
+            QMessageBox.warning(self, tr("Export report"), str(exc))
             return
 
         answer = QMessageBox.question(
             self,
-            "Export report",
-            "The report includes image paths, recorded locations, "
-            "and camera metadata. Export to the following file?\n\n"
-            + str(target),
+            tr("Export report"),
+            tr(
+                "The report includes image paths, recorded locations, "
+                "and camera metadata. Export to the following file?\n\n{target}"
+            ).format(target=target),
             QMessageBox.Yes | QMessageBox.Cancel,
             QMessageBox.Cancel,
         )
@@ -2032,8 +2044,8 @@ class StatisticsWindow(QMainWindow):
     def report_saved(self, target):
         if not self.closing:
             QMessageBox.information(
-                self, "Export report",
-                "Report saved:\n" + str(target)
+                self, tr("Export report"),
+                tr("Report saved:\n{target}").format(target=target)
             )
 
     def update_related_actions(self, field):
@@ -2220,7 +2232,7 @@ class StatisticsWindow(QMainWindow):
             self.worker.cancelled.set()
 
         if self.worker is not None or self.preview.worker is not None:
-            self.summary.setText("Cancelling background work…")
+            self.summary.setText(tr("Cancelling background work…"))
             self.close_button.setEnabled(False)
             event.ignore()
             return

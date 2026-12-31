@@ -132,6 +132,12 @@ FIELD_SPECS = (
               "", None, None, multiline=True, exif="IFD0:ImageDescription"),
     FieldSpec("ifd0_software", N_("Software (EXIF IFD0)"), ("Software",),
               "", None, None, exif="IFD0:Software"),
+    FieldSpec("ifd0_document_name", N_("Document name (EXIF IFD0)"), ("DocumentName",),
+              "", None, None, exif="IFD0:DocumentName"),
+    FieldSpec("ifd0_host_computer", N_("Host computer (EXIF IFD0)"), ("HostComputer",),
+              "", None, None, exif="IFD0:HostComputer"),
+    FieldSpec("ifd0_processing_software", N_("Processing software (EXIF IFD0)"), ("ProcessingSoftware",),
+              "", None, None, exif="IFD0:ProcessingSoftware"),
 )
 
 
@@ -412,11 +418,14 @@ def _targeted_plan_row(path, record, spec, draft, priority, *, proposed_out=None
     if not target.is_new and exact is None and draft.operation not in ('Clear', 'Remove keywords'):
         issue = tr("The selected source representation is no longer present. Choose and authorize a new target in Sources & targets.")
     if target.source == "EXIF":
-        from kim_metadata_execution_plan import QUALIFIED_EXACT_EXIF_TAGS
+        from kim_metadata_execution_plan import (
+            QUALIFIED_EXACT_EXIF_CONTAINERS,
+            QUALIFIED_EXACT_EXIF_TAGS,
+        )
         if spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS or target.qualified_tag != spec.exact_exif:
             issue = tr("This EXIF field has no approved editable mapping")
-        elif metadata_write_format(record) != "JPEG":
-            issue = tr("Exact {tag} editing is currently qualified for JPEG images").format(tag=spec.exact_exif)
+        elif metadata_write_format(record) not in QUALIFIED_EXACT_EXIF_CONTAINERS:
+            issue = tr("Exact {tag} editing is currently qualified for JPEG and TIFF images").format(tag=spec.exact_exif)
         elif target.language is not None:
             issue = tr("{tag} cannot have an XMP language target").format(tag=spec.exact_exif)
         elif not draft.value.isascii():

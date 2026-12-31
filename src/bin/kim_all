@@ -65,7 +65,7 @@ action_settings() {
   local dialog_script="$DISPATCHER_DIR/kim_settings_dialog.py"
 
   if [ ! -r "$about_file" ] || [ ! -r "$dialog_script" ]; then
-    show_error "The installed Settings resources are missing."
+    show_error "$(gettext 'The installed Settings resources are missing.')"
     return 1
   fi
 
@@ -76,12 +76,12 @@ action_about() {
   local about_file="$DISPATCHER_DIR/../ABOUT"
 
   if [ ! -r "$about_file" ]; then
-    show_error "The installed About resource is missing."
+    show_error "$(gettext 'The installed About resource is missing.')"
     return 1
   fi
 
   if ! command -v kdialog >/dev/null 2>&1; then
-    show_error "KDialog is required to open About KIMng."
+    show_error "$(gettext 'KDialog is required to open About KIMng.')"
     return 1
   fi
 
@@ -105,7 +105,7 @@ action_manual() {
   local viewer_script
 
   if [ ! -r "$manual_file" ]; then
-    show_error "The installed KIMng User Guide is missing."
+    show_error "$(gettext 'The installed KIMng User Guide is missing.')"
     return 1
   fi
 
@@ -127,7 +127,7 @@ action_manual() {
     return $?
   fi
 
-  show_error "Unable to open the User Guide. Neither a working browser nor the internal viewer is available."
+  show_error "$(gettext 'Unable to open the User Guide. Neither a working browser nor the internal viewer is available.')"
   return 1
 }
 
@@ -310,9 +310,6 @@ Commands:
       Graphical creation requires Settings and Review Changes.
       All video utilities preserve selected source media.
 
-  live-photo -- <still> <movie>
-      Review and create copies of a verified JPEG or HEIC and MOV Live Photo pair.
-
   inspectintegrity -- <files...>
       Open Check Image Health with integrity checks enabled.
 
@@ -376,7 +373,6 @@ main() {
     crop|overlay)      exec python3 "$DISPATCHER_DIR/kim_image_ops_dialog.py" "$cmd" "$@" ;;
     gallery-choose)    exec python3 "$DISPATCHER_DIR/kim_gallery_chooser.py" "$@" ;;
     inspectintegrity)  exec python3 "$DISPATCHER_DIR/kim_extensions_dialog.py" --integrity "$@" ;;
-    live-photo)        exec python3 -B "$DISPATCHER_DIR/kim_live_photo_dialog.py" "$@" ;;
     location-apply|location-copy|location-gpx|location-reduce|location-report) exec python3 "$DISPATCHER_DIR/kim_location_dialog.py" "${cmd#location-}" "$@" ;;
     metadata-compare)  exec python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" compare "$@" ;;
     metadata-edit)     exec python3 -B "$DISPATCHER_DIR/kim_metadata_launch.py" editor "$@" ;;
@@ -399,7 +395,7 @@ main() {
     license)         action_license "$@" ;;
     manual)          action_manual "$@" ;;
     help|-h|--help)  usage ;;
-    *) echo "Unknown command: $cmd" >&2; exit 1 ;;
+    *) printf "$(gettext 'Unknown command: %s')\n" "$cmd" >&2; exit 1 ;;
   esac
 }
 

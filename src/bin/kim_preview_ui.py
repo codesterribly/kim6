@@ -547,7 +547,7 @@ def qt_classes():
                 defaults = (
                     [280, 240, 190, 170, 88]
                     if operation == 'strip'
-                    else [300, 230, 200, 120, 88]
+                    else [340, 300, 180, 175, 100]
                 )
 
                 configure_review_columns(

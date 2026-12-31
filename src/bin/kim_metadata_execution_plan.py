@@ -22,7 +22,11 @@ QUALIFIED_EXACT_EXIF_TAGS = (
     "IFD0:Copyright",
     "IFD0:ImageDescription",
     "IFD0:Software",
+    "IFD0:DocumentName",
+    "IFD0:HostComputer",
+    "IFD0:ProcessingSoftware",
 )
+QUALIFIED_EXACT_EXIF_CONTAINERS = frozenset({"JPEG", "TIFF"})
 
 
 @dataclass(frozen=True)
@@ -245,8 +249,13 @@ def _description(path, record, spec, draft, priority, conflict="") -> Change:
         if target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF"):
             errors.append("Unsupported metadata source")
         if target.source == "EXIF":
-            if spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS or fmt != "JPEG":
-                errors.append(f"Exact {spec.exact_exif or 'EXIF'} editing requires a qualified JPEG")
+            if (
+                spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS
+                or fmt not in QUALIFIED_EXACT_EXIF_CONTAINERS
+            ):
+                errors.append(
+                    f"Exact {spec.exact_exif or 'EXIF'} editing requires a qualified JPEG or TIFF"
+                )
             if target.language is not None:
                 errors.append(f"{spec.exact_exif} cannot have a language target")
             if not draft.value.isascii():
@@ -787,7 +796,7 @@ def compile_image_assignments(image: ImageContract):
             or target.source not in ("Embedded XMP", "IPTC-IIM", "EXIF")
         or (target.source == "EXIF" and (
             spec.exact_exif not in QUALIFIED_EXACT_EXIF_TAGS
-            or image.metadata_format != "JPEG"
+            or image.metadata_format not in QUALIFIED_EXACT_EXIF_CONTAINERS
         ))
         ):
             raise ValueError("Unqualified metadata target")

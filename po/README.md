@@ -4,7 +4,7 @@ This directory holds the gettext template (`kimng.pot`), locale list (`LINGUAS`)
 
 ## Current status
 
-All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_CN`, `ja`, `it`, `ko`) are **untranslated templates** (`0 translated` per catalog; `es.po` has `606 fuzzy`, the other seven have `606 untranslated` against the previous template snapshot). They do **not** yet provide localized UI text; KIMng falls back to English at runtime until human-reviewed translations are added.
+All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_CN`, `ja`, `it`, `ko`) are merged against the current `kimng.pot` template (**1,978** active messages; `0 translated` per catalog; `es.po` preserves `1052 fuzzy` + `926 untranslated`, the other seven have `1978 untranslated`). They do **not** yet provide localized UI text; KIMng falls back to English at runtime until human-reviewed translations are added.
 
 ## Maintenance workflow
 
@@ -30,4 +30,4 @@ All eight initial catalogs listed in `LINGUAS` (`es`, `fr`, `de`, `pt_BR`, `zh_C
 ## Remaining dependencies
 
 - `uninstall.sh` already removes recorded `locale/<locale>/LC_MESSAGES/kimng.mo` files matching `^locale/[A-Za-z0-9_@.-]+/LC_MESSAGES/kimng\.mo$` and prunes empty parent directories.
-- Desktop menu `.desktop.in` localization still requires `intltool-merge` / translated strings when human translations are supplied.
+- `tools/render_desktop_menus.py` automatically emits localized `Name[<locale>]=` and `X-KDE-Submenu[<locale>]=` lines from non-fuzzy, non-empty `po/<locale>.po` translations without altering `Exec`, action identifiers, MIME declarations, or menu nesting. When catalogs have zero translated entries, rendered `.desktop` output is identical to the English templates.

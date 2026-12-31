@@ -561,8 +561,11 @@ prepared attachments or other user files.
   authorization and a qualified execution contract.
 
 - A04-017 MUST treat explicitly associated multi-resource
-  operations, including Apple Live Photo pairs, as complete
-  reviewed resource groups.
+  operations as complete reviewed resource groups.
+  Apple Live Photos have no standalone Dolphin action or paired
+  publisher; only shared read-only recognition
+  (`kim_live_photo.recognize_live_photo`) is retained for existing
+  KIMng operations.
 
   Qualification and approval must identify every required
   resource, association, operation, exact output filename
@@ -2661,9 +2664,9 @@ settings and validation failures.
 Privacy-conscious defaults apply to metadata, location,
 configuration and diagnostic reports.
 
-Live Photo creation uses the shared create-only CLI action
-classification. Its dependencies, resource association validation,
-review and coordinated publication retain operation-specific contracts.
+Standalone Apple Live Photo actions and paired publication have
+been removed; shared read-only recognition remains in
+`kim_live_photo.py` for compatibility within existing workflows.
 
 The authoritative backlog defines proposed CLI features
 and implementation scope. This architecture does not
@@ -4130,10 +4133,9 @@ covers the current Resize, Compression, Conversion, Crop, Rotation,
 Image Health, Settings and Icon Generator changes. The Image Health
 regression suite also exercises complete real-image scanning and
 model population, rather than relying solely on isolated helper tests. Recipe, PDF Pages and Extract, geographic
-exports, Statistics, and paired Live Photo all revalidate their
+exports, and Statistics all revalidate their
 applicable approval checks after stage and destination synchronization
-at the completed-file publisher. Live Photo publishes each resource
-separately and reports any retained first result.
+at the completed-file publisher.
 
 ### Shared review and configuration consolidation
 

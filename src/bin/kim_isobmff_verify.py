@@ -535,7 +535,7 @@ def verify(before, after, format_name):
 
 
 def qualified_avif_alpha(inventory):
-    """Recognize the qualified 8-bit AVIF alpha representation."""
+    """Recognize the qualified 8-, 10-, or 12-bit AVIF alpha representation."""
     images = {
         item.item_id: item for item in inventory.items
         if item.kind in IMAGE_ITEM_TYPES
@@ -576,12 +576,21 @@ def qualified_avif_alpha(inventory):
         + b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha"
         + bytes(1)
     )
+    depth_bits = {8: 0, 10: 64, 12: 96}
+    alpha_pixi = alpha.get(b"pixi")
+    color_pixi = color.get(b"pixi")
+    bits = (
+        alpha_pixi[5]
+        if isinstance(alpha_pixi, bytes) and len(alpha_pixi) == 6
+        else None
+    )
 
     if (
         alpha.get(b"auxC") != alpha_type
         or b"auxC" in color
-        or alpha.get(b"pixi") != bytes(4) + bytes([1, 8])
-        or color.get(b"pixi") != bytes(4) + bytes([3, 8, 8, 8])
+        or bits not in depth_bits
+        or alpha_pixi != bytes(4) + bytes([1, bits])
+        or color_pixi != bytes(4) + bytes([3, bits, bits, bits])
         or alpha.get(b"ispe") != color.get(b"ispe")
         or len(alpha.get(b"ispe", b"")) != 12
         or any(alpha.get(k) != color.get(k) for k in (b"irot", b"imir"))
@@ -590,9 +599,10 @@ def qualified_avif_alpha(inventory):
     ):
         raise UnsafeBMFF("Unqualified AVIF alpha representation")
 
+    expected_codec_depth = depth_bits[bits]
     for props in (color, alpha):
         codec = props.get(b"av1C", b"")
-        if len(codec) < 4 or codec[0] != 129 or codec[2] & 96:
+        if len(codec) < 4 or codec[0] != 129 or (codec[2] & 96) != expected_codec_depth:
             raise UnsafeBMFF("Unqualified AVIF alpha codec depth")
 
     return auxiliary

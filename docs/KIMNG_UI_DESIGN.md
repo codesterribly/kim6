@@ -1230,7 +1230,7 @@ explicitly accepted KIMng-specific interaction conventions.
 
 ## Recipe-backed Web Export review
 
-Web Export uses the shared progressive Review Changes table. Optional Recipe details describe the resolved steps. Column widths and window geometry persist. Destination changes preserve completed inspections and existing rows where source identities remain valid. Apply is disabled until the current plan is ready. Cancellation uses the shared batch-result dialog.
+Web Export uses the shared progressive Review Changes table. Optional Recipe details describe the resolved steps. Adaptive column sizing skips hidden columns so visible filename columns expand sensibly while keeping **Status** at the far right, and full output paths remain accessible via tooltips. Column widths, splitter proportions, and window geometry persist. Destination changes preserve completed inspections and existing rows where source identities remain valid. Apply is disabled until the current plan is ready. Cancellation uses the shared batch-result dialog. Planned-image previews remain tracked on the backlog.
 
 
 ### Compression blocked-selection layout

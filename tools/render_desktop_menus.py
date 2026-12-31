@@ -42,7 +42,6 @@ _PASS_CMD_MODULES = frozenset({
 })
 _PY_NO_BYTECODE_ACTIONS = frozenset({
     "icons",
-    "live-photo",
     "metadata-compare",
     "metadata-edit",
     "metadata-view",
@@ -171,7 +170,51 @@ REQUIRED_FIELDS = {
 }
 
 
-def render(source, runtime, action_specs=None):
+def load_desktop_translations(po_dir=None):
+    """Load non-fuzzy, non-empty translations keyed by locale for desktop keys.
+
+    Reads compiled catalogs via msgfmt if available or returns an empty mapping.
+    Never alters Exec commands, action identifiers, MIME types, or nesting.
+    """
+    import gettext
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    base = Path(po_dir) if po_dir is not None else (ROOT / "po")
+    linguas = base / "LINGUAS"
+    msgfmt = shutil.which("msgfmt")
+    if not linguas.is_file() or not msgfmt:
+        return {}
+
+    translations = {}
+    locales = [line.strip() for line in linguas.read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")]
+    with tempfile.TemporaryDirectory(prefix="kimng-desktop-mo-") as tmp:
+        for locale in locales:
+            po_path = base / f"{locale}.po"
+            if not po_path.is_file():
+                continue
+            mo_path = Path(tmp) / f"{locale}.mo"
+            proc = subprocess.run(
+                [msgfmt, "--output-file=" + str(mo_path), str(po_path)],
+                capture_output=True,
+            )
+            if proc.returncode or not mo_path.is_file():
+                continue
+            with mo_path.open("rb") as stream:
+                catalog = gettext.GNUTranslations(stream)
+            # Only expose genuine non-empty translations.
+            entries = {
+                k: v for k, v in catalog._catalog.items()
+                if isinstance(k, str) and k and isinstance(v, str) and v
+            }
+            if entries:
+                translations[locale] = entries
+    return translations
+
+
+def render(source, runtime, action_specs=None, translations=None):
     groups = {}
     section = None
 
@@ -400,10 +443,13 @@ def render(source, runtime, action_specs=None):
 
         lines.append("[" + name + "]")
 
-        lines.extend(
-            key + "=" + value
-            for key, value in fields.items()
-        )
+        for key, value in fields.items():
+            lines.append(key + "=" + value)
+            if translations and key in ("Name", "X-KDE-Submenu"):
+                for locale in sorted(translations):
+                    localized = translations[locale].get(value)
+                    if localized and localized != value:
+                        lines.append(f"{key}[{locale}]={localized}")
 
     return "\n".join(lines) + "\n"
 
@@ -451,8 +497,8 @@ def main():
     runtime = Path(args.runtime)
     output = Path(args.output)
 
-    if len(args.names) != 13:
-        parser.error("Expected thirteen static menus")
+    if len(args.names) != 12:
+        parser.error("Expected twelve static menus")
 
     if args.names != sorted(set(args.names)):
         parser.error(
@@ -460,6 +506,7 @@ def main():
         )
 
     rendered = {}
+    desktop_translations = load_desktop_translations()
 
     for name in args.names:
         if not re.fullmatch(
@@ -478,7 +525,8 @@ def main():
 
         try:
             rendered[name] = render(
-                source, runtime, action_specs=action_specs
+                source, runtime, action_specs=action_specs,
+                translations=desktop_translations,
             )
         except (
             OSError, UnicodeError, KeyError, ValueError

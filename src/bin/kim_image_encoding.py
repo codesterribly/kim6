@@ -258,9 +258,19 @@ def jpeg_options(scan="", *, optimize=False, quality=None, depth=None):
 
 TIFF_COMPRESSION_CHOICES = (
     ("Automatic", "auto"), ("Uncompressed", "none"),
-    ("LZW", "lzw"), ("ZIP", "zip"), ("JPEG (lossy)", "jpeg"),
+    ("LZW", "lzw"), ("ZIP", "zip"),
+    ("Zstd", "zstd"), ("LZMA", "lzma"), ("RLE (PackBits)", "rle"),
+    ("JPEG (lossy)", "jpeg"),
 )
-_TIFF_COMPRESSION = {"none": "None", "lzw": "LZW", "zip": "Zip", "jpeg": "JPEG"}
+_TIFF_COMPRESSION = {
+    "none": "None",
+    "lzw": "LZW",
+    "zip": "Zip",
+    "zstd": "Zstd",
+    "lzma": "LZMA",
+    "rle": "RLE",
+    "jpeg": "JPEG",
+}
 
 
 def tiff_options(mode="auto"):
@@ -515,10 +525,29 @@ def qualify_heif_source(source, identity, source_format, coder, profile, depth):
         raise ValueError("Explicit AVIF/HEIC requires a qualified still raster source.")
 
     # Convert permits a reviewed primary-image derivative with disclosed
-    # auxiliary JPEG losses. Raster transformations retain their stricter
-    # preservation policy. All ordinary Convert qualification, protected
-    # inspection and final output verification still apply.
-    if source_format != "JPEG":
+    # auxiliary JPEG losses. For AVIF inputs targeting Custom AVIF, a
+    # standalone qualified alpha auxiliary item (without HDR or other
+    # linked images) is preserved and verified below.
+    # Raster transformations retain their stricter preservation policy.
+    # All ordinary Convert qualification, protected inspection and final
+    # output verification still apply.
+    if source_format == "AVIF" and coder == "AVIF":
+        from kim_heic_native import inspect as inspect_heic
+        from kim_isobmff_verify import UnsafeBMFF, qualified_avif_alpha
+        inventory = inspect_heic(source)
+        hdr_properties = any(
+            kind in (b"clli", b"mdcv")
+            or (kind == b"colr" and value.startswith(b"nclx")
+                and value[6:8] in (b"\0\x10", b"\0\x12"))
+            for kind, value in inventory.properties
+        )
+        if hdr_properties or any(item.kind == b"tmap" for item in inventory.items):
+            raise ValueError("Raster processing cannot safely preserve linked images or HDR")
+        try:
+            qualified_avif_alpha(inventory)
+        except UnsafeBMFF as exc:
+            raise ValueError("Raster processing cannot safely preserve linked images or HDR") from exc
+    elif source_format != "JPEG":
         verify_raster_transform_input(source, source_format)
 
     result = inspect_image_source(source, identity, fields="%z|%[channels]|%[colorspace]\n")
@@ -537,19 +566,60 @@ def qualify_heif_source(source, identity, source_format, coder, profile, depth):
         if opacity.returncode or observed not in ("true", "false"):
             raise ValueError("Cannot establish AVIF/HEIC source transparency.")
         alpha = observed == "false"
-    if alpha and (coder != "AVIF" or str(depth) != "8" or int(parts[0]) > 8):
-        raise ValueError("Alpha preservation requires an 8-bit source and 8-bit Custom AVIF output.")
-    if profile and (parts[2] != "sRGB" or _validate_icc_profile_header(profile) != b"RGB "):
-        raise ValueError("Explicit AVIF/HEIC requires a matching RGB ICC profile.")
+    if alpha:
+        source_depth = int(parts[0])
+        target_depth = int(depth)
+        if coder != "AVIF":
+            raise ValueError(
+                "Alpha preservation is blocked for Custom lossy HEIC output: "
+                "the installed x265 encoder does not expose independent lossless alpha "
+                "(lossless-alpha) and alters alpha samples even at quality 100. "
+                "Use a qualified Custom AVIF output or a lossless format instead."
+            )
+        qualified_sources = {
+            8: range(1, 9),
+            10: (10,),
+            12: (10, 12),
+        }
+        if source_depth not in qualified_sources.get(target_depth, ()):
+            if target_depth == 8:
+                raise ValueError(
+                    f"Alpha preservation for 8-bit Custom AVIF requires an 8-bit or lower source; "
+                    f"{source_depth}-bit source alpha would lose precision."
+                )
+            if source_depth <= 8:
+                raise ValueError(
+                    f"Alpha preservation for {target_depth}-bit Custom AVIF is blocked for {source_depth}-bit sources "
+                    f"because libheif 16-bit scaling alters exact alpha values (including opaque 255). "
+                    f"Use 8-bit Custom AVIF output instead."
+                )
+            raise ValueError(
+                f"Alpha preservation for {target_depth}-bit Custom AVIF is not qualified for "
+                f"{source_depth}-bit sources; higher-depth source alpha would lose precision or is unqualified."
+            )
+    if profile:
+        expected_model = b"RGB " if parts[2] == "sRGB" else b"GRAY"
+        profile_model = _validate_icc_profile_header(profile)
+        if profile_model != expected_model:
+            raise ValueError(
+                "Explicit AVIF/HEIC requires a matching "
+                + ("RGB" if parts[2] == "sRGB" else "grayscale")
+                + " ICC profile."
+            )
+        if alpha and profile_model == b"GRAY":
+            raise ValueError(
+                "Alpha preservation with an embedded grayscale ICC profile is not yet qualified for Custom AVIF/HEIC."
+            )
     return int(parts[0]), alpha
 
 
-def avif_alpha_digest(source, identity, timeout, *, normalize=False):
-    return _sample_digest(source, identity, timeout, normalize=normalize)
+def avif_alpha_digest(source, identity, timeout, *, normalize=False, depth=8):
+    sample_depth = "8" if int(depth) == 8 else "16"
+    return _sample_digest(source, identity, timeout, normalize=normalize, depth=sample_depth)
 
 
-def _sample_digest(source, identity, timeout, *, normalize=False, rgba=False):
-    """Hash decoded 8-bit alpha or RGBA using bounded memory."""
+def _sample_digest(source, identity, timeout, *, normalize=False, rgba=False, depth="8"):
+    """Hash decoded 8- or 16-bit alpha or RGBA using bounded memory."""
     import hashlib
     import tempfile
     from kim_process import checkpoint
@@ -560,7 +630,7 @@ def _sample_digest(source, identity, timeout, *, normalize=False, rgba=False):
             "magick", "-",
             *(conversion_geometry_flags("AVIF") if normalize else []),
             *(["-alpha", "on"] if rgba else ["-alpha", "extract"]),
-            "-depth", "8", ("rgba:" if rgba else "gray:") + str(raw),
+            "-depth", str(depth), ("rgba:" if rgba else "gray:") + str(raw),
         ], timeout=timeout)
 
         if result.returncode or not raw.is_file() or not raw.stat().st_size:
@@ -575,7 +645,7 @@ def _sample_digest(source, identity, timeout, *, normalize=False, rgba=False):
         return raw.stat().st_size, digest.digest()
 
 
-def encode_heif(source, identity, destination, coder, settings, timeout, *, alpha=False):
+def encode_heif(source, identity, destination, coder, settings, timeout, *, alpha=False, monochrome=False):
     import tempfile
     from kim_process import run_process
     quality, speed, depth = conversion_heif_settings(
@@ -585,12 +655,22 @@ def encode_heif(source, identity, destination, coder, settings, timeout, *, alph
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".kimng-heif.") as private:
         raster = Path(private) / "pixels.png"
         # libheif takes 8-bit samples directly and downsamples 16-bit PNG for 10/12.
-        if alpha and (coder != "AVIF" or depth != "8"):
+        if alpha and (coder != "AVIF" or monochrome):
             raise ValueError("Unqualified AVIF/HEIC alpha encoding.")
-        png = "PNG32" if alpha else ("PNG24" if depth == "8" else "PNG48")
+        if monochrome:
+            png_depth = "8" if depth == "8" else "16"
+            stage_flags = [
+                "-colorspace", "Gray", "+profile", "!icc,*",
+                "-depth", png_depth,
+                "-define", "png:color-type=0",
+                "-define", "png:bit-depth=" + png_depth,
+                f"PNG:{raster}",
+            ]
+        else:
+            png = ("PNG32" if depth == "8" else "PNG64") if alpha else ("PNG24" if depth == "8" else "PNG48")
+            stage_flags = ["-colorspace", "sRGB", "+profile", "!icc,*", f"{png}:{raster}"]
         result = run_protected_image_encoder(source, identity, [
-            "magick", "-", *conversion_geometry_flags(coder),
-            "-colorspace", "sRGB", "+profile", "!icc,*", f"{png}:{raster}",
+            "magick", "-", *conversion_geometry_flags(coder), *stage_flags,
         ], timeout=timeout)
         if result.returncode:
             raise ValueError(result.stderr.decode(errors="replace") or "HEIF preparation failed.")
@@ -769,7 +849,7 @@ def restore_heif_metadata(source, identity, destination, coder, dimensions, time
         os.replace(updated, destination)
 
 
-def verify_heif_depth(destination, coder, depth):
+def verify_heif_depth(destination, coder, depth, *, monochrome=False):
     """Cross-check primary codec configuration and associated pixel information."""
     from kim_heic_native import inspect
     inventory = inspect(Path(destination))
@@ -782,11 +862,21 @@ def verify_heif_depth(destination, coder, depth):
     pixi = [v for k, v in properties if k == b"pixi"]
     codec = [v for k, v in properties if k == (b"av1C" if avif else b"hvcC")]
     bits = int(depth)
-    if len(codec) != 1 or pixi != [bytes([0, 0, 0, 0, 3, bits, bits, bits])]:
+    expected_pixi = (
+        [bytes([0, 0, 0, 0, 1, bits])]
+        if monochrome
+        else [bytes([0, 0, 0, 0, 3, bits, bits, bits])]
+    )
+    if len(codec) != 1 or pixi != expected_pixi:
         raise ValueError("Encoded HEIF sample depth differs from review.")
     data = codec[0]
     if avif:
-        valid = len(data) >= 4 and data[0] == 129 and data[2] & 96 == {8: 0, 10: 64, 12: 96}[bits]
+        valid = (
+            len(data) >= 4
+            and data[0] == 129
+            and data[2] & 96 == {8: 0, 10: 64, 12: 96}[bits]
+            and (not monochrome or bool(data[2] & 16))
+        )
     else:
         valid = len(data) >= 23 and data[0] == 1 and all(8 + (v & 7) == bits for v in data[17:19])
     if not valid:
@@ -4648,12 +4738,17 @@ def encode_verified_conversion(
     stage("Encoding output image")
     profile_verified = False
 
+    heif_monochrome = False
     if heif_settings:
         _, heif_alpha = qualify_heif_source(
             source, expected_identity, format_class(input_format), coder,
             source_profile, heif_settings[2])
+        heif_monochrome = bool(
+            source_profile and _validate_icc_profile_header(source_profile) == b"GRAY"
+        )
         encode_heif(source, expected_identity, destination, coder,
-                    heif_settings, timeout, alpha=heif_alpha)
+                    heif_settings, timeout, alpha=heif_alpha,
+                    monochrome=heif_monochrome)
         stage("Retaining supported EXIF and XMP metadata")
         restore_heif_metadata(source, expected_identity, destination, coder, output_dimensions, timeout,
                               source_format=format_class(input_format))
@@ -4840,7 +4935,7 @@ def encode_verified_conversion(
         )
 
     if heif_settings:
-        verify_heif_depth(destination, coder, heif_settings[2])
+        verify_heif_depth(destination, coder, heif_settings[2], monochrome=heif_monochrome)
         if heif_alpha:
             from kim_heic_native import inspect
             from kim_isobmff_verify import qualified_avif_alpha
@@ -4851,10 +4946,12 @@ def encode_verified_conversion(
                 raise ValueError("Encoded AVIF alpha item is missing.")
 
             expected_alpha = avif_alpha_digest(
-                source, expected_identity, timeout, normalize=True)
+                source, expected_identity, timeout, normalize=True,
+                depth=int(heif_settings[2]))
 
             actual_alpha = avif_alpha_digest(
-                destination, source_token(destination.lstat()), timeout)
+                destination, source_token(destination.lstat()), timeout,
+                depth=int(heif_settings[2]))
 
             if expected_alpha != actual_alpha:
                 raise ValueError("Encoded AVIF failed exact alpha preservation.")
@@ -6016,13 +6113,32 @@ def verify_exr_output(destination, dimensions, *, alpha=False, pixel_type=1):
         raise ValueError("OpenEXR output must contain the expected half-float channels.")
 
 
+DDS_COMPRESSION_CHOICES = (
+    ("DXT1/DXT5 (lossy)", "dxt"),
+    ("Uncompressed (lossless)", "none"),
+)
+
+
+def conversion_dds_compression(config):
+    """Canonical DDS compression mode; preserves DXT1/DXT5 default."""
+    mode = str(config.get("dds_compression", "dxt") or "dxt").lower()
+    if mode not in ("dxt", "none"):
+        raise ValueError("Invalid DDS compression mode.")
+    if mode != "dxt" and config.get("format", "").lower() != "dds":
+        raise ValueError("Explicit DDS compression requires DDS output.")
+    return mode
+
+
 def qualify_dds_source(source, identity, source_format, *, timeout=180):
     return _qualify_sdr_srgb_source(source, identity, source_format, "DDS", timeout=timeout)
 
 
-def verify_dds_output(destination, dimensions, *, alpha=False):
-    """Verify a single DXT1 or DXT5 surface without mipmaps."""
+def verify_dds_output(destination, dimensions, *, alpha=False, compression="dxt"):
+    """Verify a single DXT1/DXT5 or uncompressed 24/32-bit DDS surface without mipmaps."""
     import struct
+
+    if compression not in ("dxt", "none"):
+        raise ValueError("Unsupported DDS compression contract.")
 
     destination = Path(destination)
 
@@ -6043,14 +6159,27 @@ def verify_dds_output(destination, dimensions, *, alpha=False):
         or values[5] not in (0, 1)
         or values[6] not in (0, 1)
         or values[18] != 32
-        or not values[19] & 4
-        or header[84:88] != (b"DXT5" if alpha else b"DXT1")
         or values[27] != 0
         or values[26] & 0x400008
     ):
         raise ValueError("DDS output differs from the qualified surface.")
 
-    expected_size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * (16 if alpha else 8)
+    if compression == "none":
+        expected_pf = 0x41 if alpha else 0x40
+        expected_bits = 32 if alpha else 24
+        expected_masks = (0xFF0000, 0xFF00, 0xFF, 0xFF000000 if alpha else 0)
+        if (
+            values[19] != expected_pf
+            or header[84:88] != b"\x00\x00\x00\x00"
+            or values[21] != expected_bits
+            or values[22:26] != expected_masks
+        ):
+            raise ValueError("DDS output differs from the qualified uncompressed surface.")
+        expected_size = 128 + width * height * (4 if alpha else 3)
+    else:
+        if not values[19] & 4 or header[84:88] != (b"DXT5" if alpha else b"DXT1"):
+            raise ValueError("DDS output differs from the qualified surface.")
+        expected_size = 128 + ((width + 3) // 4) * ((height + 3) // 4) * (16 if alpha else 8)
 
     if destination.stat().st_size != expected_size:
         raise ValueError("DDS compressed payload length differs.")
@@ -6282,9 +6411,11 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
             flags.extend(("-quality", str(int(config.get("jp2_quality", 75)))))
 
     if output_class == "DDS":
+        dds_mode = conversion_dds_compression(config)
+        dds_comp = "none" if dds_mode == "none" else ("dxt5" if sdr_alpha else "dxt1")
         flags.extend((
             "-depth", "8",
-            "-define", "dds:compression=dxt5" if sdr_alpha else "dds:compression=dxt1",
+            "-define", f"dds:compression={dds_comp}",
             "-define", "dds:mipmaps=0",
         ))
 
@@ -6355,7 +6486,10 @@ def _encode_specialized_still(entry, destination, config, *, timeout=180):
         )
 
     if output_class == "DDS":
-        verify_dds_output(destination, output_dimensions, alpha=sdr_alpha)
+        verify_dds_output(
+            destination, output_dimensions,
+            alpha=sdr_alpha, compression=conversion_dds_compression(config),
+        )
 
     if pam_contract is not None:
         verify_pam_output(

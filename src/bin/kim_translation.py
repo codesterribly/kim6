@@ -94,3 +94,48 @@ def trnc(context: str, singular: str, plural: str, n: int) -> str:
 def N_(text: str) -> str:
     """Mark deferred help messages for gettext extraction."""
     return text
+
+
+_LOCALE_SEPARATORS: dict[str, tuple[str, str]] = {
+    "de": (".", ","),
+    "es": (".", ","),
+    "it": (".", ","),
+    "pt": (".", ","),
+    "fr": ("\u00a0", ","),
+}
+
+
+def _locale_separators(locale: str | None = None) -> tuple[str, str]:
+    raw = current_locale() if locale is None else locale
+    lang = raw.split("_", 1)[0].split("-", 1)[0].split(".", 1)[0].casefold()
+    return _LOCALE_SEPARATORS.get(lang, (",", "."))
+
+
+def format_number(value: int | float, decimals: int = 0, *, locale: str | None = None) -> str:
+    """Format a number for human display without mutating process locale.
+
+    Never pass the returned string back into calculations, sorting keys,
+    or interchange formats.
+    """
+    thousands, decimal = _locale_separators(locale)
+    formatted = f"{value:,.{decimals}f}"
+    if thousands == "," and decimal == ".":
+        return formatted
+    return formatted.replace(",", "\x00").replace(".", decimal).replace("\x00", thousands)
+
+
+def format_percent(value: int | float, decimals: int = 1, *, locale: str | None = None) -> str:
+    """Format a percentage (0-100) for human display."""
+    return format_number(value, decimals, locale=locale) + "%"
+
+
+def format_duration(seconds: int | float, *, locale: str | None = None) -> str:
+    """Format a non-negative duration in seconds for human display."""
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return tr("{hours} h {minutes} min").format(hours=hours, minutes=minutes)
+    if minutes:
+        return tr("{minutes} min {seconds} s").format(minutes=minutes, seconds=secs)
+    return tr("{seconds} s").format(seconds=secs)

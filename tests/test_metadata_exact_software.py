@@ -63,8 +63,9 @@ class ExactSoftwareTests(unittest.TestCase):
         ]
 
     def test_authoritative_registry_includes_software(self):
+        self.assertIn("IFD0:Software", QUALIFIED_EXACT_EXIF_TAGS)
         self.assertEqual(
-            QUALIFIED_EXACT_EXIF_TAGS,
+            QUALIFIED_EXACT_EXIF_TAGS[:4],
             ("IFD0:Artist", "IFD0:Copyright", "IFD0:ImageDescription", "IFD0:Software"),
         )
 

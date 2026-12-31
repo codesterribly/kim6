@@ -23,7 +23,7 @@ def run(*command):
 
 
 def extract(directory):
-    common = ["--from-code=UTF-8", "--sort-output", "--no-wrap",
+    common = ["--from-code=UTF-8", "--no-wrap",
               "--package-name=KIMng", "--package-version=development",
               "--copyright-holder=KIMng contributors",
               "--msgid-bugs-address=https://github.com/codesterribly/kim6/issues"]
