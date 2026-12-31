@@ -51,16 +51,12 @@ does not authorize implementation, commits or pushes.
   Conversion and Story publication where applicable.
 - Complete outstanding native Video Conversion acceptance.
 
-### Native large-inventory qualification
-- Qualify GPS Viewer, Metadata Browser, Image Statistics and Image
-  Journey with 10,000+ genuine image entries where applicable.
-- Measure Dolphin launch, first window paint, queued presentation
-  work, memory behavior, selection responsiveness and cancellation
-  under native Wayland.
+### Native large-inventory performance
+- Investigate measured startup GUI stalls in Metadata Browser and GPS Viewer.
+- Investigate remaining Metadata Browser inspection throughput using
+  equivalent metadata workloads and shared inspection infrastructure.
+- Classify remaining native inventory inspection errors.
 
-### Remaining native qualification
-- Qualify Icon Generator logical directory aliases in native
-  destination pickers.
 
 ## 4. UI and accessibility
 

@@ -160,6 +160,95 @@ class IconCoreTests(unittest.TestCase):
         self.assertFalse(raster.blocked)
         self.assertNotIn('website/favicon.svg', raster.inventory)
 
+    def test_svgz_reviewed_publication_matches_svg(self):
+        import gzip
+        import kim_icon_core as core
+
+        plain = self.write_svg(
+            '<circle cx="16" cy="16" r="12" fill="#ff2000"/>'
+        )
+        compressed = self.root / 'artwork.svgz'
+        compressed.write_bytes(gzip.compress(plain.read_bytes()))
+
+        os.utime(plain, ns=(10**18, 15 * 10**17))
+        os.utime(compressed, ns=(10**18, 15 * 10**17))
+
+        before = {path: signature(path)
+                  for path in (plain, compressed)}
+
+        settings = Settings(
+            platforms=('custom',), custom_png=((32, 32),)
+        )
+        plans = [
+            plan(path, settings, self.root / name)
+            for path, name in (
+                (plain, 'plain-icons'),
+                (compressed, 'compressed-icons'),
+            )
+        ]
+
+        self.assertEqual(plans[0].source.vector,
+                         plans[1].source.vector)
+        self.assertEqual(plans[1].source.kind, 'svg')
+
+        previews = [core.preview(p) for p in plans]
+        self.assertEqual(previews[0], previews[1])
+
+        outputs = [
+            execute(p, approve(p)) / 'custom/icon-32x32.png'
+            for p in plans
+        ]
+        self.assertEqual(outputs[0].read_bytes(),
+                         outputs[1].read_bytes())
+
+        for path, expected in before.items():
+            self.assertEqual(signature(path), expected)
+
+    def test_svgz_rejects_invalid_or_unsafe_content(self):
+        import gzip
+        from unittest.mock import patch
+        import kim_svg as svg
+
+        valid = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" '
+            b'width="32" height="32"/>'
+        )
+        packed = gzip.compress(valid)
+
+        samples = {
+            'truncated': packed[:-4],
+            'corrupt': packed[:-8] + bytes(8),
+            'trailing': packed + b'extra',
+            'concatenated': packed + packed,
+            'non-svg': gzip.compress(b'Not an SVG'),
+            'active': gzip.compress(
+                valid.replace(b'/>', b'><script/></svg>')
+            ),
+            'external': gzip.compress(
+                valid.replace(
+                    b'/>',
+                    b'><image href="external.png"/></svg>'
+                )
+            ),
+        }
+
+        for name, data in samples.items():
+            with self.subTest(name=name):
+                path = self.root / (name + '.svgz')
+                path.write_bytes(data)
+                before = signature(path)
+                with self.assertRaises(ValueError):
+                    plan(path)
+                self.assertEqual(signature(path), before)
+
+        oversized = gzip.compress(b' ' * 8192 + valid)
+        with patch.object(svg, 'LIMIT', 4096):
+            with self.assertRaisesRegex(
+                    ValueError, 'Decompressed SVG exceeds'):
+                svg.qualify(oversized)
+
+        self.assertEqual(svg.qualify(packed), svg.qualify(valid))
+
     def test_svg_rejects_active_and_external_content(self):
         samples = (
             '<image href="remote.png"/>',

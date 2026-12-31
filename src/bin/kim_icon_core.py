@@ -386,7 +386,9 @@ def _inspect(path, fd, stamp):
         raise ValueError('Icon source is empty or exceeds 256 MiB')
     prefix = os.pread(fd, min(stamp[2], 4096), 0)
     xml_prefix = prefix.removeprefix(b'\xef\xbb\xbf').lstrip()
-    if path.suffix.lower() == '.svg' or xml_prefix.startswith(b'<'):
+    if (path.suffix.lower() in ('.svg', '.svgz')
+            or xml_prefix.startswith(b'<')
+            or prefix.startswith(b'\x1f\x8b')):
         return _vector_source(path, stamp, fd)
     info, kind, width, height = inspect_still_image_header(path, fd)
     if info.get('FileType') != 'PSD' and canonical_file_type(info['FileType']).lower() != kind:

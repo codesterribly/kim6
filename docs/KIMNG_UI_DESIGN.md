@@ -335,7 +335,7 @@ Icon Generator presents the logical alias in Review and keeps the
 approved canonical destination for publication. Completion uses the
 alias while it still resolves to the published output and otherwise
 shows the canonical output. Native logical-alias picker qualification
-remains outstanding.
+was accepted on December 31, 2026.
 
 ## UI09: Names and collision presentation
 

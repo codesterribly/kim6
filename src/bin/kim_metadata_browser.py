@@ -511,7 +511,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         self.thumbnails = InspectionCache(128, 4 * 1024 * 1024, preview=True)
         self.thumbnail_workers = set()
         self._thumbnail_seen = {}
-        self._thumbnail_cursor = 0
         self.preview_workers = set()
         self._icon_paths = set()
         self.preview_generation = 0
@@ -1957,7 +1956,6 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
             cached = self.thumbnails.get(path) or self.previews.get(path)
             if cached is not None:
                 item.setIcon(QIcon(QPixmap.fromImage(cached[0]).scaled(QSize(48, 36), Qt.KeepAspectRatio, Qt.SmoothTransformation)))
-        self._thumbnail_cursor = 0
         self._thumbnail_seen = {path: stamp for path, stamp in self._thumbnail_seen.items() if path in self._path_rows}
         for worker in tuple(self.thumbnail_workers):
             if worker.path not in self._path_rows:
@@ -2875,7 +2873,11 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
         mode = 'full' if fields is None else 'overview'
         cache = self.records if fields is None else self.overview_records
         for path, record in records.items():
-            stamp = (stamps or {}).get(path, _record_stamp(path, record.sidecars))
+            stamp = (
+                stamps[path]
+                if stamps is not None and path in stamps
+                else _record_stamp(path, record.sidecars)
+            )
             if stamps is not None and not record.error and stamp != _record_stamp(path, record.sidecars):
                 continue
             if path in self._path_rows:
@@ -2909,7 +2911,12 @@ class MetadataBrowser(QMainWindow, OverviewPresentation, ListThumbnails):
                     self._comparison_records[path] = record
                     self._comparison_stamps[path] = stamp
             self._update_inventory_row(path)
-        self.update_current()
+        if (
+            not getattr(self.worker, "_kim_prefetch", False)
+            or self._current_path() in records
+            or any(path in self.comparison_slots for path in records)
+        ):
+            self.update_current()
         self._update_metadata_activity()
         self._comparison_ready()
 

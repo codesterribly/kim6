@@ -740,6 +740,16 @@ def end_process(token, outcome="completed"):
 def application_name():
     candidate = Path(sys.argv[0]).stem
 
+    if candidate == "kim_metadata_launch":
+        mode = sys.argv[1] if len(sys.argv) > 1 else ""
+        candidate = {
+            "browser": "kim_metadata_browser",
+            "compare": "kim_metadata_compare",
+            "editor": "kim_metadata_editor",
+            "statistics": "kim_statistics_dialog",
+            "journey": "kim_journey_dialog",
+        }.get(mode, candidate)
+
     if candidate in _APPLICATIONS:
         return candidate
 

@@ -261,7 +261,7 @@ print(json.dumps([doc]))
         )
         self.assertEqual(third, window._current_path())
 
-    def test_background_thumbnail_decoders_use_four_bounded_workers(self):
+    def test_background_thumbnail_decoders_use_two_viewport_workers(self):
         from PySide6.QtCore import QSize
 
         self.configure(delay=0.01, entries=0)
@@ -272,7 +272,7 @@ print(json.dumps([doc]))
                 self.workspace.jpeg(
                     f"photos/thumbnail-pool-{number}.jpg"
                 )
-                for number in range(6)
+                for number in range(40)
             ],
         ]
 
@@ -292,15 +292,15 @@ print(json.dumps([doc]))
             window.show()
 
             self.wait_for(
-                lambda: len(window.thumbnail_workers) == 4,
+                lambda: len(window.thumbnail_workers) == 2,
                 timeout=10,
             )
 
             workers = tuple(window.thumbnail_workers)
 
-            self.assertEqual(4, len(workers))
+            self.assertEqual(2, len(workers))
             self.assertEqual(
-                4, len({worker.path for worker in workers})
+                2, len({worker.path for worker in workers})
             )
             self.assertTrue(
                 all(
@@ -309,13 +309,50 @@ print(json.dumps([doc]))
                 )
             )
 
+            def visible_paths():
+                rows = {
+                    window.image_list.row(
+                        window.image_list.itemAt(0, y)
+                    )
+                    for y in range(
+                        0,
+                        window.image_list.viewport().height(),
+                        max(1, window.image_list.sizeHintForRow(0)),
+                    )
+                }
+                return {
+                    window.paths[row]
+                    for row in rows
+                    if 0 <= row < len(window.paths)
+                }
+
+            visible = visible_paths()
+            self.assertTrue(visible)
+            self.assertNotIn(window.paths[-1], visible)
+
             self.wait_for(
                 lambda: (
                     not window.thumbnail_workers
                     and all(
-                        window.thumbnails.get(str(path)) is not None
-                        for path in paths
+                        window.thumbnails.get(path) is not None
+                        for path in visible
                     )
+                ),
+                timeout=15,
+            )
+
+            self.assertIsNone(
+                window.thumbnails.get(window.paths[-1])
+            )
+
+            window.image_list.scrollToBottom()
+
+            self.wait_for(
+                lambda: (
+                    not window.thumbnail_workers
+                    and window.thumbnails.get(
+                        window.paths[-1]
+                    ) is not None
                 ),
                 timeout=15,
             )

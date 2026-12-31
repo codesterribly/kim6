@@ -546,6 +546,20 @@ def _inspect_static(data):
 
 
 def qualify(data):
+    if data.startswith(b'\x1f\x8b'):
+        if len(data) > LIMIT:
+            raise SvgError('Compressed SVG exceeds the 32 MiB input budget')
+        checkpoint()
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            data = decoder.decompress(data, LIMIT + 1)
+        except zlib.error as exc:
+            raise SvgError('Invalid compressed SVG data') from exc
+        if len(data) > LIMIT or decoder.unconsumed_tail:
+            raise SvgError('Decompressed SVG exceeds the 32 MiB input budget')
+        if not decoder.eof or decoder.unused_data:
+            raise SvgError('Incomplete or trailing compressed SVG data')
+        checkpoint()
     dimensions, _ = _inspect_static(data)
     if len(data) <= PASSTHROUGH_LIMIT:
         try:

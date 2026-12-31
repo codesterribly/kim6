@@ -4524,3 +4524,50 @@ necessarily valid for every selected video.
 The timestamp range is a planning constraint, not proof that a
 decodable frame exists at every permitted instant. Extraction and
 publication remain subject to backend validation and the approved plan.
+
+### Compressed SVG source qualification
+
+Icon Generator accepts SVGZ through the shared SVG qualification
+boundary. Compressed and decompressed inputs are bounded to 32 MiB.
+Malformed, truncated, concatenated and trailing gzip data are refused.
+Decompressed artwork remains subject to existing XML security checks
+and isolated rendering. Source identity and reviewed publication
+requirements remain unchanged.
+
+Native SVGZ acceptance: December 31, 2026.
+
+### Large-inventory viewport scheduling and qualification
+
+Metadata Browser schedules thumbnail decoding for visible inventory rows
+rather than sweeping the complete inventory. Two bounded thumbnail workers
+serve the viewport, with selected and comparison previews retaining priority.
+Unrelated background metadata results do not refresh the active presentation.
+Supplied inspection stamps avoid redundant default stamp calculations.
+
+Native qualification on 2026-12-31 processed the same 10,152-image inventory
+through all four production application entry points:
+
+| Workflow | Duration (s) | Images/s | Reported peak RSS (MiB) | Final RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Metadata Browser | 538.099 | 18.87 | 244.0 | 220.8 |
+| GPS Viewer | 137.741 | 73.70 | 342.6 | 342.5 |
+| Image Statistics | 102.347 | 99.19 | 263.0 | 265.0 |
+| Image Journey | 100.502 | 101.01 | 279.1 | 281.2 |
+
+All four workflows completed their inventories and exited successfully.
+Metadata Browser reported one inspection error and GPS Viewer reported 37.
+The qualification harness did not count individual Statistics or Journey
+inspection errors.
+
+The comparable 60-second Browser benchmark improved throughput from
+10.95 to 19.07 images/s, reduced reported peak application RSS from
+1,044 to 228 MiB, and reduced P95 GUI timer delay from 19.33 to 5.20 ms.
+Native observation confirmed that inventory flickering was resolved.
+Seventeen focused Browser regression tests passed.
+
+Trace application identifiers distinguish metadata Browser, Compare,
+Editor, Statistics and Journey launcher modes using an allowlisted mapping.
+Twenty-seven trace regression tests and seven subtests passed.
+
+These measurements cover application memory and Qt event-loop
+responsiveness, not aggregate subprocess memory or compositor presentation.

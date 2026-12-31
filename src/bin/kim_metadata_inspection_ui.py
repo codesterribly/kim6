@@ -1616,11 +1616,11 @@ class ListThumbnails:
                 self._icon_paths.discard(old)
 
     def _pump_thumbnails(self):
-        """Fill at most four low-priority thumbnail decoder slots."""
+        """Decode visible thumbnails using two bounded worker slots."""
         if (
             self._closing
             or not self.paths
-            or len(self.thumbnail_workers) >= 4
+            or len(self.thumbnail_workers) >= 2
         ):
             return
 
@@ -1654,7 +1654,7 @@ class ListThumbnails:
             worker.path for worker in self.thumbnail_workers
         }
 
-        while len(self.thumbnail_workers) < 4:
+        while len(self.thumbnail_workers) < 2:
             path = next(
                 (
                     candidate
@@ -1666,31 +1666,6 @@ class ListThumbnails:
                 ),
                 None,
             )
-
-            while (
-                path is None
-                and self._thumbnail_cursor < len(self.paths)
-            ):
-                candidate = self.paths[self._thumbnail_cursor]
-                self._thumbnail_cursor += 1
-
-                if (
-                    candidate in active
-                    or self.thumbnails.get(candidate) is not None
-                ):
-                    continue
-
-                seen = self._thumbnail_seen.get(candidate)
-
-                if (
-                    isinstance(seen, tuple)
-                    and len(seen) == 2
-                    and seen[0] == 'failed'
-                ):
-                    seen = seen[1]
-
-                if seen != _file_stamp(candidate):
-                    path = candidate
 
             if path is None:
                 return
