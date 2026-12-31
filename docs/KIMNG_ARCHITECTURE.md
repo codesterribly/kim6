@@ -4308,6 +4308,17 @@ was 427 ms; GPS first preview was 527 ms.
 These measurements do not establish Dolphin pre-dispatch latency,
 compositor presentation latency or native 10,000-image responsiveness.
 
+#### DJI Osmo Action 6 GPS qualification
+
+Available capture-native AC006/OsmoAction6 JPEG fixtures carry zero
+coordinates with GPSStatus='V' and XMP-drone-dji:GpsStatus='Invalid'
+and are correctly blocked.
+
+Coarse-coordinate Reduce on the valid-nonzero derivative matched
+approved coordinates within 1e-10 degrees while preserving MPF,
+MakerNoteDJI and ProductName. Capture-native JPEGs containing valid
+nonzero GPS fixes remain necessary for final qualification.
+
 #### GPS protected inspection qualification
 
 The original genuine 10,000-image report-planning qualification

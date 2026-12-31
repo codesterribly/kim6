@@ -17,12 +17,7 @@ does not authorize implementation, commits or pushes.
   Faithful remuxing of DJI telemetry and timecode remains blocked by
   backend capability.
 - **C07-GPS**: Qualify coarse-coordinate Reduce using capture-native
-  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes. (Available
-  capture-native `AC006`/`OsmoAction6` fixtures carry zero coordinates
-  with `GPSStatus='V'` and `XMP-drone-dji:GpsStatus='Invalid'` and are
-  correctly blocked; Reduce on the valid-nonzero derivative matches
-  approved coordinates within `1e-10°` while preserving MPF,
-  `MakerNoteDJI`, and `ProductName`.)
+  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes.
 - **C08**: Qualify genuine Samsung signed Content Credentials media
   when a suitable fixture and supported verifier are available.
 - **C09**: Qualify unsupported dependent-thumbnail MPF layouts and
@@ -36,8 +31,6 @@ does not authorize implementation, commits or pushes.
 
 ## 2. Execution and acceptance
 
-- **Performance**: Investigate new measured cross-stage redundancies only.
-  Preserve necessary source and output verification.
 - **KDE-001**: Measure Dolphin menu construction and KIO argument
   expansion before dispatcher entry, and native Wayland startup for
   disposable large selections. Distinguish Qt paint milestones from
@@ -58,16 +51,16 @@ does not authorize implementation, commits or pushes.
   Conversion and Story publication where applicable.
 - Complete outstanding native Video Conversion acceptance.
 
-### GPS Viewer capacity
-- Complete remaining native Dolphin/Wayland UI qualification with
-  10,000+ genuine image entries (Dolphin launch, first window paint,
-  queued GUI presentation work and live selection responsiveness).
+### Native large-inventory qualification
+- Qualify GPS Viewer, Metadata Browser, Image Statistics and Image
+  Journey with 10,000+ genuine image entries where applicable.
+- Measure Dolphin launch, first window paint, queued presentation
+  work, memory behavior, selection responsiveness and cancellation
+  under native Wayland.
 
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
   destination pickers.
-- Investigate additional inventory or processing bottlenecks only
-  where measured evidence establishes a need.
 
 ## 4. UI and accessibility
 
@@ -89,7 +82,9 @@ does not authorize implementation, commits or pushes.
   (blocked because installed `x265` lacks `lossless-alpha` and alters
   alpha even at quality 100), and profiled grayscale with alpha
   for WebP, AVIF and HEIC.
-- Qualify animation interoperability and remaining JPEG XL layouts.
+- Qualify currently unsupported cross-format animation conversions,
+  including composited pixels, timing, disposal, blending, transparency
+  and playback counts. Qualify remaining unsupported JPEG XL layouts.
 - Qualify genuine HDR source conversion without clipping or unintended transfer-function changes.
 - DDS block-compressed modes `dxt3`, `bc4`, `bc5`, and `bc7` (blocked
   because `ImageMagick 7.1.2-31` silently falls back to `DXT1`/`DXT5`).
