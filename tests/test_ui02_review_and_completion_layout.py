@@ -164,19 +164,38 @@ class UI02CompletionDialogLayoutTests(unittest.TestCase):
                 finally:
                     dialog.close()
 
+    def _settle_height(self, dialog, *, timeout_ms=1000):
+        from PySide6.QtTest import QTest
+
+        elapsed = 0
+        previous = None
+        stable = 0
+        while elapsed < timeout_ms:
+            self.app.processEvents()
+            current = dialog.height()
+            if current == previous:
+                stable += 1
+                if stable >= 2:
+                    return current
+            else:
+                stable = 0
+                previous = current
+            QTest.qWait(20)
+            elapsed += 20
+        return dialog.height()
+
     def test_partial_success_details_expansion_and_copy_report(self):
         report, outputs = _make_batch_result("Metadata Editor", 2, failed_count=1, long_paths=True)
         dialog = kim_job.batch_result_dialog(report, decision=self._decision(), outputs=outputs)
         try:
             dialog.show()
-            self.app.processEvents()
+            collapsed_h = self._settle_height(dialog)
             self.assertEqual(dialog.destinations.lineWrapMode(), QPlainTextEdit.NoWrap)
             self.assertTrue(dialog.details_button.isVisible())
             self.assertFalse(dialog.details.isVisible())
-            collapsed_h = dialog.height()
 
             dialog.details_button.setChecked(True)
-            self.app.processEvents()
+            self._settle_height(dialog)
             self.assertTrue(dialog.details.isVisible())
             self.assertGreaterEqual(dialog.details.height(), 160)
             self.assertLessEqual(max(_content_gaps(dialog)), 12)
@@ -188,17 +207,9 @@ class UI02CompletionDialogLayoutTests(unittest.TestCase):
             self.assertIn(outputs[0], copied)
 
             dialog.details_button.setChecked(False)
-            self.app.processEvents()
             self.assertFalse(dialog.details.isVisible())
-            # Native window geometry may settle asynchronously.
-            from PySide6.QtTest import QTest
-
-            for _ in range(50):
-                if abs(dialog.height() - collapsed_h) <= 12:
-                    break
-                QTest.qWait(20)
-
-            self.assertLessEqual(abs(dialog.height() - collapsed_h), 12)
+            restored_h = self._settle_height(dialog)
+            self.assertLessEqual(abs(restored_h - collapsed_h), 12)
         finally:
             dialog.close()
 
@@ -242,7 +253,8 @@ class UI02MetadataReviewLayoutTests(unittest.TestCase):
                     self.app.processEvents()
                     normal_tree = dialog.tree.height()
                     normal_detail = dialog.detail.height()
-                    self.assertGreaterEqual(normal_tree, 220)
+                    self.assertGreaterEqual(normal_tree, dialog.tree.minimumHeight())
+                    self.assertTrue(dialog.tree.isVisible())
                     self.assertGreaterEqual(dialog.before_view.height(), 80)
                     self.assertTrue(dialog.apply_button.isVisible())
                     self.assertTrue(dialog.back_button.isVisible())

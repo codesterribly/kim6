@@ -16,6 +16,57 @@ class SharedReviewTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_shared_review_accessibility_and_keyboard_defaults(self):
+        from PySide6.QtWidgets import QTableWidget
+        from kim_review_ui import (
+            DestinationControls,
+            configure_image_review_table,
+            grouped_image_review_details,
+            review_buttons,
+        )
+
+        # Table Tab navigation must not trap focus inside read-only cells.
+        table = self._track(QTableWidget(1, 3))
+        configure_image_review_table(table, 'TestReviewColumnsA75', [120, 120, 80], (2,))
+        self.assertFalse(table.tabKeyNavigation())
+        self.assertEqual(table.accessibleName(), 'Review changes')
+
+        custom = self._track(QTableWidget(1, 2))
+        custom.setAccessibleName('Reviewed video outputs')
+        configure_image_review_table(custom, 'TestReviewColumnsA75Custom', [120, 80], (1,))
+        self.assertEqual(custom.accessibleName(), 'Reviewed video outputs')
+        self.assertFalse(custom.tabKeyNavigation())
+
+        # Shared destination controls expose accessible names/descriptions.
+        dest = self._track(DestinationControls(
+            str(self.root), str(self.root), 'Choose destination', allow_beside=True
+        ))
+        self.assertEqual(dest.entry.accessibleName(), 'Destination directory')
+        self.assertEqual(dest.feedback.accessibleName(), 'Destination status')
+        self.assertTrue(dest.choose.accessibleDescription())
+        self.assertTrue(dest.beside.accessibleDescription())
+        self.assertFalse(dest.choose.autoDefault())
+        self.assertFalse(dest.beside.autoDefault())
+
+        # Shared review buttons preserve QDialogButtonBox roles and describe actions.
+        row = QHBoxLayout()
+        apply_btn, box, back_btn = review_buttons(row, lambda: None, lambda: None, back=lambda: None)
+        self.assertFalse(back_btn.autoDefault())
+        self.assertTrue(back_btn.accessibleDescription())
+        self.assertTrue(apply_btn.accessibleDescription())
+        self.assertTrue(box.button(QDialogButtonBox.Cancel).accessibleDescription())
+
+        # Warnings and blocked items are explicit plain text, never color-only.
+        details = grouped_image_review_details([
+            {'source': '/a.jpg', 'status': 'Blocked', 'reasons': ['Unsupported format']},
+            {'source': '/b.jpg', 'status': 'Ready', 'target': '/out/b.jpg', 'warnings': ['Metadata may change']},
+        ])
+        self.assertIn('BLOCKED (1)', details)
+        self.assertIn('Unsupported format', details)
+        self.assertIn('READY (1)', details)
+        self.assertIn('PRESERVATION WARNINGS', details)
+        self.assertIn('Metadata may change', details)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

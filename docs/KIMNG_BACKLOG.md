@@ -31,30 +31,18 @@ does not authorize implementation, commits or pushes.
 
 ## 2. Execution and acceptance
 
-### Outstanding regression maintenance
-
-- Resolve remaining Affix, Rename and derived policy-context regression
-  failures. Qualify their interactive drivers with bounded cancellation
-  and teardown.
-- Verify remaining historical fault-injection hooks against the current
-  Python execution boundaries and assert that the intended faults occur.
-- Complete automated assertions of displayed interactive date-preview
-  values.
-- Extend bounded interactive acceptance where coverage remains incomplete,
-  including destination recovery, source changes and late collisions.
+- Qualify shared interactive test-driver deadlines and teardown after
+  approval, including subsequent nested modal dialogs.
 
 ## 3. UI and accessibility
 
-- Shared review: Qualify remaining status presentation, warning
-  accessibility and keyboard navigation gaps.
-- Resolve outstanding Metadata Review responsive-layout assertions and
-  the intermittent completion-dialog geometry assertion using measured
-  layout contracts.
-- Accessibility: Qualify accessible names, focus order, scaling,
-  keyboard-only operation and screen-reader descriptions.
-- Geographic publishing: Complete browser-rendered qualification of
-  published geographic reports, including navigation, map rendering and
-  offline behavior where promised.
+- Complete native Metadata Review responsive-layout qualification
+  and resolve the intermittent compact completion-dialog geometry
+  assertion in test_gui_acceptance.py.
+- Complete native accessibility qualification of shared review and
+  representative dialogs, including focus order, keyboard-only
+  operation, scaling and screen-reader descriptions. Tab and Shift+Tab
+  do not reliably leave the focused file list in native Review Changes.
 
 ## 4. Future functionality
 

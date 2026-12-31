@@ -380,6 +380,7 @@ def review_buttons(row, approve, cancel, *, back=None):
     if back is not None:
         previous = QPushButton('Back')
         previous.setAutoDefault(False)
+        previous.setAccessibleDescription('Return to the previous settings step without applying changes')
         style_button(previous, 'back', workflow_colors=True)
         previous.clicked.connect(lambda _checked=False: back())
         row.addWidget(previous)
@@ -387,6 +388,9 @@ def review_buttons(row, approve, cancel, *, back=None):
     box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     apply = box.button(QDialogButtonBox.Ok)
     apply.setText('Apply Changes')
+    apply.setAccessibleDescription('Apply the reviewed changes')
+    cancel_button = box.button(QDialogButtonBox.Cancel)
+    cancel_button.setAccessibleDescription('Cancel without applying changes')
     style_button_box(box, workflow_colors=True)
     box.accepted.connect(approve)
     box.rejected.connect(cancel)
@@ -585,10 +589,12 @@ class DestinationControls(QWidget):
         summary_row = QHBoxLayout()
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
+        self.feedback.setAccessibleName('Destination status')
         summary_row.addWidget(self.feedback, 1)
 
         self.beside = QPushButton('Beside each source')
         self.beside.setAutoDefault(False)
+        self.beside.setAccessibleDescription('Save outputs beside each source file')
         self.beside.clicked.connect(self.reset_directory)
         self.beside.setVisible(allow_beside)
         layout.addLayout(summary_row)
@@ -631,6 +637,7 @@ class DestinationControls(QWidget):
 
         self.choose = QPushButton('Change Destination…')
         self.choose.setAutoDefault(False)
+        self.choose.setAccessibleDescription('Choose a destination directory for output files')
         self.choose.setIcon(QIcon.fromTheme('document-open-folder'))
         self.choose.clicked.connect(self.choose_directory)
         path_row.addWidget(self.choose)
@@ -1433,10 +1440,13 @@ def configure_image_review_table(table, settings_name, widths,
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setTabKeyNavigation(False)
     table.setAlternatingRowColors(True)
     table.setWordWrap(False)
     table.verticalHeader().hide()
     table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+    if not table.accessibleName():
+        table.setAccessibleName('Review changes')
 
     configure_review_columns(
         table, settings_name, widths,

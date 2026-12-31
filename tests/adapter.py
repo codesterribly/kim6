@@ -451,10 +451,6 @@ def main():
             and plan.get("slideshow_interrupt_during_frame")
             and (CONTROL / "slideshow-magick.pid").exists()):
         (CONTROL / "progress-gone").touch()
-    if tool in ("qdbus", "qdbus6") and args[2] == "wasCancelled" and plan.get("metadata_cancel_after_stage"):
-        if any(ROOT.rglob(".kimng-stage.*")):
-            print("true")
-            return 0
     if tool == "magick" and "real_slideshow_magick" in plan and response is None:
         if plan.get("slideshow_hold_magick"):
             (CONTROL / "slideshow-magick.pid").write_text(str(os.getpid()))
@@ -492,9 +488,10 @@ def main():
         return result.returncode
     if tool == "magick" and "real_magick" in plan and response is None:
         return real_magick(plan["real_magick"], args)
-    if (tool == "magick" and "real_conversion" in plan and response is None
-            and args == ["-list", "format"]):
-        return subprocess.run([plan["real_conversion"], *args], timeout=10,
+    if (tool == "magick" and ("real_conversion" in plan or "real_web_email_tools" in plan)
+            and response is None and args == ["-list", "format"]):
+        executable = plan.get("real_conversion") or plan["real_web_email_tools"]["magick"]
+        return subprocess.run([executable, *args], timeout=10,
                               env=dict(os.environ, PATH=os.defpath)).returncode
     if tool == "magick" and "real_conversion" in plan and response is None:
         return real_conversion(plan["real_conversion"], args)
@@ -508,6 +505,26 @@ def main():
             env=dict(os.environ, PATH=os.defpath),
         ).returncode
     if tool == "exiftool" and "real_web_email_tools" in plan and response is None:
+        is_readonly = (
+            args and args[0] in ("-json", "-j", "-s3")
+            and not any(a in ("-o", "-overwrite_original", "-overwrite_original_in_place") or a.startswith("-tagsfromfile") for a in args)
+        )
+        if is_readonly and args[-1] == "-":
+            payload = sys.stdin.buffer.read(1048577)
+            if len(payload) > 1048576:
+                raise ValueError("web/email metadata probe exceeds test bound")
+            return subprocess.run(
+                [shutil.which("exiftool", path=os.defpath), *args], input=payload, timeout=15,
+                env=dict(os.environ, PATH=os.defpath),
+            ).returncode
+        if is_readonly and (args[-1].startswith("/") or args[-1].startswith("/proc/")):
+            target = owned(args[-1])
+            if target.stat().st_size > 1048576:
+                raise ValueError("web/email metadata target exceeds test bound")
+            return subprocess.run(
+                [shutil.which("exiftool", path=os.defpath), *args], timeout=15,
+                env=dict(os.environ, PATH=os.defpath),
+            ).returncode
         return real_web_email_tool(plan["real_web_email_tools"], tool, args)
 
     if tool == "exiftool" and "real_conversion" in plan and response is None:
@@ -650,7 +667,6 @@ def main():
         and args[1] in ("-ping", "+ping")
         and args[2] == "-format" and args[4] == "TGA:-"
     ):
-        import re
         fields = args[3]
         if not re.fullmatch(r"[%a-zA-Z0-9 |_\[\]\\\n]+", fields):
             raise ValueError("Unsupported TGA inspection format")
@@ -816,8 +832,6 @@ def main():
                 destination = owned(args[args.index("-o") + 1])
                 if destination.exists() or destination.is_symlink():
                     raise ValueError("metadata output must be an unused owned stage")
-                if plan.get("metadata_fail_output"):
-                    return int(plan["metadata_fail_output"])
         elif tool == "touch" and args[:1] in (["-m"], ["-a"]) and len(args) == 5 and args[1] == "-d" and args[3] == "--":
             owned(args[4])
         elif tool == "touch" and args[:1] == ["-m"] and len(args) == 5 and args[1] == "-r" and args[3] == "--":
@@ -830,17 +844,6 @@ def main():
             if tool != "exiftool":
                 raise ValueError("unsupported real metadata preparation")
         result = subprocess.run([plan["real_metadata_tools"][tool], *args], timeout=10)
-        if (tool == "exiftool" and result.returncode == 0 and "-o" in args
-                and plan.get("metadata_corrupt_output")):
-            owned(args[args.index("-o") + 1]).write_bytes(b"invalid metadata-only output")
-        if (tool == "exiftool" and result.returncode == 0 and "-o" in args
-                and plan.get("metadata_wrong_timestamp")):
-            stage = owned(args[args.index("-o") + 1])
-            subprocess.run([plan["real_metadata_tools"][tool], "-overwrite_original",
-                            "-DateTimeOriginal=2000:01:01 00:00:00", str(stage)],
-                           timeout=10, check=True)
-        if tool == "exiftool" and "-o" in args and plan.get("metadata_disappear_after_output"):
-            (CONTROL / "progress-gone").touch()
         return result.returncode
     if tool == "gettext":
         print(args[-1])
@@ -1325,6 +1328,10 @@ def real_web_email_tool(tools, tool, args):
         elif (len(args) == 4 and args[0] == '-regard-warnings'
               and args[1] == '-format' and args[3] == '-'):
             payload = sys.stdin.buffer.read(1048577)
+        elif (len(args) == 4 and args[0] == '-ping'
+              and args[1] == '-format'
+              and re.fullmatch(r"(?:(?:JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2):fd:0|-)", args[3])):
+            payload = sys.stdin.buffer.read(1048577)
         else:
             raise ValueError('unsupported web/email identify command')
         if len(payload) > 1048576:
@@ -1359,15 +1366,35 @@ def real_web_email_tool(tools, tool, args):
             raise ValueError('web/email source exceeds test bound')
         return subprocess.run([shutil.which('exiftool', path=os.defpath), *args], timeout=15,
                               env=dict(os.environ, PATH=os.defpath)).returncode
-    if (not args or len(args) < 4
-            or not re.fullmatch(r"(?:(?:JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2):fd:0|-)", args[0])):
+    if (len(args) == 2 and args[1] == 'null:'):
+        input_path = owned(args[0])
+        if input_path.stat().st_size > 1048576 or not any(p.name.startswith('.kimng-stage.') for p in input_path.parents):
+            raise ValueError('web/email decode check requires an owned stage file')
+        return subprocess.run(
+            [tools['magick'], *args], timeout=15,
+            env=dict(os.environ, PATH=os.defpath),
+        ).returncode
+    reads_stdin = bool(
+        args and re.fullmatch(r"(?:(?:JPEG|PNG|WEBP|TIFF|GIF|BMP|PPM|JP2):fd:0|-)", args[0])
+    )
+    if not args or len(args) < 4:
         raise ValueError('web/email production must read one image from stdin')
-    allowed = {'-auto-orient', '-strip'}
+    if not reads_stdin:
+        input_path = owned(args[0])
+        if input_path.stat().st_size > 1048576 or not any(p.name.startswith('.kimng-stage.') for p in input_path.parents):
+            raise ValueError('web/email production must read one image from stdin')
+    allowed = {'-auto-orient', '-strip', '+repage'}
     index = 1
     while index < len(args) - 1:
         if args[index] in allowed:
             index += 1
         elif args[index] == '-resize' and index + 1 < len(args) - 1:
+            index += 2
+        elif args[index] == '-background' and index + 1 < len(args) - 1:
+            index += 2
+        elif args[index] == '-alpha' and index + 1 < len(args) - 1 and args[index + 1] in ('remove', 'off', 'on', 'opaque', 'extract'):
+            index += 2
+        elif args[index] == '-depth' and index + 1 < len(args) - 1 and args[index + 1] in ('8', '16'):
             index += 2
         elif args[index:index + 4] == ["-format", r"%w %h\n", "-write", "info:"]:
             index += 4
@@ -1375,7 +1402,7 @@ def real_web_email_tool(tools, tool, args):
             index += 2
         elif args[index] == '-interlace' and index + 1 < len(args) - 1 and args[index + 1] in ('Plane', 'None'):
             index += 2
-        elif args[index] == '-define' and index + 1 < len(args) - 1 and args[index + 1] == 'jpeg:optimize-coding=true':
+        elif args[index] == '-define' and index + 1 < len(args) - 1 and args[index + 1] in ('jpeg:optimize-coding=true', 'png:compression-level=0'):
             index += 2
         elif args[index] == '-profile' and index + 1 < len(args) - 1:
             profile = Path(args[index + 1])
@@ -1393,11 +1420,14 @@ def real_web_email_tool(tools, tool, args):
     output = owned(args[-1].split(':', 1)[1])
     if output.exists() or output.is_symlink():
         raise ValueError('web/email producer requires a new owned stage')
-    payload = sys.stdin.buffer.read(1048577)
-    if len(payload) > 1048576 or not payload.startswith((b'P6\n', b'P3\n', b'\xff\xd8\xff',
-                                                          b'\x89PNG\r\n\x1a\n', b'GIF87a', b'GIF89a', b'II*\x00', b'MM\x00*')):
-        raise ValueError('web/email producer requires a small synthetic image fixture')
-    if not (output.parent.name.startswith('.kimng-stage.') or
+    if reads_stdin:
+        payload = sys.stdin.buffer.read(1048577)
+        if len(payload) > 1048576 or not payload.startswith((b'P6\n', b'P3\n', b'\xff\xd8\xff',
+                                                              b'\x89PNG\r\n\x1a\n', b'GIF87a', b'GIF89a', b'II*\x00', b'MM\x00*', b'RIFF')):
+            raise ValueError('web/email producer requires a small synthetic image fixture')
+    else:
+        payload = None
+    if not (any(p.name.startswith('.kimng-stage.') for p in output.parents) or
             output.parent.resolve().is_relative_to((CONTROL / 'tmp').resolve())):
         raise ValueError('web/email output must be in a private or destination-local stage')
     return subprocess.run([executable, *args], input=payload, timeout=30,

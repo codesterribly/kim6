@@ -282,6 +282,7 @@ class _ConditionClauseRow(QWidget):
         else:
             self.remove_button.setText('×')
         self.remove_button.setToolTip('Remove this condition')
+        self.remove_button.setAccessibleName('Remove this condition')
         self.remove_button.clicked.connect(lambda: self.remove_requested.emit(self))
         layout.addWidget(self.remove_button)
 

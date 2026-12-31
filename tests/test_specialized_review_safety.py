@@ -312,6 +312,55 @@ class VideoConversionSafetyQualificationTests(unittest.TestCase):
         self.assertIsNone(run("Cancel"))
         self.assertEqual(run("Apply"), ("apply", None))
 
+    def test_late_destination_collision_blocks_conversion_without_overwrite(self):
+        entry = self._plan_entry()
+        target = Path(entry["target"])
+        from kim_process import full_stat_identity
+        source_before = full_stat_identity(self.source.stat())
+        target.write_bytes(b"late-occupant")
+
+        def fake_render(_entry, _config, output, _cancelled, _progress):
+            self.fail("Renderer entered after destination collision")
+
+        with self.assertRaisesRegex(
+            ValueError, "Destination changed after preview"
+        ):
+            execute_reviewed_entry(
+                entry, self.config, lambda: False, lambda *_: None, fake_render
+            )
+
+        self.assertEqual(target.read_bytes(), b"late-occupant")
+        self.assertEqual(
+            full_stat_identity(self.source.stat()), source_before
+        )
+        self.assertEqual(self.existing.read_text(encoding="utf-8"), "preserve-me")
+        self.assertEqual(_stage_entries(self.dest), [])
+
+    def test_cancellation_after_staging_cleans_stage_and_preserves_target(self):
+        from kim_process import ProcessCancelled
+
+        entry = self._plan_entry()
+        target = Path(entry["target"])
+        from kim_process import full_stat_identity
+        source_before = full_stat_identity(self.source.stat())
+        cancelled = {"flag": False}
+
+        def cancel_after_write(_entry, _config, output, _cancelled, _progress):
+            Path(output).write_bytes(b"partial-converted-video")
+            cancelled["flag"] = True
+
+        with self.assertRaises(ProcessCancelled):
+            execute_reviewed_entry(
+                entry, self.config, lambda: cancelled["flag"], lambda *_: None, cancel_after_write
+            )
+        self.assertTrue(cancelled["flag"])
+        self.assertFalse(target.exists())
+        self.assertEqual(
+            full_stat_identity(self.source.stat()), source_before
+        )
+        self.assertEqual(self.existing.read_text(encoding="utf-8"), "preserve-me")
+        self.assertEqual(_stage_entries(self.dest), [])
+
 
 class StoryPublicationSafetyQualificationTests(unittest.TestCase):
     @classmethod

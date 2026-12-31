@@ -4724,3 +4724,68 @@ completed on December 31, 2026.
 
 Remaining legacy interactive-driver maintenance and broader
 regression qualification are tracked separately in the backlog.
+
+## Regression infrastructure and acceptance qualification
+
+December 31, 2026: Assignments 71-78 consolidated regression
+maintenance and qualification of existing workflows.
+
+### Interactive regression drivers
+
+The shared test infrastructure uses owned Qt timers, bounded readiness
+polling, explicit diagnostics and timer teardown. Compression and Resize
+review drivers use the shared interactive test infrastructure.
+Isolated workspaces include the installed built-in Recipe definitions.
+
+Affix, Rename and derived-output policy regression expectations follow
+the current Python execution paths. Test adapters recognize the
+read-only inspection and staged verification operations used by these
+workflows.
+
+Assignment qualification reported 76 Affix cases, 61 Rename cases,
+two derived-policy cases, seven policy-refusal cases, 11 Date Sync
+cases and 32 Metadata Actions cases passing. The final three Affix
+cases were rerun separately after their adapter correction.
+
+### Fault injection and publication safety
+
+Metadata fault injection targets the actual Python execution boundaries
+rather than obsolete ExifTool output arguments or D-Bus progress hooks.
+Six metadata fault tests verify explicit injection evidence, source
+preservation, publication safety and stage cleanup.
+
+Interactive date adjustment tests inspect the visible before and after
+values for DateTimeOriginal, CreateDate and ModifyDate before approval,
+then verify derivative creation and source preservation.
+
+Video Conversion regression coverage includes late destination
+collisions and cancellation after staging. The strengthened tests
+verify canonical source stat identity, the intended failure boundary,
+destination preservation and owned-stage cleanup.
+
+### Shared UI accessibility and geometry
+
+Shared review tables provide default accessible names while preserving
+specialized caller names. Destination controls and native review
+buttons provide accessible descriptions. Metadata Editor pin controls
+and Recipe condition removal expose accessible names.
+
+Ordinary native behavior of the affected controls was accepted.
+Native keyboard focus traversal and assistive-technology qualification
+are not established by Qt property assertions alone.
+
+Metadata Review responsive-layout tests use the widget minimum-height
+contract while retaining growth and splitter assertions. Completion
+layout tests settle geometry before measurement. Offscreen qualification
+passed; outstanding native geometry qualification remains in the backlog.
+
+### Geographic publication
+
+Journey publication was qualified in actual Chrome offline mode.
+Embedded basemap rendering, geographic markers, relative thumbnail
+loading, desktop and mobile layouts, privacy redaction and local
+resource loading were verified without external network requests,
+failed resource requests or JavaScript exceptions.
+
+The existing geographic publication and map browser suites passed
+22 tests. No production changes were required.

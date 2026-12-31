@@ -3400,6 +3400,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
         ))
         pin.setAutoRaise(True)
         pin.setToolTip(tr("Unpin from Browser and Editor"))
+        pin.setAccessibleName(tr("Unpin {field}").format(field=field.label))
         pin.clicked.connect(
             lambda _checked=False, selected=field:
             self._unpin_editor_field(selected)
@@ -3638,6 +3639,7 @@ class MetadataEditor(QMainWindow, ListThumbnails):
             ))
             pin.setAutoRaise(True)
             pin.setToolTip(tr("Unpin from Browser and Editor"))
+            pin.setAccessibleName(tr("Unpin {field}").format(field=tr(spec.label)))
             pin.clicked.connect(
                 lambda _checked=False, key=spec.key:
                 self._unpin_supported_field(key)

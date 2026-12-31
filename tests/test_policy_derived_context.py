@@ -86,37 +86,20 @@ class PolicyOutputContextTests(unittest.TestCase):
                     w.close()
 
     def test_derived_output_calls_identify_output_replacement(self):
-        src = SCRIPT.read_text()
+        # Derived-output creation actions moved from Bash functions in kim_all
+        # to the create-only Python controller kim_composition.py.
+        dispatcher = SCRIPT.read_text(encoding="utf-8")
+        composition = (SCRIPT.parent / "kim_composition.py").read_text(encoding="utf-8")
 
-        action_names = (
-            "action_album",
-            "action_contactsheet",
-            "action_print",
-            "action_tiffjoin",
-            "action_animate",
-            "collage_render_layout",
-            "action_collage",
+        self.assertIn(
+            'album|animate|collage|contactsheet|gallery|print|slideshow|tiffjoin) '
+            'exec python3 "$DISPATCHER_DIR/kim_composition.py" "$cmd" "$@" ;;',
+            dispatcher,
         )
-
-        for name in action_names:
-            with self.subTest(action=name):
-                opening = (
-                    f"{name}() (\n"
-                    if name == "collage_render_layout"
-                    else f"{name}() {{\n"
-                )
-                closing = (
-                    "\n)\n"
-                    if name == "collage_render_layout"
-                    else "\n}\n"
-                )
-
-                begin = src.index(opening)
-                end = src.index(closing, begin)
-                body = src[begin:end]
-
-                self.assertEqual(body.count("choose_output_mode"), 1)
-                self.assertIn('"${#files[@]}" output)', body)
+        self.assertNotIn("choose_output_mode", dispatcher)
+        self.assertNotIn("choose_output_policy", composition)
+        self.assertIn("create-only publication", composition)
+        self.assertIn('"publication": "create"', composition)
 
 
 if __name__ == "__main__":

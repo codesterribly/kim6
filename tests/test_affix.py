@@ -19,26 +19,34 @@ class AffixTests(unittest.TestCase):
         self.workspace.use_headless_image_reviews()
         if action == "webexport":
             self.workspace.use_real_web_email()
+        elif action == "resize":
+            self.workspace.use_real_resize()
+        elif action == "stripmeta":
+            self.workspace.use_real_stripmeta()
         else:
-            self.workspace.respond("exiftool" if action == "stripmeta" else "magick",
-                                   output_base64=base64.b64encode(payload).decode(),
-                                   **({"stdout": "3 2\n"} if action == "resize" else {}))
+            self.workspace.respond("magick",
+                                   output_base64=base64.b64encode(payload).decode())
         destination = destination or sources[0].parent
         if action == "compress":
             result = self.workspace.python_action("kim_compress.py", "75", destination, *sources)
         elif action == "resize":
-            result = self.workspace.python_action("kim_resize.py", "3x2", destination, *sources)
+            result = self.workspace.python_action("kim_resize.py", "2x1", destination, *sources)
         elif action == "stripmeta":
             result = self.workspace.python_action("kim_metadata_workflow.py", "stripmeta", "--", *sources)
         else:
             fmt = self.workspace.env.get("KIM_WEB_FORMAT", "jpeg")
             if fmt == "keep":
                 fmt = "jpeg"
-            pos = self.workspace.env.get("KIM_NAME_AFFIX_POSITION", "suffix")
-            result = self.workspace.python_action(
+            elif fmt == "jpg":
+                fmt = "jpeg"
+            pos = self.workspace.env.get("KIM_NAME_AFFIX_POSITION")
+            cmd = [
                 "kim_recipe_core.py", "--web-export", fmt, "--web-size", "640",
-                "--web-affix-position", pos, "--destination", destination, "--", *sources,
-            )
+            ]
+            if pos is not None:
+                cmd.extend(["--web-affix-position", pos])
+            cmd.extend(["--destination", destination, "--", *sources])
+            result = self.workspace.python_action(*cmd)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(e["tool"] in ("magick", "exiftool") and e["status"] == 0
                             for e in result.events), "producer was not exercised")
@@ -78,6 +86,9 @@ def naming_case(action, env, config, position, scenario="ordinary"):
             self.workspace.env["KIM_NAME_AFFIX_POSITION"] = env
         if config is not None:
             self.workspace.configure("NAME_AFFIX_POSITION", config)
+            settings_path = self.workspace.control / "config" / "kimng" / "settings.conf"
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            settings_path.write_text(f"KIM_NAME_AFFIX_POSITION={config}\n", encoding="utf-8")
         source = self.workspace.jpeg("input/photo.part 雪.jpg")
         before = self.workspace.observe(source)
         destination = source.parent
@@ -118,6 +129,17 @@ def naming_case(action, env, config, position, scenario="ordinary"):
             # Model lossless comment removal with valid JPEG bytes.
             payload = source.read_bytes()
             source.write_bytes(payload[:2] + b"\xff\xfe\x00\x06K22!" + payload[2:])
+        elif action == "stripmeta":
+            import shutil, subprocess
+            exiftool = shutil.which("exiftool")
+            for target in sources:
+                subprocess.run(
+                    [exiftool, "-overwrite_original", "-EXIF:Artist=KIMng fixture", str(target)],
+                    check=True, capture_output=True, timeout=10,
+                )
+            before = self.workspace.observe(source)
+            if scenario == "batch":
+                protected[sources[1]] = self.workspace.observe(sources[1])
         result = self.run_action(action, sources, destination, payload=payload)
         if scenario == "overwrite" and action == "stripmeta":
             self.assertEqual(list(source.parent.iterdir()), [source])
@@ -126,7 +148,7 @@ def naming_case(action, env, config, position, scenario="ordinary"):
         else:
             self.assertEqual(set(result.outputs), names)
             self.assertEqual(self.workspace.observe(source), before)
-            if action != "webexport":
+            if action == "compress":
                 self.assertTrue(all(data == source.read_bytes() for data in result.outputs.values()))
             else:
                 self.assertTrue(all(data != source.read_bytes() for data in result.outputs.values()))
@@ -172,7 +194,15 @@ for position in ("prefix", "suffix"):
 def extension_case(action, extension, expected):
     def test(self):
         self.workspace.env["KIM_NAME_AFFIX_POSITION"] = "prefix"
-        source = self.workspace.ppm("input/photo.part 雪" + extension)
+        if action == "stripmeta":
+            source = self.workspace.png("input/photo.part 雪" + extension)
+            import shutil, subprocess
+            subprocess.run(
+                [shutil.which("exiftool"), "-overwrite_original", "-XMP:Title=KIMng fixture", str(source)],
+                check=True, capture_output=True, timeout=10,
+            )
+        else:
+            source = self.workspace.ppm("input/photo.part 雪" + extension)
         if action == "webexport":
             self.workspace.env["KIM_WEB_FORMAT"] = "webp"
         result = self.run_action(action, [source])
@@ -183,7 +213,7 @@ def extension_case(action, extension, expected):
 for action, extension, expected in (
     ("webexport", ".ppm", "web_photo.part 雪.webp"),
     ("resize", ".ppm", "resized_photo.part 雪.ppm"),
-    ("stripmeta", ".ppm", "stripped_photo.part 雪.ppm"),
+    ("stripmeta", ".png", "stripped_photo.part 雪.png"),
 ):
     setattr(AffixTests, "test_AFF10_output_extension_" + action,
             extension_case(action, extension, expected))
@@ -214,7 +244,15 @@ for position, cases in (
 
 def extensionless_case(action, position, expected):
     def test(self):
-        source = self.workspace.ppm("input/photo 雪")
+        if action == "stripmeta":
+            source = self.workspace.jpeg("input/photo 雪")
+            import shutil, subprocess
+            subprocess.run(
+                [shutil.which("exiftool"), "-overwrite_original", "-EXIF:Artist=KIMng fixture", str(source)],
+                check=True, capture_output=True, timeout=10,
+            )
+        else:
+            source = self.workspace.ppm("input/photo 雪")
         self.workspace.env["KIM_NAME_AFFIX_POSITION"] = position
         result = self.run_action(action, [source])
         self.assertEqual(set(result.outputs), {"input/" + expected})
@@ -226,8 +264,8 @@ for action, position, expected in (
     ("resize", "suffix", "photo 雪_resized"),
     ("stripmeta", "prefix", "stripped_photo 雪"),
     ("stripmeta", "suffix", "photo 雪_stripped"),
-    ("webexport", "prefix", "web_photo 雪.ppm"),
-    ("webexport", "suffix", "photo 雪_web.ppm"),
+    ("webexport", "prefix", "web_photo 雪.jpg"),
+    ("webexport", "suffix", "photo 雪_web.jpg"),
 ):
     setattr(AffixTests, "test_AFF10_extensionless_" + action + "_" + position,
             extensionless_case(action, position, expected))

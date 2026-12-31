@@ -338,6 +338,33 @@ class MetadataActionTests(unittest.TestCase):
         )
 
         self.assertEqual(0, result.returncode, result.stderr)
+        previews = [
+            event for event in result.events
+            if event.get('event') == 'interactive-date-preview'
+        ]
+        self.assertEqual(1, len(previews), 'Expected one visible date preview before Apply')
+        preview = previews[0]
+        self.assertEqual([{
+            'Image': self.source.name,
+            'Current': '2024:01:31 23:45:00',
+            'Proposed': '2024-02-01 00:15:00 (timezone unknown)',
+            'Status': 'Ready',
+        }], preview['summary'])
+
+        fields = ('DateTimeOriginal', 'CreateDate', 'ModifyDate')
+        exif_fields = {'EXIF:' + field for field in fields}
+        self.assertCountEqual(
+            [
+                (row['Current filename'], row['Field or category'],
+                 row['Current value'], row['Proposed change'])
+                for row in preview['details']
+                if row.get('Field or category') in exif_fields
+            ],
+            [
+                (self.source.name, field, '2024:01:31 23:45:00', '2024:02:01 00:15:00')
+                for field in exif_fields
+            ],
+        )
         self.assertEqual(before, self.w.observe(self.source))
 
         created = set(self.source.parent.iterdir()) - existing
@@ -345,7 +372,7 @@ class MetadataActionTests(unittest.TestCase):
         output = created.pop()
         self.assertTrue(output.is_file())
 
-        for field in ('DateTimeOriginal', 'CreateDate', 'ModifyDate'):
+        for field in fields:
             with self.subTest(field=field):
                 self.assertEqual(
                     '2024:02:01 00:15:00',
@@ -427,6 +454,35 @@ def write_exiftool(snapshot, output, assignments, **kwargs):
     )
     import sys
     print('INJECTED: incorrect staged timestamp', file=sys.stderr, flush=True)
+    return result
+""",
+            'producer_failure': """
+def write_exiftool(snapshot, output, assignments, **kwargs):
+    assert Path(snapshot).is_file()
+    assert Path(output) != Path(snapshot)
+    raise ValueError('INJECTED: metadata producer failure (status 23)')
+""",
+            'cancel_after_stage': """
+_original_execute = execute_staged_metadata
+
+def execute_staged_metadata(entry, prepare, **kwargs):
+    from kim_process import ProcessCancelled
+    def cancel_before_producer(snapshot, output):
+        assert Path(snapshot).is_file()
+        assert Path(output) != Path(snapshot)
+        import sys
+        print('INJECTED: cancel after stage allocation', file=sys.stderr, flush=True)
+        raise ProcessCancelled('INJECTED: cancel after stage allocation')
+    return _original_execute(entry, cancel_before_producer, **kwargs)
+""",
+            'corrupt_output': """
+_original_write = write_exiftool
+
+def write_exiftool(snapshot, output, assignments, **kwargs):
+    result = _original_write(snapshot, output, assignments, **kwargs)
+    Path(output).write_bytes(b'invalid metadata-only output')
+    import sys
+    print('INJECTED: corrupt metadata output', file=sys.stderr, flush=True)
     return result
 """,
         }
@@ -513,15 +569,16 @@ def write_exiftool(snapshot, output, assignments, **kwargs):
 
     def test_failed_metadata_producer_preserves_original_and_destination(self):
         self.set_tags('-GPSLatitude=42')
-        self.w.metadata_fault(metadata_fail_output=23)
+        self.install_execution_fault('producer_failure')
         destination = self.source.with_name('photo 雪_gps.jpg')
         destination.write_bytes(b'preexisting')
         before = {p: self.w.observe(p) for p in (self.source, destination)}
         result = self.w.dispatch('stripmeta', '--mode', 'gps', '--', str(self.source))
-        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn('INJECTED: metadata producer failure (status 23)', result.stderr)
         for path, state in before.items():
             self.assertEqual(self.w.observe(path), state)
-        self.assertFalse(list(self.w.root.rglob('.kimng-stage.*')))
+        self.assert_clean()
 
     def test_failure_after_prepared_stage_never_publishes(self):
         self.set_tags('-Artist=Old')
@@ -542,12 +599,18 @@ def write_exiftool(snapshot, output, assignments, **kwargs):
 
     def test_cancel_after_stage_allocation_cleans_owned_stage_before_producer(self):
         self.set_tags('-GPSLatitude=42')
-        self.w.metadata_fault(metadata_cancel_after_stage=True)
+        self.install_execution_fault('cancel_after_stage')
         before = self.w.observe(self.source)
+        existing = set(self.source.parent.iterdir())
         result = self.w.dispatch('stripmeta', '--mode', 'gps', '--', str(self.source))
         self.assertNotEqual(0, result.returncode)
+        self.assertIn('INJECTED: cancel after stage allocation', result.stderr)
         self.assertEqual(before, self.w.observe(self.source))
-        self.assertFalse(any(c['tool'] == 'exiftool' and '-o' in c['argv'] for c in result.calls))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
+        self.assertFalse(any(
+            c['tool'] == 'exiftool' and ('-o' in c['argv'] or '-overwrite_original_in_place' in c['argv'])
+            for c in result.calls
+        ))
         self.assertFalse(any(c['tool'] in ('mv', 'ln') for c in result.calls))
         self.assert_clean()
 
@@ -580,10 +643,13 @@ def write_exiftool(snapshot, output, assignments, **kwargs):
     def test_zero_exit_corrupt_metadata_output_is_rejected(self):
         self.set_tags('-GPSLatitude=42')
         before = self.w.observe(self.source)
-        self.w.metadata_fault(metadata_corrupt_output=True)
+        existing = set(self.source.parent.iterdir())
+        self.install_execution_fault('corrupt_output')
         result = self.w.dispatch('stripmeta', '--mode', 'gps', '--', str(self.source))
-        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn('INJECTED: corrupt metadata output', result.stderr)
         self.assertEqual(before, self.w.observe(self.source))
+        self.assertEqual(existing, set(self.source.parent.iterdir()))
         self.assert_clean()
 
     def test_timestamp_year_rollover(self):
