@@ -2270,6 +2270,494 @@ class TransformReviewPreview(QWidget):
             self.timer.start()
 
 
+def _preview_srgb_thumbnail(path, edge):
+    """Read a bounded display thumbnail converted to sRGB."""
+    from PySide6.QtGui import QColorSpace
+    from kim_photo_selection import read_thumbnail
+
+    image, _ = read_thumbnail(
+        path, QSize(edge, edge), allow_upscale=False
+    )
+    space = image.colorSpace()
+    display = QColorSpace(QColorSpace.NamedColorSpace.SRgb)
+    if space.isValid() and space != display:
+        image = image.convertedToColorSpace(display)
+        if image.isNull():
+            raise ValueError('Cannot display the embedded color profile')
+    return image
+
+
+def _format_preview_size(byte_count):
+    if byte_count < 1024:
+        return f'{byte_count} B'
+    if byte_count < 1024 * 1024:
+        return f'{byte_count / 1024:.1f} KB'
+    return f'{byte_count / (1024 * 1024):.2f} MB'
+
+
+def _normalize_preview_format(name):
+    value = str(name or '').strip().lower().lstrip('.')
+    return {
+        'jpg': 'jpeg',
+        'jpe': 'jpeg',
+        'jfif': 'jpeg',
+        'tif': 'tiff',
+        'hif': 'heif',
+    }.get(value, value)
+
+
+def _preview_recipe_signature(recipe_json, state_json):
+    """Build a cache signature excluding non-visual destination/name fields."""
+    import json
+
+    try:
+        recipe = json.loads(recipe_json)
+        for key in ('destination', 'name', 'id', 'description'):
+            recipe.pop(key, None)
+        state = json.loads(state_json)
+        for key in ('_source_stem', 'output_filename', 'destination'):
+            state.pop(key, None)
+        props = state.get('properties')
+        if isinstance(props, dict):
+            props = dict(props)
+            props.pop('_proposed_output', None)
+            state['properties'] = props
+        return (
+            json.dumps(recipe, sort_keys=True),
+            json.dumps(state, sort_keys=True),
+        )
+    except (TypeError, ValueError):
+        return (recipe_json, state_json)
+
+
+def _preview_edge_tier(comparison):
+    """Quantize preview resolution so minor resizes reuse cached encodes."""
+    size = comparison.size()
+    ratio = comparison.devicePixelRatioF()
+    requested = int(max(size.width(), size.height()) * ratio)
+    return 1024 if requested > 640 else 640
+
+
+class RecipeReviewPreview(QWidget):
+    """Asynchronous, bounded planned-image preview for recipe reviews.
+
+    Executes the approved recipe pipeline inside a private temporary
+    directory without mutating originals, modifying plans, or authorizing
+    publication. Keeps at most one active worker owned until termination
+    so rapid selection changes, destination changes, cancellation and
+    dialog closure never spawn overlapping workers or leak threads.
+    """
+
+    original_ready = Signal(int, object, object, object)
+
+    def __init__(self, parent, comparison):
+        super().__init__(parent)
+        from collections import OrderedDict
+        from PySide6.QtCore import QTimer
+
+        self.hide()
+        self.comparison = comparison
+        self.cache = OrderedDict()
+        self.maximum_cached = 4
+
+        self.generation = 0
+        self.requested = None
+        self.worker = None
+        self.closed = False
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self.start)
+
+        self.original_ready.connect(
+            self._on_original_ready,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        parent.finished.connect(self.close_preview)
+
+    @Slot(int, object, object, object)
+    def _on_original_ready(self, generation, original_img, orig_dims, planned_dims):
+        if self.closed or generation != self.generation:
+            return
+        self.comparison.show_images(
+            original_img,
+            None,
+            orig_dims,
+            planned_dims,
+            message='Generating planned preview…',
+        )
+
+    def clear(self, message='Select an image'):
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+
+        # Keep ownership of the active worker until it finishes so
+        # overlapping workers cannot start and close_preview() can drain it.
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
+        self.comparison.clear(message)
+
+    def close_preview(self, *_):
+        self.closed = True
+        self.generation += 1
+        self.requested = None
+        self.timer.stop()
+        self.cache.clear()
+
+        if self.worker is not None:
+            self.worker.discard(wait=True)
+            self.worker = None
+
+    def _show_cached(self, entry, orig_dims, planned_dims, fmt, *, original_only_reason=''):
+        original, planned, encoded_bytes = entry
+        if original_only_reason:
+            self.comparison.show_images(
+                original,
+                None,
+                orig_dims,
+                None,
+                message=original_only_reason,
+            )
+            return
+        self.comparison.show_images(
+            original,
+            planned,
+            orig_dims,
+            planned_dims,
+        )
+        label = 'Planned'
+        if planned_dims:
+            label += f': {planned_dims[0]} × {planned_dims[1]}'
+        meta = [part for part in (fmt, _format_preview_size(encoded_bytes)) if part]
+        if meta:
+            label += f' ({", ".join(meta)})'
+        self.comparison.labels[1].setText(label)
+
+    def request(
+        self, row, *, original_only_reason='',
+        orig_dims=None, planned_dims=None, fmt='',
+        source_path='', expected_identity=None,
+    ):
+        self.generation += 1
+        self.timer.stop()
+
+        if self.worker is not None:
+            self.worker.requestInterruption()
+
+        approved = getattr(row, 'approved', None) if row is not None else None
+        original_only = bool(original_only_reason or approved is None)
+        edge = _preview_edge_tier(self.comparison)
+
+        if original_only:
+            resolved_source = str(
+                source_path
+                or (getattr(row, 'source', '') if row is not None else '')
+            )
+            if not resolved_source:
+                self.requested = None
+                self.comparison.show_images(
+                    None,
+                    None,
+                    orig_dims,
+                    None,
+                    message=original_only_reason or 'Preview unavailable',
+                )
+                return
+            expected = tuple(expected_identity) if expected_identity else None
+            key = ('original-only', resolved_source, edge)
+            if key in self.cache:
+                cached_original, cached_identity = self.cache[key]
+                try:
+                    import os
+                    from kim_process import source_token
+
+                    live_identity = source_token(os.lstat(resolved_source))
+                    if (
+                        cached_identity is None
+                        or live_identity != cached_identity
+                        or (expected is not None and live_identity != expected)
+                    ):
+                        self.cache.pop(key, None)
+                        raise ValueError('Image changed since review')
+                except (OSError, ValueError) as exc:
+                    self.cache.pop(key, None)
+                    self.requested = None
+                    self.comparison.show_images(
+                        None,
+                        None,
+                        orig_dims,
+                        None,
+                        message=str(exc),
+                    )
+                    return
+                self.cache.move_to_end(key)
+                self.requested = None
+                self._show_cached(
+                    (cached_original, None, 0), orig_dims, None, fmt,
+                    original_only_reason=original_only_reason or 'Preview unavailable',
+                )
+                return
+            self.requested = (
+                None, resolved_source, expected, orig_dims, None, fmt,
+                key, edge, original_only_reason or 'Preview unavailable',
+            )
+            self.comparison.show_images(
+                None,
+                None,
+                orig_dims,
+                None,
+                message=original_only_reason or 'Preview unavailable',
+            )
+            self.timer.start()
+            return
+
+        expected = tuple(approved.identity)
+        signature = _preview_recipe_signature(
+            approved.recipe_json, approved.state_json
+        )
+        key = (approved.source, expected, signature, edge)
+
+        if key in self.cache:
+            try:
+                import os
+                from kim_process import source_token
+
+                info = os.lstat(approved.source)
+                if source_token(info) != expected:
+                    self.cache.pop(key, None)
+                    raise ValueError('Image changed since review')
+            except (OSError, ValueError) as exc:
+                self.requested = None
+                self.comparison.show_images(
+                    None,
+                    None,
+                    orig_dims,
+                    planned_dims,
+                    message=str(exc),
+                )
+                return
+
+            self.cache.move_to_end(key)
+            self.requested = None
+            original_img, planned_img, encoded_bytes, verified_dims, verified_fmt = (
+                self.cache[key]
+            )
+            self._show_cached(
+                (original_img, planned_img, encoded_bytes),
+                orig_dims, verified_dims, verified_fmt,
+            )
+            return
+
+        self.requested = (
+            approved, approved.source, expected, orig_dims, planned_dims,
+            fmt, key, edge, '',
+        )
+        self.comparison.show_images(
+            None,
+            None,
+            orig_dims,
+            planned_dims,
+            message='Generating planned preview…',
+        )
+        self.timer.start()
+
+    def start(self):
+        if self.closed or self.requested is None or self.worker is not None:
+            return
+
+        (
+            approved, resolved_source, expected, orig_dims, planned_dims,
+            fmt, key, edge, original_only_reason,
+        ) = self.requested
+        generation = self.generation
+
+        def render():
+            import json
+            import os
+            import stat
+            import tempfile
+            from PySide6.QtGui import QImageReader
+            from kim_process import checkpoint, open_inspection_fd, source_token
+            from kim_psd_source import source_session
+            from kim_recipe_core import enabled_steps, handler
+            from kim_recipe_image import checked_input_headers
+
+            source_path = Path(resolved_source)
+            before_path = os.stat(source_path, follow_symlinks=False)
+            if not stat.S_ISREG(before_path.st_mode):
+                raise ValueError('Preview unavailable')
+            actual_expected = (
+                expected if expected is not None else source_token(before_path)
+            )
+            if source_token(before_path) != actual_expected:
+                raise ValueError('Image changed since review')
+
+            with (
+                tempfile.TemporaryDirectory(
+                    prefix='kimng-webexport-preview-'
+                ) as tmp,
+                source_session(),
+                checked_input_headers({}),
+            ):
+                scratch = Path(tmp)
+                original_copy = scratch / 'input'
+                srcfd = open_inspection_fd(source_path)
+                with os.fdopen(srcfd, 'rb') as inp, original_copy.open('xb') as out:
+                    before = os.fstat(inp.fileno())
+                    if (
+                        not stat.S_ISREG(before.st_mode)
+                        or source_token(before) != actual_expected
+                    ):
+                        raise ValueError('Image changed before preview')
+                    while block := inp.read(1024 * 1024):
+                        checkpoint()
+                        out.write(block)
+                    if source_token(os.fstat(inp.fileno())) != actual_expected:
+                        raise ValueError('Image changed during preview')
+                os.utime(original_copy, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+                original_img = _preview_srgb_thumbnail(original_copy, edge)
+                checkpoint()
+
+                if approved is None:
+                    after_path = os.stat(source_path, follow_symlinks=False)
+                    if (
+                        not stat.S_ISREG(after_path.st_mode)
+                        or source_token(after_path) != actual_expected
+                    ):
+                        raise ValueError('Image changed during preview')
+                    if original_img.isNull():
+                        raise ValueError('Preview unavailable')
+                    return original_img, None, 0, None, '', actual_expected
+
+                # Publish Original thumbnail immediately while recipe encoding runs.
+                if not original_img.isNull():
+                    self.original_ready.emit(
+                        generation, original_img, orig_dims, planned_dims
+                    )
+
+                recipe = json.loads(approved.recipe_json)
+                state = json.loads(approved.state_json)
+                if state.get('_source_stem') is None:
+                    state['_source_stem'] = source_path.stem
+                output_path = scratch / ('output.' + state['extension'])
+                handler(recipe['media']).execute(
+                    original_copy,
+                    output_path,
+                    enabled_steps(recipe['steps']),
+                    state,
+                )
+                checkpoint()
+                if (
+                    not output_path.is_file()
+                    or output_path.is_symlink()
+                    or output_path.stat().st_size == 0
+                ):
+                    raise ValueError('Preview encoder returned no image')
+
+                # Independently verify encoded format and dimensions via header
+                # inspection before reading the display thumbnail.
+                reader = QImageReader(str(output_path))
+                reader.setAutoTransform(True)
+                actual_fmt_raw = bytes(reader.format()).decode('ascii', errors='replace')
+                actual_size = reader.size()
+                if not actual_size.isValid():
+                    raise ValueError('Preview output dimensions are invalid')
+                actual_dims = (actual_size.width(), actual_size.height())
+                actual_fmt_norm = _normalize_preview_format(actual_fmt_raw)
+                expected_fmt_norm = _normalize_preview_format(state.get('extension') or fmt)
+                if expected_fmt_norm and actual_fmt_norm != expected_fmt_norm:
+                    raise ValueError(
+                        f'Preview format mismatch: expected {expected_fmt_norm.upper()}, '
+                        f'got {(actual_fmt_norm or "unknown").upper()}'
+                    )
+                if planned_dims and actual_dims != tuple(planned_dims):
+                    raise ValueError(
+                        f'Preview dimension mismatch: expected {planned_dims[0]} × {planned_dims[1]}, '
+                        f'got {actual_dims[0]} × {actual_dims[1]}'
+                    )
+
+                encoded_bytes = output_path.stat().st_size
+                planned_img = _preview_srgb_thumbnail(output_path, edge)
+                checkpoint()
+
+            after_path = os.stat(source_path, follow_symlinks=False)
+            if (
+                not stat.S_ISREG(after_path.st_mode)
+                or source_token(after_path) != actual_expected
+            ):
+                raise ValueError('Image changed during preview')
+
+            if original_img.isNull() or planned_img.isNull():
+                raise ValueError('Preview unavailable')
+
+            return (
+                original_img, planned_img, encoded_bytes,
+                actual_dims, actual_fmt_norm.upper(), actual_expected,
+            )
+
+        def completed(task, value, error, cancelled):
+            if self.worker is task:
+                self.worker = None
+
+            if self.closed:
+                return
+
+            if generation != self.generation or cancelled:
+                if self.requested is not None and not self.closed:
+                    self.timer.start()
+                return
+
+            if error or value is None:
+                self.comparison.show_images(
+                    None,
+                    None,
+                    orig_dims,
+                    None if approved is None else planned_dims,
+                    message=original_only_reason or error or 'Preview unavailable',
+                )
+                return
+
+            (
+                original_img, planned_img, encoded_bytes,
+                verified_dims, verified_fmt, verified_identity,
+            ) = value
+            if approved is None:
+                self.cache[key] = (original_img, verified_identity)
+                self.cache.move_to_end(key)
+                while len(self.cache) > self.maximum_cached:
+                    self.cache.popitem(last=False)
+                self._show_cached(
+                    (original_img, None, 0), orig_dims, None, fmt,
+                    original_only_reason=original_only_reason,
+                )
+                return
+
+            self.cache[key] = (
+                original_img, planned_img, encoded_bytes,
+                verified_dims, verified_fmt,
+            )
+            self.cache.move_to_end(key)
+            while len(self.cache) > self.maximum_cached:
+                self.cache.popitem(last=False)
+
+            self._show_cached(
+                (original_img, planned_img, encoded_bytes),
+                orig_dims, verified_dims, verified_fmt,
+            )
+
+        thread = ReviewPreviewTask(
+            render,
+            completed,
+            QApplication.instance(),
+        )
+        self.worker = thread
+        thread.start()
+
+
 def visible_inventory_rows(
     table, *, buffer=0, fallback_rows=0,
     require_visible=False, count=None,

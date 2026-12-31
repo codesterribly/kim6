@@ -572,6 +572,27 @@ def cli(arguments):
                 config["filenames"] = filenames
                 return None
 
+            def revalidate_destination():
+                try:
+                    revised = build_plan(
+                        inspected, config, destination
+                    )
+                except (OSError, ValueError):
+                    return False
+                return [
+                    (
+                        item["source"], item["target"],
+                        item["status"], item["detail"],
+                    )
+                    for item in revised
+                ] == [
+                    (
+                        item["source"], item["target"],
+                        item["status"], item["detail"],
+                    )
+                    for item in entries
+                ]
+
             answer = frame_review(
                 review_records(entries),
                 destination,
@@ -582,6 +603,7 @@ def cli(arguments):
                     if args.mode == "contact" and len(paths) > 1
                     else None
                 ),
+                revalidate=revalidate_destination,
             )
 
             if answer is None:

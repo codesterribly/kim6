@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 
 def frame_review(records, destination, contact_config=None, *,
-                 allow_back=False, rename_filename=None):
+                 allow_back=False, rename_filename=None, revalidate=None):
     """Mandatory review for frame, thumbnail and contact-sheet extraction."""
     import os
 
@@ -351,6 +351,21 @@ def frame_review(records, destination, contact_config=None, *,
 
     def restore_destination():
         nonlocal destination_valid
+        # Check live collisions for Ready outputs even when returning
+        # to the unchanged directory.
+        for record in records:
+            target = record[4]
+            if record[5] == "Ready" and target and os.path.lexists(target):
+                destination_valid = False
+                destination_controls.feedback.setText(
+                    "Output path already exists. Re-review required."
+                )
+                update_apply()
+                return False
+        if revalidate is not None:
+            if not revalidate():
+                request_change("destination", destination)
+                return None
         destination_valid = True
         update_apply()
         return True
@@ -411,10 +426,15 @@ def frame_options(
     previous=None, inspected=None,
 ):
     """Shared video inventory with individual extraction timestamps."""
+    import math
+
+    from PySide6.QtCore import QSignalBlocker
     from PySide6.QtWidgets import (
+        QDoubleSpinBox,
         QHBoxLayout,
         QPushButton,
     )
+    from kim_video_contactsheet import contact_time_label
 
     from kim_video_process import contact_probe
 
@@ -464,26 +484,206 @@ def frame_options(
 
     layout = QVBoxLayout(dialog)
 
+    def _initial_timestamp(source):
+        inherited = (previous or {}).get("times", {}).get(source)
+        if inherited is not None:
+            return inherited
+        candidate = initial_at or "00:00:01"
+        duration = (records.get(source, {}).get("info") or {}).get("duration")
+        if duration is not None:
+            try:
+                if timestamp_seconds(candidate) >= float(duration):
+                    # Incompatible inherited default: choose a valid initial
+                    # frame without clamping explicitly entered values.
+                    return "00:00:00" if float(duration) <= 1.0 else "00:00:01"
+            except ValueError:
+                pass
+        return candidate
+
     times = {
-        source: (previous or {}).get("times", {}).get(
-            source, initial_at or "00:00:01"
-        )
+        source: _initial_timestamp(source)
         for source in sources
     }
 
     selected = None
     approved = None
 
-    timestamp_editor = QLineEdit()
+    from PySide6.QtGui import QValidator
+
+    class TimestampSpinBox(QDoubleSpinBox):
+        def textFromValue(self, value):
+            timestamp = contact_time_label(value)
+            if timestamp.endswith(".000"):
+                return timestamp[:-4]
+            return timestamp
+
+        def valueFromText(self, text):
+            try:
+                return timestamp_seconds(text.strip())
+            except ValueError:
+                return self.value()
+
+        def validate(self, text, pos):
+            import re
+
+            candidate = text.strip()
+
+            try:
+                value = timestamp_seconds(candidate)
+            except ValueError:
+                if re.fullmatch(
+                    r"[0-9]*(?::[0-9]{0,2}){0,2}"
+                    r"(?:\.[0-9]{0,3})?",
+                    candidate,
+                ):
+                    return QValidator.Intermediate, text, pos
+
+                return QValidator.Invalid, text, pos
+
+            if self.minimum() <= value <= self.maximum():
+                return QValidator.Acceptable, text, pos
+
+            return QValidator.Intermediate, text, pos
+
+        def fixup(self, text):
+            try:
+                value = timestamp_seconds(text.strip())
+            except ValueError:
+                value = self.value()
+
+            value = min(
+                self.maximum(),
+                max(self.minimum(), value),
+            )
+            return self.textFromValue(value)
+
+    timestamp_editor = TimestampSpinBox()
+    timestamp_editor.setObjectName("frameTimestampEditor")
     timestamp_editor.setAccessibleName(
         "Selected video's extraction timestamp"
     )
-    timestamp_editor.setPlaceholderText(
-        "HH:MM:SS[.sss]"
-    )
+    timestamp_editor.setDecimals(3)
+    timestamp_editor.setRange(0.0, 0.0)
+    timestamp_editor.setSingleStep(0.1)
+    timestamp_editor.setKeyboardTracking(False)
+
+    apply_all = None
+
+    def maximum_timestamp(source):
+        info = records.get(source, {}).get("info") or {}
+        try:
+            duration = float(info["duration"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+        if not math.isfinite(duration) or duration <= 0:
+            return None
+
+        # The planner requires timestamp < duration.
+        # Round down to the greatest permitted millisecond.
+        milliseconds = math.ceil(duration * 1000) - 1
+        return max(0, milliseconds) / 1000
+
+    def sync_timestamp_editor(source):
+        maximum = maximum_timestamp(source)
+        blocker = QSignalBlocker(timestamp_editor)
+
+        try:
+            timestamp_editor.setEnabled(
+                mode == "single"
+                and maximum is not None
+                and not records.get(source, {}).get("error")
+            )
+            timestamp_editor.setRange(0.0, maximum or 0.0)
+
+            try:
+                value = timestamp_seconds(times[source])
+            except (KeyError, ValueError):
+                value = 0.0
+
+            timestamp_editor.setValue(value)
+
+            if maximum is not None:
+                times[source] = contact_time_label(
+                    timestamp_editor.value()
+                )
+        finally:
+            del blocker
 
     feedback = QLabel()
     feedback.setWordWrap(True)
+
+    def _format_duration(seconds):
+        total = max(0.0, float(seconds))
+        hours = int(total // 3600)
+        minutes = int((total % 3600) // 60)
+        secs = total - hours * 3600 - minutes * 60
+        return f"{hours:02d}:{minutes:02d}:{secs:06.3f}"
+
+    def _video_timestamp_error(source, raw_ts):
+        record = records.get(source, {})
+        error = record.get("error")
+        if error:
+            return error
+        try:
+            value = timestamp_seconds(raw_ts)
+            duration = float(record["info"]["duration"])
+            if value >= duration:
+                formatted = _format_duration(duration)
+                return (
+                    f"Timestamp {raw_ts} exceeds video duration ({formatted}). "
+                    f"Valid range: 00:00:00 to less than {formatted}."
+                )
+        except (ValueError, KeyError, TypeError) as exc:
+            return str(exc)
+        return None
+
+    selected_validation = QLabel()
+    selected_validation.setWordWrap(True)
+
+    def update_selected_validation():
+        if mode != "single" or selected is None:
+            selected_validation.clear()
+            return
+        err = _video_timestamp_error(selected, times.get(selected, ""))
+        if err:
+            selected_validation.setText(err)
+        else:
+            duration = records.get(selected, {}).get("info", {}).get("duration")
+            if duration is not None:
+                selected_validation.setText(
+                    f"Valid range: 00:00:00 to less than {_format_duration(duration)}."
+                )
+            else:
+                selected_validation.clear()
+
+    def update_apply_all():
+        if apply_all is None:
+            return
+
+        valid = (
+            selected is not None
+            and len(sources) > 1
+            and timestamp_editor.isEnabled()
+        )
+
+        if valid:
+            value = times[selected]
+            valid = all(
+                _video_timestamp_error(source, value) is None
+                for source in sources
+            )
+
+        apply_all.setEnabled(valid)
+
+        if valid:
+            apply_all.setToolTip(
+                "Use this timestamp for every selected video"
+            )
+        else:
+            apply_all.setToolTip(
+                "The timestamp must be valid for every selected video."
+            )
 
     def update_readiness():
         if mode != "single":
@@ -491,20 +691,8 @@ def frame_options(
 
         entries = []
 
-        for source, record in records.items():
-            error = record.get("error")
-
-            if not error:
-                try:
-                    value = timestamp_seconds(times[source])
-
-                    if value >= record["info"]["duration"]:
-                        raise ValueError(
-                            "Timestamp is outside this video."
-                        )
-                except (ValueError, KeyError) as exc:
-                    error = str(exc)
-
+        for source in records:
+            error = _video_timestamp_error(source, times[source])
             entries.append({
                 "source": source,
                 "status": "error" if error else "change",
@@ -522,6 +710,8 @@ def frame_options(
             f"{ready:,} ready | "
             f"{len(entries)-ready:,} blocked"
         )
+        update_selected_validation()
+        update_apply_all()
 
         review.setEnabled(ready > 0)
 
@@ -530,24 +720,32 @@ def frame_options(
         selected = source
 
         if source is None:
-            timestamp_editor.clear()
+            blocker = QSignalBlocker(timestamp_editor)
+            timestamp_editor.setValue(0.0)
             timestamp_editor.setEnabled(False)
+            del blocker
+            update_selected_validation()
+            update_apply_all()
             return
 
-        timestamp_editor.setEnabled(mode == "single")
+        if source not in times:
+            times[source] = _initial_timestamp(source)
 
-        timestamp_editor.setText(
-            times.get(source, initial_at)
-        )
+        sync_timestamp_editor(source)
+        update_selected_validation()
+        update_apply_all()
 
     def select_frame(source, timestamp):
-        if mode != "single" or source is None:
+        if mode != "single" or source not in records:
+            return
+
+        if _video_timestamp_error(source, timestamp):
             return
 
         times[source] = timestamp
 
         if source == selected:
-            timestamp_editor.setText(timestamp)
+            sync_timestamp_editor(source)
 
         update_readiness()
 
@@ -572,22 +770,31 @@ def frame_options(
         apply_all.setToolTip(
             "Use this timestamp for every selected video"
         )
+        apply_all.setVisible(len(sources) > 1)
 
         row.addWidget(apply_all)
         layout.addLayout(row)
+        selected_validation.setObjectName("frameTimestampValidation")
+        layout.addWidget(selected_validation)
 
         def edit_timestamp(value):
             if selected is not None:
-                times[selected] = value.strip()
+                times[selected] = contact_time_label(value)
                 update_readiness()
 
         def apply_timestamp_to_all():
-            value = timestamp_editor.text().strip()
+            if selected is None:
+                return
 
-            try:
-                timestamp_seconds(value)
-            except ValueError as exc:
-                feedback.setText(str(exc))
+            timestamp_editor.interpretText()
+            value = contact_time_label(timestamp_editor.value())
+
+            # Validate the complete selection before changing any item.
+            if any(
+                _video_timestamp_error(source, value) is not None
+                for source in sources
+            ):
+                update_apply_all()
                 return
 
             for source in times:
@@ -595,12 +802,12 @@ def frame_options(
 
             update_readiness()
 
-        timestamp_editor.textEdited.connect(edit_timestamp)
+        timestamp_editor.valueChanged.connect(edit_timestamp)
         apply_all.clicked.connect(apply_timestamp_to_all)
 
         hint = QLabel(
             "Select a preview frame to set this video's timestamp, "
-            "or enter a timestamp manually."
+            "or enter a timestamp manually (HH:MM:SS)."
         )
 
     else:
@@ -645,6 +852,12 @@ def frame_options(
 
     def accept_options():
         nonlocal approved
+
+        if mode == "single":
+            timestamp_editor.interpretText()
+            update_readiness()
+            if not review.isEnabled():
+                return
 
         approved = {
             "format": output_format.currentData(),

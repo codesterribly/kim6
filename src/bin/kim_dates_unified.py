@@ -1690,17 +1690,33 @@ class SetDatesDialog(QDialog):
 
             def _apply_review_destination(directory):
                 if directory == self.destination_lifecycle.directory:
-                    return
+                    try:
+                        approved = reviewed_date_selection()
+                        verify_plan(approved)
+                    except Exception as exc:
+                        confirm.setEnabled(False)
+                        error_label.setText(str(exc))
+                        return False
+                    error_label.clear()
+                    confirm.setEnabled(True)
+                    confirm.setToolTip('')
+                    return True
+                # set_current() blocks signals, so notify the parent
+                # lifecycle directly to invalidate the old plan and
+                # schedule re-planning for the new destination.
                 self.destination_controls.set_current(directory)
-                self.destination_lifecycle.submit()
+                self.destination_lifecycle.submitted(directory)
                 review.reject()
+                return None
 
             review._destination_lifecycle = DestinationReviewLifecycle(
                 review_destination,
                 review,
                 invalidate=lambda: confirm.setEnabled(False),
                 replan=_apply_review_destination,
-                unchanged=update_confirmation,
+                unchanged=lambda: _apply_review_destination(
+                    self.destination_lifecycle.directory
+                ),
             )
             layout.addWidget(review_destination)
 

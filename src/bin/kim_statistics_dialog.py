@@ -1143,6 +1143,8 @@ class StatisticsWindow(QMainWindow):
             )
             form.setHorizontalSpacing(16)
             form.setVerticalSpacing(7)
+            form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
 
             for row_index in indices:
                 label, value = rows[row_index][:2]
@@ -1152,10 +1154,12 @@ class StatisticsWindow(QMainWindow):
                 name = QLabel(str(label))
                 name.setTextFormat(Qt.PlainText)
                 name.setWordWrap(True)
+                name.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 information_caption(name)
 
                 entry = QLabel()
                 entry.setWordWrap(True)
+                entry.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 information_value(entry, increase=1)
 
                 entry.setTextFormat(Qt.PlainText)
@@ -1167,12 +1171,12 @@ class StatisticsWindow(QMainWindow):
 
                 row = QHBoxLayout()
                 row.setContentsMargins(0, 0, 0, 0)
-                row.setSpacing(4)
+                row.setSpacing(6)
                 entry.setMinimumWidth(0)
                 entry.setSizePolicy(
-                    QSizePolicy.Maximum, QSizePolicy.Preferred
+                    QSizePolicy.Expanding, QSizePolicy.Minimum
                 )
-                row.addWidget(entry)
+                row.addWidget(entry, 1, Qt.AlignVCenter)
 
                 if self.group_members[row_index]:
                     from kim_ui import group_filter_button
@@ -1182,10 +1186,9 @@ class StatisticsWindow(QMainWindow):
                         lambda index=row_index:
                             self.distribution.selectRow(index),
                     )
-                    row.addWidget(button)
+                    row.addWidget(button, 0, Qt.AlignVCenter)
 
-                    row.addStretch(1)
-                    form.addRow(name, row)
+                form.addRow(name, row)
 
             self.overview_layout.addWidget(
                 group, index // 2, index % 2

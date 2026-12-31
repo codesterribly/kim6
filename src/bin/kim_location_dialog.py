@@ -114,6 +114,7 @@ class LocationDialog(QDialog):
         self.worker = None; self.thumbnail_worker = None; self.thumbnail_queue = []
         self.pending = False; self.closing = False; self.accept_after_thumbnails = False; self.completed_report = False
         self.plan = None; self.cache = {}; self.track_cache = {}; self.inputs = {}; self.display_entries = []
+        self._display_entry_indices = {}
         self.initial_reference_checked = bool(initial); self.reference = ''; self.map_position = None; self.altitude_metres = ''
         self.image_drafts = {}
         self.draft_selection_path = ''
@@ -1352,20 +1353,35 @@ class LocationDialog(QDialog):
         self.worker.entry_ready.connect(self.on_location_entry_ready)
         self.worker.finished.connect(self.on_location_plan_ready); self.worker.start()
 
+    def _rebuild_display_entry_index(self):
+        self._display_entry_indices = {
+            entry['source']: idx
+            for idx, entry in enumerate(self.display_entries)
+            if isinstance(entry, dict) and entry.get('source')
+        }
+
+    def _lookup_display_entry(self, source):
+        if not source:
+            return None
+        idx = self._display_entry_indices.get(source)
+        if idx is not None and 0 <= idx < len(self.display_entries):
+            entry = self.display_entries[idx]
+            if entry.get('source') == source:
+                return entry
+        return None
+
     def on_location_entry_ready(self, entry):
-        """Apply one completed read-only GPS report entry progressively."""
+        """Apply one completed read-only GPS report entry in O(1) time."""
         if self.closing or self.kind != 'report' or not isinstance(entry, dict):
             return
         source = entry.get('source')
         if not source:
             return
-        updated = False
-        for idx, existing in enumerate(self.display_entries):
-            if existing.get('source') == source:
-                self.display_entries[idx] = entry
-                updated = True
-                break
-        if not updated:
+        idx = self._display_entry_indices.get(source)
+        if idx is not None and 0 <= idx < len(self.display_entries):
+            self.display_entries[idx] = entry
+        else:
+            self._display_entry_indices[source] = len(self.display_entries)
             self.display_entries.append(entry)
         # Never overwrite the active inspector/map with a non-selected image.
         if source == self.image_list.current_path():
@@ -1428,6 +1444,7 @@ class LocationDialog(QDialog):
 
     def show_failure_rows(self, message):
         self.display_entries = [dict(source=path, status='error', error=message) for path in self.files]
+        self._rebuild_display_entry_index()
         self.render_image_list()
         self.context.setText(message); self.context.show()
         if self.apply_button: self.apply_button.setEnabled(False)
@@ -1444,6 +1461,7 @@ class LocationDialog(QDialog):
                 data = source_info(entry['source'], self.cache)
                 display['gps_change_labels'] = gps_metadata_changes(entry, data['raw'] if data and not data.get('error') else None)
             self.display_entries.append(display)
+        self._rebuild_display_entry_index()
         errors = sum(e['status'] == 'error' for e in entries); changes = sum(e['status'] == 'change' for e in entries)
         if self.kind == 'report':
             from collections import Counter
@@ -1528,7 +1546,7 @@ class LocationDialog(QDialog):
     def refresh_inspector(self, *_):
         if not hasattr(self, 'details_subject'): return
         selected = self.image_list.current_path()
-        destination = next((e for e in self.display_entries if e['source'] == selected), None)
+        destination = self._lookup_display_entry(selected)
         if self.kind == 'report':
             self.refresh_report_edit_action()
         refreshing = not self.plan and bool(self.worker or self.timer.isActive())
@@ -1539,7 +1557,7 @@ class LocationDialog(QDialog):
         self.inspector.set_summary(rows, destination)
         reference_details = self.uses_reference() and self.details_subject.currentData() == 'reference'
         detail_source = self.reference if reference_details else selected
-        entry = next((e for e in self.display_entries if e['source'] == detail_source), None)
+        entry = self._lookup_display_entry(detail_source)
         if reference_details and not entry and self.reference:
             data = source_info(self.reference, self.cache) if not self.worker else None
             entry = dict(source=self.reference, location_before=self.reference_info(), error=data.get('error', '') if data else 'Inspection unavailable')
@@ -1585,11 +1603,7 @@ class LocationDialog(QDialog):
         if not path or path not in self.files:
             return None, None, 'Select an image first.'
 
-        entry = next(
-            (item for item in self.display_entries
-             if item['source'] == path),
-            None
-        )
+        entry = self._lookup_display_entry(path)
 
         if entry is None:
             return path, None, 'Waiting for GPS inspection.'
@@ -1909,6 +1923,7 @@ class LocationDialog(QDialog):
             dict(source=path, status='pending')
             for path in self.files
         ]
+        self._rebuild_display_entry_index()
 
         self.schedule_plan()
         self.summary.setText('Refreshing GPS locations…')
@@ -2759,7 +2774,7 @@ class LocationDialog(QDialog):
         self.photo_preview.set_path(path)
         self.selected_image.setText((Path(path).name + ('\nGPS source, unchanged' if reference else '')) if path else 'Choose a GPS source image' if reference else 'Select an image')
         self.selected_image.setToolTip(path)
-        entry = next((e for e in self.display_entries if e['source'] == path), None)
+        entry = self._lookup_display_entry(path)
         data = source_info(path, self.cache) if path and not self.worker else None
         try: info = summarize(data['raw']) if data and not data.get('error') else None
         except ValueError: info = None

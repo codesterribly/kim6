@@ -100,5 +100,142 @@ class FrameReviewLifecycleTests(unittest.TestCase):
         self.assertIsNone(cancel_outcome)
 
 
+    def test_frame_timestamp_is_bounded_by_video_duration(self):
+        from PySide6.QtWidgets import QDoubleSpinBox
+        from kim_video_dialog import frame_options
+
+        short = str(self.root / "dji_short.mp4")
+        Path(short).write_bytes(b"")
+        inspected = [{
+            "source": short,
+            "info": {
+                "duration": 7.975,
+                "width": 320,
+                "height": 180,
+            },
+        }]
+        observed = {}
+
+        def drive():
+            dialog = next(
+                w for w in self.app.topLevelWidgets()
+                if w.isVisible()
+            )
+            try:
+                editor = dialog.findChild(
+                    QDoubleSpinBox, "frameTimestampEditor"
+                )
+                observed["initial"] = editor.value()
+                observed["maximum"] = editor.maximum()
+                observed["apply_all_visible"] = self._button(
+                    dialog, "Apply to all"
+                ).isVisible()
+
+                editor.setValue(45.0)
+                observed["bounded"] = editor.value()
+                observed["review"] = self._button(
+                    dialog, "Review"
+                ).isEnabled()
+            finally:
+                dialog.reject()
+
+        QTimer.singleShot(0, drive)
+        result = frame_options(
+            "single", "00:00:45", "png",
+            [short], inspected=inspected
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(observed["initial"], 1.0)
+        self.assertAlmostEqual(observed["maximum"], 7.974)
+        self.assertAlmostEqual(observed["bounded"], 7.974)
+        self.assertFalse(observed["apply_all_visible"])
+        self.assertTrue(observed["review"])
+
+    def test_apply_all_requires_timestamp_valid_for_every_video(self):
+        from PySide6.QtWidgets import QDoubleSpinBox, QTableWidget
+        from kim_video_dialog import frame_options
+
+        short = str(self.root / "short.mp4")
+        longer = str(self.root / "longer.mp4")
+
+        for source in (short, longer):
+            Path(source).write_bytes(b"")
+
+        inspected = [
+            {
+                "source": short,
+                "info": {
+                    "duration": 8.2,
+                    "width": 320,
+                    "height": 180,
+                },
+            },
+            {
+                "source": longer,
+                "info": {
+                    "duration": 60.0,
+                    "width": 320,
+                    "height": 180,
+                },
+            },
+        ]
+        observed = {}
+
+        def drive():
+            dialog = next(
+                w for w in self.app.topLevelWidgets()
+                if w.isVisible()
+            )
+            try:
+                editor = dialog.findChild(
+                    QDoubleSpinBox, "frameTimestampEditor"
+                )
+                table = dialog.findChild(QTableWidget)
+                button = self._button(dialog, "Apply to all")
+
+                table.setCurrentCell(1, 0)
+                observed["long_max"] = editor.maximum()
+
+                editor.setValue(45.0)
+                observed["invalid_batch"] = button.isEnabled()
+
+                table.setCurrentCell(0, 0)
+                observed["short_max"] = editor.maximum()
+                observed["short_value"] = editor.value()
+
+                table.setCurrentCell(1, 0)
+                observed["retained_long"] = editor.value()
+
+                editor.setValue(5.0)
+                observed["valid_batch"] = button.isEnabled()
+                button.click()
+
+                table.setCurrentCell(0, 0)
+                observed["applied_short"] = editor.value()
+
+                table.setCurrentCell(1, 0)
+                observed["applied_long"] = editor.value()
+            finally:
+                dialog.reject()
+
+        QTimer.singleShot(0, drive)
+        result = frame_options(
+            "single", "00:00:01", "png",
+            [short, longer], inspected=inspected
+        )
+
+        self.assertIsNone(result)
+        self.assertAlmostEqual(observed["long_max"], 59.999)
+        self.assertAlmostEqual(observed["short_max"], 8.199)
+        self.assertFalse(observed["invalid_batch"])
+        self.assertEqual(observed["short_value"], 1.0)
+        self.assertEqual(observed["retained_long"], 45.0)
+        self.assertTrue(observed["valid_batch"])
+        self.assertEqual(observed["applied_short"], 5.0)
+        self.assertEqual(observed["applied_long"], 5.0)
+
+
+
 if __name__ == "__main__":
     unittest.main()

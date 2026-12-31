@@ -17,7 +17,12 @@ does not authorize implementation, commits or pushes.
   Faithful remuxing of DJI telemetry and timecode remains blocked by
   backend capability.
 - **C07-GPS**: Qualify coarse-coordinate Reduce using capture-native
-  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes.
+  DJI Osmo Action 6 JPEGs with valid nonzero GPS fixes. (Available
+  capture-native `AC006`/`OsmoAction6` fixtures carry zero coordinates
+  with `GPSStatus='V'` and `XMP-drone-dji:GpsStatus='Invalid'` and are
+  correctly blocked; Reduce on the valid-nonzero derivative matches
+  approved coordinates within `1e-10°` while preserving MPF,
+  `MakerNoteDJI`, and `ProductName`.)
 - **C08**: Qualify genuine Samsung signed Content Credentials media
   when a suitable fixture and supported verifier are available.
 - **C09**: Qualify unsupported dependent-thumbnail MPF layouts and
@@ -39,9 +44,6 @@ does not authorize implementation, commits or pushes.
 
 ### Outstanding regression maintenance
 
-- Replace stale DJI GPS Reduce test expectations and unsafe direct
-  access to original camera fixtures. Preserve invalid-fix rejection
-  and use disposable copies obtained through protected inspection.
 - Qualify remaining legacy interactive publication drivers with bounded
   cancellation and teardown.
 - Extend bounded interactive acceptance beyond the covered core paths,
@@ -52,18 +54,17 @@ does not authorize implementation, commits or pushes.
 ## 3. Shared architecture and infrastructure
 
 ### REVIEW-01: Shared review lifecycle
-- Native qualification remains for remaining specialized review dialogs
-  (including caller-owned `kim_video_dialog.frame_review` destination
-  re-submission and `kim_story_publish` destination changes) where live
-  source-change and late-collision behavior should be confirmed in Dolphin.
-- Add bounded, asynchronous planned-image previews to recipe-backed Web
-  Export review without duplicating preview pipelines or weakening
-  mandatory review.
+- Complete native source-change and late-collision qualification for
+  specialized derivative reviews, including Video Frames, Video
+  Conversion and Story publication where applicable.
+- Complete outstanding native Video Conversion acceptance.
 
 ### GPS Viewer capacity
-- Qualify read-only GPS reports beyond the current `MAX_FILES = 1000`
-  cap (targeting 10,000+ entries) independently of executable editing
-  limits, using bounded inspection and presentation.
+- Complete native Dolphin/Wayland qualification with 10,000+ genuine
+  image entries, including inspection throughput, memory consumption,
+  queued presentation work, selection responsiveness and cancellation.
+  Read-only report admission is now separate from executable GPS editing
+  limits; the implementation and synthetic scaling tests are complete.
 
 ### Remaining native qualification
 - Qualify Icon Generator logical directory aliases in native
@@ -97,6 +98,9 @@ does not authorize implementation, commits or pushes.
   build or qualified float backend is approved.
 - DDS block-compressed modes `dxt3`, `bc4`, `bc5`, and `bc7` (blocked
   because `ImageMagick 7.1.2-31` silently falls back to `DXT1`/`DXT5`).
+- DDS Recipe integration (low priority): extend the existing qualified
+  DDS conversion settings into authored Recipes without introducing a
+  competing encoder configuration or execution path.
 
 ### F05: Apple Live Photos (read-only compatibility only)
 Standalone Live Photo actions are not part of KIMng. Any future change
@@ -132,6 +136,9 @@ requires explicit approval.
 Deferred items require explicit approval before implementation.
 
 ## 7. Localization
+
+Dedicated localization work is deferred until the end of development.
+Preserve the existing gettext infrastructure and catalog delivery.
 
 ### L10N-01: Remaining string coverage
 - Audit and wrap remaining dynamic/table strings, installer/uninstaller

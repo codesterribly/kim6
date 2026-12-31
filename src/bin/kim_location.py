@@ -35,6 +35,7 @@ FORMATS = {'JPEG': {'.jpg', '.jpeg'}, 'PNG': {'.png'}, 'WEBP': {'.webp'},
            'TIFF': {'.tif', '.tiff'}, 'HEIC': {'.heic', '.heif', '.hif'},
            'HEIF': {'.heic', '.heif', '.hif'}, 'AVIF': {'.avif'}}
 MAX_FILES = 1000
+MAX_REPORT_FILES = 25000
 MAX_GPX = 32 * 1024 * 1024
 MAX_POINTS = 250000
 MAX_METADATA = 4 * 1024 * 1024
@@ -253,7 +254,12 @@ def inspect_location_metadata(path, *, complete):
         return {'error': str(exc)}
 
 
-def read_many(paths, *, complete=True, on_record=None):
+def _metadata_record_bytes(record):
+    """Return serialized byte estimate for one inspection record."""
+    return len(json.dumps(record))
+
+
+def read_many(paths, *, complete=True, on_record=None, initial_bytes=0):
     """Inspect protected sources with bounded ordered concurrency."""
     from functools import partial
     from kim_process import (
@@ -266,7 +272,7 @@ def read_many(paths, *, complete=True, on_record=None):
 
     paths = list(dict.fromkeys(paths))
     results = {}
-    total_bytes = 0
+    total_bytes = max(0, int(initial_bytes))
 
     inspect = partial(
         inspect_location_metadata,
@@ -281,14 +287,13 @@ def read_many(paths, *, complete=True, on_record=None):
         for path, record in zip(paths, records):
             checkpoint()
 
-            if 'raw' in record:
-                total_bytes += len(json.dumps(record['raw']))
+            total_bytes += _metadata_record_bytes(record)
 
-                if total_bytes > MAX_BATCH_METADATA:
-                    raise ValueError(
-                        'Batch metadata exceeds 64 MiB; '
-                        'select fewer images'
-                    )
+            if total_bytes > MAX_BATCH_METADATA:
+                raise ValueError(
+                    'Batch metadata exceeds 64 MiB; '
+                    'select fewer images'
+                )
 
             results[path] = record
             if on_record is not None:
@@ -1159,7 +1164,8 @@ def build_plan(
     from kim_preview import base_entry, finish_entry
 
     if kind not in TITLES or policy not in ('create', 'overwrite'): raise ValueError('Invalid location operation or output policy')
-    if not files or len(files) > MAX_FILES: raise ValueError('Select between 1 and 1000 images')
+    limit = MAX_REPORT_FILES if kind == 'report' else MAX_FILES
+    if not files or len(files) > limit: raise ValueError(f'Select between 1 and {limit:,} images')
     cache = cache if cache is not None else {}; files = [absolute(p) for p in files]
     config = dict(config); dependencies = []; reference = None; reference_error = None; track = None
 
@@ -1205,6 +1211,11 @@ def build_plan(
         paths = list(files)
         if kind == 'copy' and config.get('reference'): paths.append(absolute(config['reference']))
         paths = list(dict.fromkeys(paths))
+        # Evict stale entries before measuring retained cache size.
+        paths_set = set(paths)
+        for p in list(cache):
+            if p not in paths_set:
+                del cache[p]
         complete = kind != 'report'
         missing = [p for p in paths if source_info(p, cache, complete=complete) is None]
         if kind == 'report' and priority_paths:
@@ -1213,14 +1224,39 @@ def build_plan(
                 p for p in missing if p not in priority_set
             ]
         if missing:
+            import time as _time
+            missing_set = set(missing)
+            retained_bytes = sum(
+                _metadata_record_bytes(record)
+                for path, record in cache.items()
+                if path not in missing_set
+            )
+            if retained_bytes > MAX_BATCH_METADATA:
+                cache.clear()
+                raise ValueError(
+                    'Batch metadata exceeds 64 MiB; select fewer images'
+                )
             completed_count = len(paths) - len(missing)
+            last_progress_at = 0.0
+            total_files = len(files)
+
+            def _report_progress(idx, path):
+                nonlocal last_progress_at
+                now = _time.monotonic()
+                if (
+                    idx == 0
+                    or idx >= total_files - 1
+                    or now - last_progress_at >= 0.1
+                ):
+                    progress(idx, total_files, path)
+                    last_progress_at = now
 
             def _emit_progressive(path, record):
                 nonlocal completed_count
                 cache[path] = record
                 completed_count += 1
                 if kind == 'report':
-                    progress(min(completed_count - 1, len(files) - 1), len(files), path)
+                    _report_progress(min(completed_count - 1, total_files - 1), path)
                     if on_entry is not None:
                         progressive = dict(source=path, status='skip', warnings=[], rows=[], args=[])
                         if record.get('error'):
@@ -1236,17 +1272,18 @@ def build_plan(
                                 progressive['error'] = str(exc)
                         on_entry(progressive)
 
-            progress(completed_count, len(files), 'Reading location metadata in bounded batches…')
-            cache.update(read_many(
-                missing,
-                complete=complete,
-                on_record=_emit_progressive if kind == 'report' else None,
-            ))
-            if sum(len(json.dumps(r)) for r in cache.values()) > MAX_BATCH_METADATA:
-                cache.clear(); raise ValueError('Batch metadata exceeds the 64 MiB cache limit; use a smaller selection')
-        # Keep the per-dialog read-only cache bounded.
-        for p in list(cache):
-            if p not in paths: del cache[p]
+            progress(completed_count, total_files, 'Reading location metadata in bounded batches…')
+            try:
+                cache.update(read_many(
+                    missing,
+                    complete=complete,
+                    on_record=_emit_progressive if kind == 'report' else None,
+                    initial_bytes=retained_bytes,
+                ))
+            except ValueError as exc:
+                if '64 MiB' in str(exc):
+                    cache.clear()
+                raise
         if kind == 'copy' and not config.get('reference'):
             reference_error = 'Choose a reference image with camera coordinates, or choose another location method.'
         if kind == 'copy' and config.get('reference'):
@@ -1268,8 +1305,22 @@ def build_plan(
             plan['reference_summary'] += '\nAltitude: ' + altitude_summary + '; conflicts: ' + ('; '.join(reference['issues']) or 'none')
         reserved = DestinationReservations()
         seen = set()
+        import time as _build_time
+        last_build_progress = 0.0
+        total_files = len(files)
         for index, path in enumerate(files):
-            checkpoint(); progress(index, len(files), path)
+            checkpoint()
+            if kind == 'report':
+                now = _build_time.monotonic()
+                if (
+                    index == 0
+                    or index >= total_files - 1
+                    or now - last_build_progress >= 0.1
+                ):
+                    progress(index, total_files, path)
+                    last_build_progress = now
+            else:
+                progress(index, total_files, path)
             entry = dict(source=path, status='error', warnings=[], rows=[], args=[])
             try:
                 entry = base_entry(path); key = tuple(entry['identity'][:2])

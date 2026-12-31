@@ -100,6 +100,112 @@ class ProgressiveGPSInspectionTests(unittest.TestCase):
                     )
             self.assertLess(len(delivered), 20)
 
+    def test_report_admits_10000_images_while_editing_keeps_max_files(self):
+        self.assertEqual(loc.MAX_FILES, 1000)
+        self.assertGreaterEqual(loc.MAX_REPORT_FILES, 10000)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            files = [str(root / f"img_{i:05d}.jpg") for i in range(10000)]
+
+            # Executable editing remains strictly capped at MAX_FILES = 1000.
+            with self.assertRaises(ValueError):
+                loc.build_plan("apply", "create", files[: loc.MAX_FILES + 1], {"method": "manual", "latitude": "1", "longitude": "2"})
+
+            # Read-only GPS report admits 10,000 images with throttled progress
+            # and prioritized selected-image delivery.
+            selected = files[5432]
+            progress_events = []
+            first_entries = []
+
+            def fake_inspect(path, *, complete=True):
+                return _fake_record(path, lat=43.65, lon=-79.38)
+
+            def on_entry(entry):
+                if len(first_entries) < 3:
+                    first_entries.append(entry["source"])
+
+            with (
+                patch.object(loc, "inspect_location_metadata", side_effect=fake_inspect),
+                patch("kim_preview.base_entry", side_effect=lambda p: {"source": p, "identity": (1, hash(p), 100, 0, 0), "status": "pending", "warnings": [], "rows": [], "args": []}),
+            ):
+                plan = loc.build_plan(
+                    "report", "create", files, {},
+                    progress=lambda idx, total, path: progress_events.append((idx, total, path)),
+                    on_entry=on_entry,
+                    priority_paths=(selected,),
+                )
+
+            self.assertEqual(len(plan["entries"]), 10000)
+            self.assertEqual(first_entries[0], selected)
+            # Progress emissions are throttled far below 20,000.
+            self.assertLess(len(progress_events), 500)
+            self.assertEqual(progress_events[-1][0], 9999)
+
+    def test_on_location_entry_ready_updates_in_o1_index(self):
+        from unittest.mock import MagicMock
+        from kim_location_dialog import LocationDialog
+
+        fake = type("FakeDialog", (), {})()
+        fake.closing = False
+        fake.kind = "report"
+        fake.display_entries = []
+        fake._display_entry_indices = {}
+        fake.image_list = MagicMock(current_path=MagicMock(return_value=""))
+        fake.update_visual = MagicMock()
+        fake.refresh_inspector = MagicMock()
+
+        for i in range(1000):
+            src = f"/tmp/fake_{i:04d}.jpg"
+            LocationDialog.on_location_entry_ready(fake, {"source": src, "status": "skip"})
+        self.assertEqual(len(fake.display_entries), 1000)
+        LocationDialog.on_location_entry_ready(fake, {"source": "/tmp/fake_0500.jpg", "status": "error"})
+        self.assertEqual(len(fake.display_entries), 1000)
+        self.assertEqual(
+            LocationDialog._lookup_display_entry(fake, "/tmp/fake_0500.jpg")["status"],
+            "error",
+        )
+
+    def test_cumulative_cache_growth_across_batches_enforces_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            f1 = str(root / "batch1.jpg")
+            f2 = str(root / "batch2.jpg")
+            id1 = (1, 101, 100, 0, 0)
+            id2 = (1, 102, 100, 0, 0)
+            cache = {}
+
+            # Each individual batch is ~40 MiB (< 64 MiB), but together they
+            # exceed MAX_BATCH_METADATA (64 MiB).
+            payload = "x" * (40 * 1024 * 1024)
+
+            def fake_inspect(path, *, complete=True):
+                ident = id1 if path == f1 else id2
+                return {"identity": ident, "raw": {"Blob": payload}}
+
+            with (
+                patch.object(loc, "inspect_location_metadata", side_effect=fake_inspect),
+                patch.object(loc, "identity", side_effect=lambda p: id1 if p == f1 else id2),
+                patch(
+                    "kim_preview.base_entry",
+                    side_effect=lambda p: {
+                        "source": p,
+                        "identity": id1 if p == f1 else id2,
+                        "status": "pending",
+                        "warnings": [],
+                        "rows": [],
+                        "args": [],
+                    },
+                ),
+            ):
+                # Batch 1 fits under 64 MiB.
+                loc.build_plan("report", "create", [f1], {}, cache=cache)
+                self.assertIn(f1, cache)
+                # Batch 2 pushes cumulative retained cache past 64 MiB -> rejected.
+                with self.assertRaisesRegex(ValueError, "64 MiB"):
+                    loc.build_plan("report", "create", [f1, f2], {}, cache=cache)
+                self.assertEqual(cache, {})
+
 
 if __name__ == "__main__":
     unittest.main()

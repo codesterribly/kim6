@@ -4337,3 +4337,91 @@ remain separate qualification work. Collection tools should support
 
 The development backlog records outstanding implementation and
 qualification work, not completed assignments.
+
+## Shared review, inspection and preview contracts
+
+### Recipe-backed Web Export
+
+Web Export uses the existing recipe planner, reviewed recipe approval
+and execution infrastructure. Presets supply initial settings and never
+authorize publication directly.
+
+The Settings stage retains the recipe summary, recipe editing,
+destination selection, image inventory and Original/Planned comparison.
+The final Review Changes stage uses the shared image review interface
+rather than the metadata-only frozen confirmation dialog.
+
+The transition reuses available source identities, inspection
+observations, original-image caches and bounded planned-preview cache
+entries. Review construction and approval validation remain mandatory.
+A changed recipe, source identity or preview-size tier may require
+additional work.
+
+Recipe-backed planned previews execute the approved recipe pipeline in
+private temporary storage. Preview execution does not publish outputs
+or modify original images. Encoded format, dimensions and size are
+verified before the planned preview is presented.
+
+Preview scheduling permits at most one active worker per preview
+controller, uses generation-based stale-result rejection and retains
+a bounded four-entry cache. Original thumbnails may be displayed while
+planned encoding continues. Destination-only changes can reuse
+compatible preview results; output-affecting recipe changes cannot.
+
+Preview artifacts are not publication authorization. Final execution
+uses the approved recipe, source identities and exact reviewed output
+targets through the existing recipe execution and publication path.
+
+### Specialized destination revalidation
+
+Specialized review callers must not treat an unchanged destination
+string as proof that a previous approval remains valid. Destination
+re-submission and recovery must preserve source qualification,
+collision checks and reviewed target binding.
+
+Video Frames, Video Conversion, Crop, Set Dates and Story publication
+use their existing planning and review infrastructure for destination
+revalidation. Cancellation and destination changes must not silently
+restore an invalid Apply state.
+
+### GPS report capacity and observation ownership
+
+Read-only GPS reporting has a separate admission ceiling of 25,000
+entries. Executable GPS editing retains its existing 1,000-entry limit.
+
+Progressive GPS presentation uses indexed source lookup rather than
+repeated linear scans. Progress reporting is throttled while preserving
+initial and final states. Retained metadata observations contribute
+to the aggregate 64 MiB metadata budget across inspection batches.
+
+Synthetic 10,000-entry qualification is complete. Genuine large
+Dolphin selections, queued presentation work, memory behavior and
+native Wayland responsiveness remain separate qualification obligations.
+
+### Image Health decoder diagnostics
+
+Decoder warnings are classified using complete diagnostic output
+before display sanitization or truncation.
+
+The specifically qualified sequential-JPEG SOS warning may be reported
+as a diagnostic warning when the expected decode evidence is present.
+Unknown, mixed, fatal, incomplete or resource-related diagnostics
+must not be silently downgraded to successful decoding.
+
+Protected source inspection and existing integrity checks remain
+mandatory. Warning classification does not authorize rewriting or
+repairing original images.
+
+### Video frame timestamp planning
+
+Single-frame extraction maintains an independent timestamp for each
+video. Timestamp controls are bounded by the selected video's known
+duration, with millisecond precision and an exclusive duration boundary.
+
+Batch timestamp assignment validates the entire selection before
+changing any per-video value. A timestamp valid for one video is not
+necessarily valid for every selected video.
+
+The timestamp range is a planning constraint, not proof that a
+decodable frame exists at every permitted instant. Extraction and
+publication remain subject to backend validation and the approved plan.

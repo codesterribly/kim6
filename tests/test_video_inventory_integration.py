@@ -178,6 +178,8 @@ class VideoInventoryIntegrationTests(unittest.TestCase):
             dialog.reject()
 
     def test_individual_frame_timestamp_and_batch_override(self):
+        from PySide6.QtWidgets import QDoubleSpinBox
+
         failures = []
 
         def exercise():
@@ -199,12 +201,10 @@ class VideoInventoryIntegrationTests(unittest.TestCase):
             try:
                 table = dialog.findChild(QTableWidget)
 
-                editor = next(
-                    widget
-                    for widget in dialog.findChildren(QLineEdit)
-                    if widget.accessibleName()
-                    == "Selected video's extraction timestamp"
+                editor = dialog.findChild(
+                    QDoubleSpinBox, "frameTimestampEditor"
                 )
+                self.assertIsNotNone(editor)
 
                 frame_buttons = [
                     widget
@@ -224,22 +224,22 @@ class VideoInventoryIntegrationTests(unittest.TestCase):
                     return
 
                 frame_buttons[2].click()
-                first = editor.text()
+                first = editor.value()
 
-                self.assertNotEqual(first, "00:00:01")
+                self.assertNotEqual(first, 1.0)
 
                 table.setCurrentCell(1, 0)
 
                 self.assertEqual(
-                    editor.text(), "00:00:01"
+                    editor.value(), 1.0
                 )
 
                 table.setCurrentCell(0, 0)
 
-                self.assertEqual(editor.text(), first)
+                self.assertEqual(editor.value(), first)
 
-                editor.setText("00:00:02")
-                editor.textEdited.emit("00:00:02")
+                editor.setValue(2.0)
+                self.assertEqual(editor.value(), 2.0)
 
                 apply_all = next(
                     widget
@@ -247,12 +247,13 @@ class VideoInventoryIntegrationTests(unittest.TestCase):
                     if widget.text() == "Apply to all"
                 )
 
+                self.assertTrue(apply_all.isEnabled())
                 apply_all.click()
 
                 table.setCurrentCell(1, 0)
 
                 self.assertEqual(
-                    editor.text(), "00:00:02"
+                    editor.value(), 2.0
                 )
 
                 buttons = dialog.findChild(QDialogButtonBox)
@@ -299,7 +300,7 @@ class VideoInventoryIntegrationTests(unittest.TestCase):
         self.assertEqual(
             result["times"],
             {
-                source: "00:00:02"
+                source: "00:00:02.000"
                 for source in self.paths
             },
         )

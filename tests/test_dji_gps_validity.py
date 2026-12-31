@@ -70,6 +70,76 @@ class DjiGpsValidityTests(unittest.TestCase):
             self.assertEqual(plan["entries"][0]["status"], "error")
             self.assertIn("no camera coordinate pair", plan["entries"][0]["error"])
 
+    def test_reduce_matches_approved_coordinates_across_hemispheres_and_grids(self):
+        if not shutil.which("magick") or not shutil.which("exiftool"):
+            self.skipTest("magick and exiftool required")
+
+        import json
+        import kim_jpeg_gainmap as jpeg
+
+        cases = (
+            (40.36884297, -3.64403454, "N", "W", 100),
+            (43.653226, 79.383184, "N", "E", 1000),
+            (-33.868820, 151.209296, "S", "E", 5000),
+            (-22.906847, -43.172896, "S", "W", 10000),
+        )
+        with tempfile.TemporaryDirectory(prefix="kimng-gps-reduce-") as raw:
+            root = Path(raw)
+            for idx, (lat, lon, exp_lat_ref, exp_lon_ref, grid) in enumerate(cases):
+                with self.subTest(lat=lat, lon=lon, grid=grid):
+                    src = root / f"img_{idx}.jpg"
+                    subprocess.run(
+                        ["magick", "-size", "64x48", "xc:#446688", str(src)],
+                        check=True,
+                    )
+                    subprocess.run(
+                        [
+                            "exiftool", "-overwrite_original", "-q", "-n",
+                            f"-GPSLatitude={abs(lat)}", f"-GPSLatitudeRef={exp_lat_ref}",
+                            f"-GPSLongitude={abs(lon)}", f"-GPSLongitudeRef={exp_lon_ref}",
+                            "-GPSStatus=A",
+                            str(src),
+                        ],
+                        check=True,
+                    )
+                    before = jpeg.protected_read(src)
+                    plan = loc.build_plan("reduce", "create", [str(src)], {"grid": grid})
+                    entry = plan["entries"][0]
+                    self.assertEqual(entry["status"], "change", entry.get("error"))
+                    approved = entry["approved_location"]["position"]
+
+                    results = []
+                    loc.execute_location(
+                        plan,
+                        cancelled=lambda: False,
+                        progress=lambda *_a: None,
+                        finished=results.append,
+                    )
+                    self.assertEqual(len(results), 1)
+                    self.assertTrue(results[0]["ok"], results[0].get("error"))
+
+                    target = Path(entry["target"])
+                    out = json.loads(
+                        subprocess.check_output(
+                            [
+                                "exiftool", "-j", "-G1", "-n",
+                                "-GPS:GPSLatitude", "-GPS:GPSLatitudeRef",
+                                "-GPS:GPSLongitude", "-GPS:GPSLongitudeRef",
+                                str(target),
+                            ],
+                            text=True,
+                        )
+                    )[0]
+                    lat_ref = out["GPS:GPSLatitudeRef"]
+                    lon_ref = out["GPS:GPSLongitudeRef"]
+                    signed_lat = -abs(float(out["GPS:GPSLatitude"])) if lat_ref == "S" else abs(float(out["GPS:GPSLatitude"]))
+                    signed_lon = -abs(float(out["GPS:GPSLongitude"])) if lon_ref == "W" else abs(float(out["GPS:GPSLongitude"]))
+                    self.assertEqual(lat_ref, exp_lat_ref)
+                    self.assertEqual(lon_ref, exp_lon_ref)
+                    self.assertAlmostEqual(signed_lat, approved[0], places=6)
+                    self.assertAlmostEqual(signed_lon, approved[1], places=6)
+                    self.assertEqual(jpeg.protected_read(src), before)
+
 
 if __name__ == "__main__":
     unittest.main()

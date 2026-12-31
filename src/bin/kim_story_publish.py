@@ -338,6 +338,8 @@ class StoryReviewDialog(QDialog):
             "Enter the complete gallery output path")
         self.destination_edit.textChanged.connect(
             self._review_destination_changed)
+        self.destination_edit.returnPressed.connect(
+            self._validate_destination)
 
         self.change_destination_button = QPushButton(
             "Change Destination…")
@@ -752,7 +754,11 @@ class StoryReviewDialog(QDialog):
             QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks)
         if selected:
             filename = Path(self.destination).name
-            self.destination_edit.setText(str(Path(selected) / filename))
+            updated = str(Path(selected) / filename)
+            if updated == self.destination_edit.text():
+                self._validate_destination()
+            else:
+                self.destination_edit.setText(updated)
 
     def _render_story_rows(self, prepared, images_by_id,
                            blocked_by_id, gallery_name):
@@ -915,6 +921,8 @@ class StoryReviewDialog(QDialog):
             return
         self.apply_button.setEnabled(False)
         self.back_button.setEnabled(False)
+        self.destination_edit.setEnabled(False)
+        self.change_destination_button.setEnabled(False)
         total = len(self.prepared.images) + 3 + len(output_pages(self.prepared.document))
         self.publication_progress = QProgressDialog(
             "Writing the approved gallery into private staging…",
@@ -1006,9 +1014,14 @@ class StoryReviewDialog(QDialog):
         if self.publication_progress is not None:
             self.publication_progress.close()
         self.back_button.setEnabled(True)
+        self.destination_edit.setEnabled(True)
+        self.change_destination_button.setEnabled(True)
         if "cancelled" in error.casefold():
-            self.status.setText("Publication cancelled. No gallery output was created.")
-            self.apply_button.setEnabled(True)
+            self._validate_destination()
+            if self.apply_button.isEnabled():
+                self.status.setText(
+                    "Publication cancelled. No gallery output was created."
+                )
             return
         self.status.setText("Publication blocked: " + error)
         # A changed source or a newly occupied destination requires a new review.
@@ -1033,6 +1046,7 @@ class StoryReviewDialog(QDialog):
             self.apply_button.setEnabled(False)
             self.back_button.setEnabled(False)
             self.cancel_button.setEnabled(False)
+            self.destination_edit.setEnabled(False)
             self.change_destination_button.setEnabled(False)
             self.status.setText("Stopping gallery operation…")
             for worker in running:

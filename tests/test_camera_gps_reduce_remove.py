@@ -29,6 +29,14 @@ DJI = (
     FIXTURES / "dji_mimo_20261128_181748_0002_1796751674310_photo.jpg",
     FIXTURES / "dji_mimo_20261128_181750_0003_1796751673422_photo.jpg",
 )
+DJI_VALID_DERIVATIVE = (
+    FIXTURES / "dji_mimo_20261128_181748_0002_1796751674310_photo_location_location.jpg"
+)
+
+
+def _copy_protected(src: Path, dst: Path) -> None:
+    """Create a disposable copy using protected O_NOATIME reads."""
+    dst.write_bytes(jpeg.protected_read(src))
 
 
 def _stat_snapshot(path: Path):
@@ -39,51 +47,66 @@ def _stat_snapshot(path: Path):
 
 class CameraGpsReduceRemoveTests(unittest.TestCase):
     @unittest.skipUnless(all(p.is_file() for p in DJI), "DJI fixtures unavailable")
-    def test_dji_gps_reduce_strips_xmp_location_and_preserves_telemetry(self):
+    def test_dji_gps_reduce_blocks_capture_native_invalid_fix(self):
         with tempfile.TemporaryDirectory() as tmp:
             for src in DJI:
                 with self.subTest(fixture=src.name):
                     copy = Path(tmp) / src.name
-                    shutil.copy2(src, copy)
+                    _copy_protected(src, copy)
                     before = _stat_snapshot(copy)
 
                     plan = loc.build_plan("reduce", "create", [str(copy)], {"grid": 1000})
                     entry = plan["entries"][0]
-                    self.assertEqual(entry["status"], "change")
-                    self.assertEqual(entry["preservation_class"], "Partial")
-                    self.assertTrue(entry.get("dji_mpf_reduce"))
-
-                    # Approval digest must reject tampering with dji_mpf_reduce.
-                    tampered = dict(plan)
-                    tampered_entry = dict(entry)
-                    tampered_entry["dji_mpf_reduce"] = False
-                    tampered["entries"] = [tampered_entry]
-                    self.assertNotEqual(loc.approval_digest(tampered), plan["approval_digest"])
-
-                    results = []
-                    loc.execute_location(
-                        plan,
-                        cancelled=lambda: False,
-                        progress=lambda *_a: None,
-                        finished=results.append,
-                    )
-                    self.assertEqual(len(results), 1)
-                    self.assertTrue(results[0]["ok"], results[0].get("error"))
-
-                    target = Path(entry["target"])
-                    self.assertTrue(target.is_file())
-                    out = subprocess.run(
-                        ["exiftool", "-G1", "-a", "-u", "-s", "-GPS:All", "-XMP-drone-dji:All", str(target)],
-                        capture_output=True, text=True, check=True,
-                    ).stdout
-                    dji_loc_left = [
-                        line for line in out.splitlines()
-                        if "XMP-drone-dji" in line
-                        and any(tag in line for tag in ("GPSLatitude", "GPSLongitude", "GpsStatus", "Altitude"))
-                    ]
-                    self.assertEqual(dji_loc_left, [])
-                    self.assertIn("OsmoAction6", out)
+                    self.assertEqual(entry["status"], "error")
+                    self.assertEqual(entry["preservation_class"], "Blocked")
+                    self.assertIn("void/invalid", entry["error"])
+                    self.assertIn("DJI GPS fix as invalid", entry["error"])
                     self.assertEqual(_stat_snapshot(copy), before)
+
+    @unittest.skipUnless(DJI_VALID_DERIVATIVE.is_file(), "DJI valid-nonzero derivative unavailable")
+    def test_dji_gps_reduce_strips_xmp_location_and_preserves_telemetry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / DJI_VALID_DERIVATIVE.name
+            _copy_protected(DJI_VALID_DERIVATIVE, copy)
+            before = _stat_snapshot(copy)
+
+            plan = loc.build_plan("reduce", "create", [str(copy)], {"grid": 100})
+            entry = plan["entries"][0]
+            self.assertEqual(entry["status"], "change", entry.get("error"))
+            self.assertEqual(entry["preservation_class"], "Partial")
+            self.assertTrue(entry.get("dji_mpf_reduce"))
+
+            # Approval digest must reject tampering with dji_mpf_reduce.
+            tampered = dict(plan)
+            tampered_entry = dict(entry)
+            tampered_entry["dji_mpf_reduce"] = False
+            tampered["entries"] = [tampered_entry]
+            self.assertNotEqual(loc.approval_digest(tampered), plan["approval_digest"])
+
+            results = []
+            loc.execute_location(
+                plan,
+                cancelled=lambda: False,
+                progress=lambda *_a: None,
+                finished=results.append,
+            )
+            self.assertEqual(len(results), 1)
+            self.assertTrue(results[0]["ok"], results[0].get("error"))
+
+            target = Path(entry["target"])
+            self.assertTrue(target.is_file())
+            out = subprocess.run(
+                ["exiftool", "-G1", "-a", "-u", "-s", "-GPS:All", "-XMP-drone-dji:All", str(target)],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            dji_loc_left = [
+                line for line in out.splitlines()
+                if "XMP-drone-dji" in line
+                and any(tag in line for tag in ("GPSLatitude", "GPSLongitude", "GpsStatus", "Altitude"))
+            ]
+            self.assertEqual(dji_loc_left, [])
+            self.assertIn("OsmoAction6", out)
+            self.assertEqual(_stat_snapshot(copy), before)
 
     @unittest.skipUnless(all(p.is_file() for p in SAMSUNG), "Samsung fixtures unavailable")
     def test_samsung_gps_remove_strips_gps_and_mcc_preserving_other_sef_records(self):
@@ -92,7 +115,7 @@ class CameraGpsReduceRemoveTests(unittest.TestCase):
                 with self.subTest(fixture=src.name):
                     copy = Path(tmp) / src.name
                     out_path = Path(tmp) / ("rm_" + src.name)
-                    shutil.copy2(src, copy)
+                    _copy_protected(src, copy)
                     before = _stat_snapshot(copy)
 
                     plan = {"config": {"mode": "gps", "remove_ai": "false"}, "operation": "stripmeta"}

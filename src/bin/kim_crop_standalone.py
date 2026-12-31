@@ -635,11 +635,11 @@ class CropReview(QDialog):
     def restore_destination(self):
         if self.worker is not None or self.closing:
             return False
-        if len(self.review_rows) != len(self.files):
-            self.recheck()
-        else:
-            self.refresh_destination()
-            self.apply_button.setEnabled(bool(self.ready_indices))
+        # Re-run full inspection and collision validation even when
+        # returning to the previous directory instead of restoring a
+        # stale approval.
+        self.recheck()
+        return None
 
     def apply_destination(self, directory):
         if self.worker is not None or self.closing:

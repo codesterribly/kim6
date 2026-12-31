@@ -471,6 +471,40 @@ def admitted_source(row, message):
     return path, info, source_token(info)
 
 
+import re as _re
+
+_QUALIFIED_JPEG_SOS_WARNING = _re.compile(
+    r"^identify:\s+Invalid SOS parameters for sequential JPEG\s+"
+    r"`[^`']*'\s+@\s+warning/jpeg\.c/JPEGWarningHandler/\d+\.$"
+)
+
+
+def _sanitize_decoder_diagnostic(diagnostic, source_name):
+    """Replace ImageMagick temporary stream paths with the source filename."""
+    if not diagnostic or not source_name:
+        return diagnostic
+    return _re.sub(
+        r"`[^`']*/magick-[A-Za-z0-9_.-]+'",
+        f"`{source_name}'",
+        diagnostic,
+    )
+
+
+def _is_recoverable_decoder_warning(raw_diagnostic, fmt="JPEG"):
+    """Return True only when every unsanitized line is a qualified warning.
+
+    Classify the complete, unsanitized stderr before any truncation or
+    filename substitution so source filenames cannot influence severity
+    and fatal lines past the display limit cannot be hidden.
+    """
+    if fmt != "JPEG":
+        return False
+    lines = [line.strip() for line in raw_diagnostic.splitlines() if line.strip()]
+    if not lines:
+        return False
+    return all(_QUALIFIED_JPEG_SOS_WARNING.match(line) for line in lines)
+
+
 def inspect_decoding(row):
     """Inspect supported complete raster decoding independently."""
     import subprocess
@@ -581,17 +615,28 @@ def inspect_decoding(row):
         check_source(path, expected)
         checkpoint()
 
+        warning_diagnostic = ""
+
         if result.returncode or result.stderr:
-            diagnostic = result.stderr.decode(
+            raw_diagnostic = result.stderr.decode(
                 "utf-8", errors="replace"
-            ).strip()[:1000]
+            ).strip()
+            # Classify the complete, unsanitized diagnostic before truncating
+            # or substituting the temporary path with the source filename.
+            is_recoverable = (
+                result.returncode in (0, 1)
+                and bool(result.stdout.strip())
+                and _is_recoverable_decoder_warning(raw_diagnostic, fmt)
+            )
+            lower = raw_diagnostic.lower()
+            diagnostic = _sanitize_decoder_diagnostic(
+                raw_diagnostic, path.name
+            )[:1000]
 
             if not diagnostic:
                 diagnostic = tr(
                     "Decoder returned an unsuccessful result."
                 )
-
-            lower = diagnostic.lower()
 
             if any(term in lower for term in (
                 "resource limit",
@@ -608,11 +653,27 @@ def inspect_decoding(row):
             )):
                 return finish("limited", diagnostic)
 
-            # Decoder rejection is a separate observation.
-            # Do not call every rejection confirmed corruption.
-            return finish("failed", diagnostic)
+            if is_recoverable:
+                warning_diagnostic = diagnostic
+            else:
+                # Decoder rejection is a separate observation.
+                # Do not call every rejection confirmed corruption.
+                return finish("failed", diagnostic)
 
-        records = parse_decoded_image_records(result.stdout)
+        try:
+            records = parse_decoded_image_records(result.stdout)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return finish(
+                "failed",
+                warning_diagnostic or str(exc),
+            )
+
+        if not records:
+            return finish(
+                "failed",
+                warning_diagnostic
+                or tr("Decoder returned no image records."),
+            )
 
         if any(
             coder != supported[fmt]
@@ -641,8 +702,9 @@ def inspect_decoding(row):
         ):
             return finish(
                 "failed",
-                tr("Decoded frame count differs from the "
-                   "preliminary frame inventory."),
+                warning_diagnostic
+                or tr("Decoded frame count differs from the "
+                      "preliminary frame inventory."),
             )
 
         row["frames"] = str(len(records))
@@ -650,6 +712,9 @@ def inspect_decoding(row):
         if not row.get("dimensions"):
             _, width, height = records[0]
             row["dimensions"] = f"{width} × {height}"
+
+        if warning_diagnostic:
+            return finish("warning", warning_diagnostic)
 
         if fmt == "JPEG" and not row.get("primary_only"):
             return finish(
@@ -1115,6 +1180,7 @@ def named_health_checks(row):
         "decoding": health_result(
             {
                 "passed": "passed",
+                "warning": "warning",
                 "failed": "failed",
                 "limited": "limited",
                 "failure": "failure",

@@ -1763,6 +1763,10 @@ def qt_classes():
             super().__init__(parent)
 
             self.spec = spec = copy.deepcopy(spec)
+            self.webexport_final_review = (
+                spec['operation'] == 'webexport'
+                and spec.get('webexport_final_review', False)
+            )
             self.source_identities = {}
             self.plan = None
             self.failure = None
@@ -1775,6 +1779,9 @@ def qt_classes():
             self.back_button = None
             self.metadata_exclusion = None
             self.excluded_entries = []
+            self.webexport_comparison = None
+            self.webexport_preview = None
+            self.webexport_splitter = None
 
             if spec['operation'] in ('convert', 'webexport') and spec.get('seeds'):
                 self.default_convert_seeds = [
@@ -1804,6 +1811,12 @@ def qt_classes():
                 action_title = review_titles[spec['operation']]
 
             self.setWindowTitle(review_title(action_title))
+
+            if (
+                spec['operation'] == 'webexport'
+                and not self.webexport_final_review
+            ):
+                self.setWindowTitle('KIMng - Web Export - Settings')
 
             layout = QVBoxLayout(self)
             self.mode_select = None
@@ -1852,7 +1865,10 @@ def qt_classes():
             self.view = PreviewView(original_cache=original_cache)
             self.recipe_editor = None
 
-            if spec.get('config', {}).get('recipe'):
+            if (
+                spec.get('config', {}).get('recipe')
+                and not self.webexport_final_review
+            ):
                 self.view.recipe_summary.enable_recipe_editing(
                     self.edit_review_recipe
                 )
@@ -1882,6 +1898,62 @@ def qt_classes():
 
                 inventory_layout.setStretchFactor(table, 1)
                 inventory_layout.setStretchFactor(details, 0)
+
+                if spec['operation'] == 'webexport':
+                    from PySide6.QtCore import QSettings
+                    from PySide6.QtWidgets import QSplitter
+                    from kim_review_ui import (
+                        ImageReviewComparison,
+                        RecipeReviewPreview,
+                    )
+
+                    self.webexport_comparison = ImageReviewComparison(self.view)
+                    self.webexport_comparison.setMinimumHeight(180)
+                    self.webexport_comparison.clear('Select an image')
+
+                    table_index = inventory_layout.indexOf(table)
+                    inventory_layout.removeWidget(table)
+
+                    splitter = QSplitter(Qt.Vertical, self.view)
+                    splitter.setChildrenCollapsible(False)
+                    table.setMinimumHeight(160)
+                    splitter.addWidget(table)
+                    splitter.addWidget(self.webexport_comparison)
+                    splitter.setStretchFactor(0, 1)
+                    splitter.setStretchFactor(1, 1)
+                    splitter.setSizes([280, 260])
+
+                    saved_split = QSettings('KIMng', 'KIMng').value(
+                        'WebExportReviewSplitterV1'
+                    )
+                    if saved_split:
+                        try:
+                            splitter.restoreState(saved_split)
+                        except (TypeError, ValueError):
+                            pass
+                    # Guard against previously saved unusable preview allocations.
+                    split_sizes = splitter.sizes()
+                    if len(split_sizes) == 2 and sum(split_sizes) >= 360:
+                        top_h, bottom_h = split_sizes
+                        if bottom_h < 180 or top_h < 160:
+                            half = sum(split_sizes) // 2
+                            splitter.setSizes([max(160, half), max(180, sum(split_sizes) - max(160, half))])
+
+                    inventory_layout.insertWidget(table_index, splitter, 1)
+                    self.webexport_splitter = splitter
+                    self.finished.connect(
+                        lambda _: QSettings('KIMng', 'KIMng').setValue(
+                            'WebExportReviewSplitterV1',
+                            splitter.saveState(),
+                        )
+                    )
+
+                    self.webexport_preview = RecipeReviewPreview(
+                        self, self.webexport_comparison
+                    )
+                    table.itemSelectionChanged.connect(
+                        self.update_webexport_preview
+                    )
 
                 self.view.impact_details_button.show()
                 details.hide()
@@ -1991,8 +2063,14 @@ def qt_classes():
                 layout.addWidget(self.metadata_exclusion)
 
             button_row = QHBoxLayout()
-            can_return = spec.get('metadata_settings', False) or (spec['operation'] == 'convert'
-                          and spec['config'].get('return_to_settings') == 'true')
+            can_return = (
+                self.webexport_final_review
+                or spec.get('metadata_settings', False)
+                or (
+                    spec['operation'] == 'convert'
+                    and spec['config'].get('return_to_settings') == 'true'
+                )
+            )
             self.apply, self.buttons, self.back_button = review_buttons(
                 button_row, self.accept, self.reject,
                 back=self.back_to_convert_settings if can_return else None,
@@ -2000,6 +2078,12 @@ def qt_classes():
             self.apply.setEnabled(False)
 
             layout.addLayout(button_row)
+
+            if (
+                spec['operation'] == 'webexport'
+                and not self.webexport_final_review
+            ):
+                self.apply.setText('Review Changes…')
 
             if (
                 spec['operation'] == 'strip'
@@ -2101,6 +2185,8 @@ def qt_classes():
                 return
 
             self.apply.setEnabled(False)
+            if self.webexport_preview is not None:
+                self.webexport_preview.clear('Updating preview…')
 
             self.destination_status.setText(
                 'Updating destination review…'
@@ -2124,6 +2210,8 @@ def qt_classes():
 
             self.plan = None
             self.apply.setEnabled(False)
+            if self.webexport_preview is not None:
+                self.webexport_preview.clear('Updating preview…')
 
             if self.worker is not None:
                 self.pending = True
@@ -2134,6 +2222,11 @@ def qt_classes():
         def back_to_convert_settings(self):
             if self.worker is not None:
                 return
+
+            if self.spec['operation'] == 'webexport':
+                self.spec['config']['directory'] = (
+                    self.destination_controls.entry.text().strip()
+                )
 
             self.done(131)
 
@@ -2159,6 +2252,8 @@ def qt_classes():
             self.plan = None
             self.failure = None
             self.apply.setEnabled(False)
+            if self.webexport_preview is not None:
+                self.webexport_preview.clear('Updating preview…')
 
             if self.rights_tree is not None:
                 self.rights_tree.clear()
@@ -2382,6 +2477,8 @@ def qt_classes():
                         )
                     else:
                         self.view.show_plan(self.plan)
+                        if self.webexport_preview is not None:
+                            self.update_webexport_preview()
 
                     errors = [
                         entry['error']
@@ -2429,7 +2526,14 @@ def qt_classes():
                         self.view.table.setSizePolicy(
                             QSizePolicy.Expanding, QSizePolicy.Expanding
                         )
-                        self.view.layout().setStretchFactor(self.view.table, 1)
+                        if self.webexport_splitter is not None:
+                            self.view.layout().setStretchFactor(
+                                self.webexport_splitter, 1
+                            )
+                        else:
+                            self.view.layout().setStretchFactor(
+                                self.view.table, 1
+                            )
 
                         header = self.view.table.horizontalHeaderItem(3)
                         if header is not None and header.text() == 'Action':
@@ -2450,10 +2554,79 @@ def qt_classes():
 
 
 
+        def update_webexport_preview(self):
+            if self.webexport_preview is None:
+                return
+            if (
+                not self.plan
+                or self.worker
+                or self.pending
+                or self.destination_dirty
+                or 'recipe_rows' not in self.plan
+            ):
+                self.webexport_preview.clear('Updating preview…')
+                return
+
+            item = self.view.table.item(self.view.table.currentRow(), 0)
+            if item is None:
+                self.webexport_preview.clear('Select an image')
+                return
+
+            entry_index = item.data(REVIEW_ENTRY_ROLE)
+            entries = self.plan.get('entries', ())
+            rows = self.plan.get('recipe_rows', ())
+            if (
+                not isinstance(entry_index, int)
+                or not 0 <= entry_index < len(entries)
+                or not 0 <= entry_index < len(rows)
+            ):
+                self.webexport_preview.clear('Select an image')
+                return
+
+            entry = entries[entry_index]
+            row = rows[entry_index]
+            props = row.properties or {}
+
+            def _dims(w_key, h_key):
+                w, h = props.get(w_key), props.get(h_key)
+                return (int(w), int(h)) if w and h else None
+
+            orig_dims = (
+                _dims('original_display_width', 'original_display_height')
+                or _dims('source_width', 'source_height')
+            )
+            planned_dims = _dims('width', 'height')
+            fmt = (row.format or '').upper()
+
+            if entry['status'] == 'change' and row.approved is not None:
+                self.webexport_preview.request(
+                    row,
+                    orig_dims=orig_dims,
+                    planned_dims=planned_dims,
+                    fmt=fmt,
+                )
+            else:
+                reason = (
+                    entry.get('error')
+                    or entry.get('skip_reason')
+                    or 'No planned output'
+                )
+                self.webexport_preview.request(
+                    row,
+                    original_only_reason=reason,
+                    orig_dims=orig_dims,
+                    planned_dims=None,
+                    fmt=fmt,
+                    source_path=entry.get('source', ''),
+                    expected_identity=entry.get('identity'),
+                )
+
         def show_failure(self, message):
             self.plan = None
             self.failure = message
             self.apply.setEnabled(False)
+            if self.webexport_preview is not None:
+                self.webexport_preview.clear('Preview unavailable')
 
             self.view.summary.setText(
                 'Preview Changes could not be planned. '
@@ -2590,6 +2763,64 @@ def qt_classes():
 
                     if result != QDialog.Accepted:
                         return
+
+                if (
+                    self.spec['operation'] == 'webexport'
+                    and not self.webexport_final_review
+                ):
+                    final_spec = copy.deepcopy(self.spec)
+                    final_spec['webexport_final_review'] = True
+
+                    preview = self.webexport_preview
+                    preview.clear()
+
+                    if preview.worker is not None:
+                        preview.worker.discard(wait=True)
+                        preview.worker = None
+
+                    final = PreviewDialog(
+                        final_spec,
+                        self,
+                        original_cache=self.view._original_cache,
+                    )
+
+                    final.conversion_cache = dict(
+                        self.conversion_cache
+                    )
+                    final.source_identities = dict(
+                        self.source_identities
+                    )
+                    final.webexport_preview.cache.update(
+                        preview.cache
+                    )
+
+                    final.resize(self.size())
+
+                    result = final.exec()
+
+                    self.conversion_cache = dict(
+                        final.conversion_cache
+                    )
+
+                    if result != QDialog.Accepted:
+                        directory = final.spec['config'].get(
+                            'directory', ''
+                        )
+
+                        final.deleteLater()
+
+                        if directory != self.spec['config'].get(
+                            'directory', ''
+                        ):
+                            self.apply_convert_destination(directory)
+                        else:
+                            self.update_webexport_preview()
+                            self.refresh_approval()
+
+                        return
+
+                    approved = final.plan
+                    final.deleteLater()
 
                 self.plan = approved
                 self.excluded_entries = self.plan.get('excluded_entries', [])

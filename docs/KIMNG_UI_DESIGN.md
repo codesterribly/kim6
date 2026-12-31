@@ -2747,3 +2747,63 @@ from the overall Not fully checked status.
 Preserve specialized Health findings, severity, correction eligibility
 and mandatory correction review. Do not authorize corrections from
 incomplete inspection.
+
+## Web Export, video timestamps and collection presentation
+
+### Web Export dialog sequence
+
+Web Export follows the mandatory two-stage derivative workflow:
+
+1. Settings: existing recipe summary, Edit Recipe, image inventory,
+   Original/Planned comparison and destination controls.
+2. Review Changes: shared image review presentation, exact output
+   inventory, Original/Planned comparison, destination controls,
+   warnings, status and final approval buttons.
+
+The Settings action is Review Changes. The final review action is
+Apply Changes. Recipe editing belongs to Settings, not final approval.
+
+Back, Cancel and ordinary window closure in the final review return
+to Settings without publishing outputs. Cancel in Settings exits the
+workflow. Destination changes must be reflected in the reviewed plan.
+
+Do not substitute a bare confirmation table or a bespoke encoder
+configuration dialog for the established image review interface.
+
+The comparison and inventory use a responsive vertical splitter.
+Preserve usable preview and inventory space, readable image labels
+and persisted geometry. Planned preview labels disclose verified
+dimensions, format and encoded size where available.
+
+### Extract Video Frame
+
+Present timestamps using HH:MM:SS with fractional seconds when
+necessary. Internal numeric values must not dictate the visible
+timestamp format.
+
+Each selected video retains its own timestamp and duration-specific
+range. Preview frame selection updates the corresponding timestamp.
+The duration boundary is exclusive.
+
+Hide Apply to all for a single video. For multiple videos, enable
+Apply to all only when the selected timestamp is valid for the entire
+selection. Validate the entire selection before assigning the value.
+
+Review Changes remains mandatory before frame extraction.
+
+### Image Statistics Overview
+
+Overview labels, values and associated filter buttons use consistent
+vertical alignment and row spacing. Wrapped values must remain
+readable, and empty categories must not disappear solely because
+they have no associated members.
+
+### Image Health and GPS presentation
+
+Distinguish qualified decoder warnings from failed decoding and
+damaged images. Keep detailed diagnostics available without
+overstating the severity of a known warning.
+
+Read-only GPS Viewer admission is independent of executable editing
+limits. Large inventories must retain responsive selection,
+progressive presentation and cancellation.

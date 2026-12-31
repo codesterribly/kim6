@@ -1565,7 +1565,7 @@ def video_review(
 
     def request_change(directory):
         if directory == destination:
-            return
+            return restore_destination()
 
         entry = selected_entry()
 
@@ -1577,6 +1577,7 @@ def video_review(
         )
 
         dialog.reject()
+        return None
 
     row = QHBoxLayout()
 
@@ -1618,6 +1619,36 @@ def video_review(
         )
         return valid
 
+    def restore_destination():
+        if not update_apply():
+            return False
+        if plan is not None:
+            try:
+                revised = plan(sources, config, destination)
+            except (OSError, ValueError) as exc:
+                destination_controls.feedback.setText(str(exc))
+                apply.setEnabled(False)
+                return False
+            if revised is not None:
+                def _key(items):
+                    return [
+                        (
+                            item.get("source"),
+                            item.get("target"),
+                            item.get("status"),
+                            item.get("detail"),
+                        )
+                        for item in items
+                    ]
+                if _key(revised) != _key(entries):
+                    entry = selected_entry()
+                    if entry is not None:
+                        config["selected_source"] = entry["source"]
+                    result["value"] = ("destination", destination)
+                    dialog.reject()
+                    return None
+        return True
+
     from kim_review_ui import DestinationReviewLifecycle
 
     destination_lifecycle = DestinationReviewLifecycle(
@@ -1625,7 +1656,7 @@ def video_review(
         dialog,
         invalidate=lambda: apply.setEnabled(False),
         replan=request_change,
-        unchanged=update_apply,
+        unchanged=restore_destination,
     )
 
     destination_controls.entry.editingFinished.connect(
